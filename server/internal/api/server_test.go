@@ -1,0 +1,344 @@
+package api
+
+import (
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"math/rand"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"driodshadow/server/internal/chunker"
+	"driodshadow/server/internal/crypto"
+	"driodshadow/server/internal/repo"
+
+	"lukechampine.com/blake3"
+)
+
+func openTestRepo(t *testing.T) *repo.Repo {
+	t.Helper()
+	kdf := crypto.KDFParams{
+		Algorithm: "argon2id",
+		Salt:      []byte("api-test-salt-16"),
+		Time:      1,
+		MemoryKiB: 8 * 1024,
+		Threads:   1,
+		KeyLen:    crypto.MasterKeySize,
+	}
+	r, err := repo.Init(t.TempDir(), "test-pw", &repo.InitOptions{
+		Chunker:     chunker.Config{MinSize: 4096, AvgSize: 8192, MaxSize: 32768},
+		MaxPackSize: 1024 * 1024,
+		KDFParams:   &kdf,
+	})
+	if err != nil {
+		t.Fatalf("repo.Init failed: %v", err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	return r
+}
+
+func TestProtocolEndToEndAndAuth(t *testing.T) {
+	r := openTestRepo(t)
+	srv := NewServer(r, "super-secret-token")
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	client := ts.Client()
+
+	// 1. Health endpoint works without bearer token; protected endpoints require token.
+	resp, err := client.Get(ts.URL + "/api/v1/health")
+	if err != nil {
+		t.Fatalf("GET health failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on health, got %d", resp.StatusCode)
+	}
+
+	resp, err = client.Get(ts.URL + "/api/v1/snapshots")
+	if err != nil {
+		t.Fatalf("GET snapshots unauth failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", resp.StatusCode)
+	}
+
+	const token = "super-secret-token"
+
+	// 2. Full session #1: start -> manifest -> chunks/exists -> PUT chunk (and bad hash check) -> files -> structured -> commit.
+	var start1 startSessionResp
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/start", token, map[string]any{
+		"device_id":       "oppo-find-x6-pro",
+		"device_model":    "PGEM10",
+		"android_version": "15",
+	}, http.StatusOK, &start1)
+
+	chk, err := chunker.New(start1.Chunker)
+	if err != nil {
+		t.Fatalf("chunker.New failed: %v", err)
+	}
+
+	fileA := makeDeterministicPayload(64*1024, 11)
+	fileB := []byte("Find X6 Pro notes v1")
+
+	var man1 manifestResp
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/"+start1.SessionID+"/manifest", token, map[string]any{
+		"files": []map[string]any{
+			{"path": "DCIM/photo_a.bin", "size": len(fileA), "mtime_ns": 1000, "mode": "0644"},
+			{"path": "Documents/note.txt", "size": len(fileB), "mtime_ns": 2000, "mode": "0644"},
+		},
+	}, http.StatusOK, &man1)
+	if len(man1.NeedUpload) != 2 || len(man1.Unchanged) != 0 {
+		t.Fatalf("unexpected manifest #1: %+v", man1)
+	}
+
+	// Verify bad hash returns 400 on PUT /chunks/{hash}.
+	badHash := "0000000000000000000000000000000000000000000000000000000000000000"
+	doRawReq(t, client, http.MethodPut, ts.URL+"/api/v1/chunks/"+badHash, token, "application/octet-stream", []byte("corrupt"), http.StatusBadRequest)
+
+	entryA := uploadFileChunks(t, client, ts.URL, token, chk, "DCIM/photo_a.bin", 1000, fileA)
+	entryB := uploadFileChunks(t, client, ts.URL, token, chk, "Documents/note.txt", 2000, fileB)
+
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/"+start1.SessionID+"/files", token, map[string]any{
+		"files": []repo.FileEntry{entryA, entryB},
+	}, http.StatusOK, nil)
+
+	installedAppsJSON := []byte(`[{"package_name":"com.tencent.mm","app_name":"WeChat","version_name":"8.0.50"}]`)
+	contactsJSON := []byte(`[{"name":"Alice","phone":"13800138000"}]`)
+	doRawReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/"+start1.SessionID+"/structured/installed_apps", token, "application/json", installedAppsJSON, http.StatusOK)
+	doRawReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/"+start1.SessionID+"/structured/contacts", token, "application/json", contactsJSON, http.StatusOK)
+
+	var snap1 repo.Snapshot
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/"+start1.SessionID+"/commit", token, map[string]any{
+		"tags": []string{"usb-initial"},
+	}, http.StatusOK, &snap1)
+	if snap1.Stats.TotalFiles != 2 || snap1.Stats.ChangedFiles != 2 || snap1.Stats.NewChunks == 0 {
+		t.Fatalf("unexpected snap1 stats: %+v", snap1.Stats)
+	}
+
+	// 3. Incremental session #2 with last_snapshot_id:
+	//    fileB is unchanged; fileA has 100 bytes modified near the front.
+	fileAMod := make([]byte, len(fileA))
+	copy(fileAMod, fileA)
+	for i := 0; i < 100; i++ {
+		fileAMod[500+i] ^= 0xAA
+	}
+
+	var start2 startSessionResp
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/start", token, map[string]any{
+		"device_id":        "oppo-find-x6-pro",
+		"last_snapshot_id": snap1.ID,
+	}, http.StatusOK, &start2)
+
+	var man2 manifestResp
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/"+start2.SessionID+"/manifest", token, map[string]any{
+		"files": []map[string]any{
+			{"path": "DCIM/photo_a.bin", "size": len(fileAMod), "mtime_ns": 3000, "mode": "0644"},
+			{"path": "Documents/note.txt", "size": len(fileB), "mtime_ns": 2000, "mode": "0644"},
+		},
+	}, http.StatusOK, &man2)
+	if len(man2.Unchanged) != 1 || man2.Unchanged[0] != "Documents/note.txt" {
+		t.Fatalf("expected Documents/note.txt unchanged, got: %+v", man2)
+	}
+	if len(man2.NeedUpload) != 1 || man2.NeedUpload[0] != "DCIM/photo_a.bin" {
+		t.Fatalf("expected DCIM/photo_a.bin in need_upload, got: %+v", man2)
+	}
+
+	entryAMod := uploadFileChunks(t, client, ts.URL, token, chk, "DCIM/photo_a.bin", 3000, fileAMod)
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/"+start2.SessionID+"/files", token, map[string]any{
+		"files": []repo.FileEntry{entryAMod},
+	}, http.StatusOK, nil)
+
+	var snap2 repo.Snapshot
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/"+start2.SessionID+"/commit", token, nil, http.StatusOK, &snap2)
+	if snap2.Stats.UnchangedFiles != 1 || snap2.Stats.ChangedFiles != 1 {
+		t.Fatalf("unexpected snap2 file counts: %+v", snap2.Stats)
+	}
+	if snap2.Stats.ReusedChunks == 0 || snap2.Stats.DedupSavedBytes <= 0 {
+		t.Fatalf("expected reused chunks and dedup savings in snap2: %+v", snap2.Stats)
+	}
+
+	// 4. Verify snapshot list, single snapshot, file download, and structured dataset download.
+	var listResp struct {
+		Snapshots []*repo.Snapshot `json:"snapshots"`
+	}
+	doJSONReq(t, client, http.MethodGet, ts.URL+"/api/v1/snapshots", token, nil, http.StatusOK, &listResp)
+	if len(listResp.Snapshots) != 2 {
+		t.Fatalf("expected 2 snapshots, got %d", len(listResp.Snapshots))
+	}
+
+	var fetchedSnap1 repo.Snapshot
+	doJSONReq(t, client, http.MethodGet, ts.URL+"/api/v1/snapshots/"+snap1.ID, token, nil, http.StatusOK, &fetchedSnap1)
+	if fetchedSnap1.ID != snap1.ID {
+		t.Fatalf("snapshot ID mismatch: %s vs %s", fetchedSnap1.ID, snap1.ID)
+	}
+
+	gotFileA := doGetRaw(t, client, ts.URL+"/api/v1/snapshots/"+snap1.ID+"/file?path=DCIM/photo_a.bin", token, http.StatusOK)
+	if !bytes.Equal(gotFileA, fileA) {
+		t.Fatalf("downloaded snap1 fileA mismatch")
+	}
+
+	gotFileAMod := doGetRaw(t, client, ts.URL+"/api/v1/snapshots/latest/file?path=DCIM/photo_a.bin", token, http.StatusOK)
+	if !bytes.Equal(gotFileAMod, fileAMod) {
+		t.Fatalf("downloaded latest fileA mismatch")
+	}
+
+	gotApps := doGetRaw(t, client, ts.URL+"/api/v1/snapshots/"+snap1.ID+"/structured/installed_apps", token, http.StatusOK)
+	if !bytes.Equal(gotApps, installedAppsJSON) {
+		t.Fatalf("downloaded installed_apps mismatch: %q", string(gotApps))
+	}
+}
+
+func uploadFileChunks(t *testing.T, client *http.Client, baseURL, token string, chk *chunker.Chunker, path string, mtimeNs int64, data []byte) repo.FileEntry {
+	t.Helper()
+
+	type chunkPart struct {
+		hash string
+		data []byte
+	}
+	var parts []chunkPart
+	var hashes []string
+
+	sumAll := blake3.Sum256(data)
+	if err := chk.Split(bytes.NewReader(data), func(chunk []byte) error {
+		cp := make([]byte, len(chunk))
+		copy(cp, chunk)
+		s := blake3.Sum256(cp)
+		h := hex.EncodeToString(s[:])
+		parts = append(parts, chunkPart{hash: h, data: cp})
+		hashes = append(hashes, h)
+		return nil
+	}); err != nil {
+		t.Fatalf("Split failed: %v", err)
+	}
+
+	var existsResp struct {
+		Missing []string `json:"missing"`
+	}
+	doJSONReq(t, client, http.MethodPost, baseURL+"/api/v1/chunks/exists", token, map[string]any{
+		"hashes": hashes,
+	}, http.StatusOK, &existsResp)
+
+	missingSet := make(map[string]bool, len(existsResp.Missing))
+	for _, m := range existsResp.Missing {
+		missingSet[m] = true
+	}
+
+	for _, p := range parts {
+		if !missingSet[p.hash] {
+			continue
+		}
+		doRawReq(t, client, http.MethodPut, baseURL+"/api/v1/chunks/"+p.hash, token, "application/octet-stream", p.data, http.StatusOK)
+		delete(missingSet, p.hash)
+	}
+
+	return repo.FileEntry{
+		Path:        path,
+		Size:        int64(len(data)),
+		MtimeNs:     mtimeNs,
+		Mode:        "0644",
+		Chunks:      hashes,
+		ContentHash: hex.EncodeToString(sumAll[:]),
+	}
+}
+
+func doJSONReq(t *testing.T, client *http.Client, method, url, token string, reqBody any, wantStatus int, out any) {
+	t.Helper()
+	var bodyReader io.Reader
+	if reqBody != nil {
+		raw, err := json.Marshal(reqBody)
+		if err != nil {
+			t.Fatalf("marshal request: %v", err)
+		}
+		bodyReader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequest(method, url, bodyReader)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	if reqBody != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s failed: %v", method, url, err)
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	if resp.StatusCode != wantStatus {
+		t.Fatalf("%s %s: status %d != %d, body=%s", method, url, resp.StatusCode, wantStatus, string(respBytes))
+	}
+	if out != nil {
+		if err := json.Unmarshal(respBytes, out); err != nil {
+			t.Fatalf("%s %s: decode response %s: %v", method, url, string(respBytes), err)
+		}
+	}
+}
+
+func doRawReq(t *testing.T, client *http.Client, method, url, token, contentType string, payload []byte, wantStatus int) []byte {
+	t.Helper()
+	req, err := http.NewRequest(method, url, bytes.NewReader(payload))
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header.Set("Content-Type", contentType)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s failed: %v", method, url, err)
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	if resp.StatusCode != wantStatus {
+		t.Fatalf("%s %s: status %d != %d, body=%s", method, url, resp.StatusCode, wantStatus, string(respBytes))
+	}
+	return respBytes
+}
+
+func doGetRaw(t *testing.T, client *http.Client, url, token string, wantStatus int) []byte {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("GET %s failed: %v", url, err)
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	if resp.StatusCode != wantStatus {
+		t.Fatalf("GET %s: status %d != %d, body=%s", url, resp.StatusCode, wantStatus, string(respBytes))
+	}
+	return respBytes
+}
+
+func makeDeterministicPayload(size int, seed int64) []byte {
+	rng := rand.New(rand.NewSource(seed))
+	b := make([]byte, size)
+	_, _ = rng.Read(b)
+	return b
+}

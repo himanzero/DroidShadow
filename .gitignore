@@ -1,0 +1,34 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Go
+/server/bin/
+/server/dist/
+*.exe
+*.test
+*.out
+
+# Node / Web
+/web/node_modules/
+/web/dist/
+.env
+.env.local
+
+# Android / Gradle
+/android/.gradle/
+/android/build/
+/android/*/build/
+/android/local.properties
+*.apk
+*.aab
+*.iml
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# Local backup test data
+/backups/
+*.shadowrepo/

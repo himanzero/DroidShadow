@@ -1,0 +1,611 @@
+// Package api implements the DriodShadow HTTP backup and restore protocol.
+package api
+
+import (
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"driodshadow/server/internal/chunker"
+	"driodshadow/server/internal/repo"
+)
+
+const (
+	maxJSONRequestBytes  int64 = 16 * 1024 * 1024
+	maxStructuredBytes   int64 = 128 * 1024 * 1024
+	blake3HexLen               = 64
+	maxStructuredKindLen       = 64
+)
+
+// Server exposes the DriodShadow v1 HTTP API over a Repository.
+type Server struct {
+	repo      *repo.Repo
+	sessions  *SessionManager
+	authToken string
+	handler   http.Handler
+}
+
+// NewServer constructs an API Server backed by r. If authToken is non-empty,
+// all /api/v1/* endpoints except /api/v1/health require Authorization: Bearer <token>.
+func NewServer(r *repo.Repo, authToken string) *Server {
+	s := &Server{
+		repo:      r,
+		sessions:  NewSessionManager(),
+		authToken: authToken,
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
+	mux.HandleFunc("POST /api/v1/sessions/start", s.handleSessionStart)
+	mux.HandleFunc("POST /api/v1/sessions/{id}/manifest", s.handleSessionManifest)
+	mux.HandleFunc("POST /api/v1/chunks/exists", s.handleChunksExists)
+	mux.HandleFunc("PUT /api/v1/chunks/{hash}", s.handleChunkPut)
+	mux.HandleFunc("POST /api/v1/sessions/{id}/files", s.handleSessionFiles)
+	mux.HandleFunc("POST /api/v1/sessions/{id}/structured/{kind}", s.handleStructuredPut)
+	mux.HandleFunc("POST /api/v1/sessions/{id}/commit", s.handleSessionCommit)
+	mux.HandleFunc("GET /api/v1/snapshots", s.handleSnapshotsList)
+	mux.HandleFunc("GET /api/v1/snapshots/{id}", s.handleSnapshotGet)
+	mux.HandleFunc("GET /api/v1/snapshots/{id}/file", s.handleSnapshotFileGet)
+	mux.HandleFunc("GET /api/v1/snapshots/{id}/structured/{kind}", s.handleSnapshotStructuredGet)
+
+	s.handler = s.withAuth(mux)
+	return s
+}
+
+// Handler returns the HTTP handler for this Server.
+func (s *Server) Handler() http.Handler {
+	return s.handler
+}
+
+func (s *Server) withAuth(next http.Handler) http.Handler {
+	if s.authToken == "" {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/health" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		const prefix = "Bearer "
+		auth := r.Header.Get("Authorization")
+		if !strings.HasPrefix(auth, prefix) {
+			writeError(w, http.StatusUnauthorized, "missing or invalid bearer token")
+			return
+		}
+		provided := strings.TrimPrefix(auth, prefix)
+		if subtle.ConstantTimeCompare([]byte(provided), []byte(s.authToken)) != 1 {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	snaps, err := s.repo.ListSnapshots()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":    "ok",
+		"repo_id":   s.repo.RepoID(),
+		"snapshots": len(snaps),
+		"chunks":    s.repo.ChunkCount(),
+	})
+}
+
+type startSessionReq struct {
+	DeviceID       string `json:"device_id"`
+	DeviceModel    string `json:"device_model"`
+	AndroidVersion string `json:"android_version"`
+	LastSnapshotID string `json:"last_snapshot_id"`
+}
+
+type startSessionResp struct {
+	SessionID     string         `json:"session_id"`
+	RepoID        string         `json:"repo_id"`
+	BaselineID    string         `json:"baseline_id,omitempty"`
+	Chunker       chunker.Config `json:"chunker"`
+	HashAlgorithm string         `json:"hash_algorithm"`
+}
+
+func (s *Server) handleSessionStart(w http.ResponseWriter, r *http.Request) {
+	var req startSessionReq
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	if strings.TrimSpace(req.DeviceID) == "" {
+		writeError(w, http.StatusBadRequest, "device_id is required")
+		return
+	}
+
+	var baselineID string
+	baselineFiles := make(map[string]repo.FileEntry)
+	if req.LastSnapshotID != "" {
+		snap, err := s.repo.GetSnapshot(req.LastSnapshotID)
+		if err != nil {
+			if errors.Is(err, repo.ErrSnapshotNotFound) {
+				if req.LastSnapshotID != "latest" {
+					writeError(w, http.StatusNotFound, "baseline snapshot not found")
+					return
+				}
+			} else {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		} else {
+			baselineID = snap.ID
+			for _, f := range snap.Files {
+				baselineFiles[f.Path] = f
+			}
+		}
+	}
+
+	sess, err := s.sessions.Create(req.DeviceID, req.DeviceModel, req.AndroidVersion, baselineID, baselineFiles, s.repo.ChunkSeq())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusOK, startSessionResp{
+		SessionID:     sess.ID,
+		RepoID:        s.repo.RepoID(),
+		BaselineID:    baselineID,
+		Chunker:       s.repo.Chunker().Config(),
+		HashAlgorithm: "blake3",
+	})
+}
+
+type manifestItem struct {
+	Path    string `json:"path"`
+	Size    int64  `json:"size"`
+	MtimeNs int64  `json:"mtime_ns"`
+	Mode    string `json:"mode"`
+}
+
+type manifestReq struct {
+	Files []manifestItem `json:"files"`
+}
+
+type manifestResp struct {
+	Unchanged  []string `json:"unchanged"`
+	NeedUpload []string `json:"need_upload"`
+}
+
+func (s *Server) handleSessionManifest(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.loadMutableSession(w, r.PathValue("id"))
+	if !ok {
+		return
+	}
+
+	var req manifestReq
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+
+	cleanedItems := make([]manifestItem, len(req.Files))
+	for i, f := range req.Files {
+		cleaned, err := repo.ValidateRelPath(f.Path)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		f.Path = cleaned
+		cleanedItems[i] = f
+	}
+
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	if sess.Committed {
+		writeError(w, http.StatusConflict, "session already committed")
+		return
+	}
+
+	unchanged := make([]string, 0)
+	needUpload := make([]string, 0)
+	for _, f := range cleanedItems {
+		if prev, exists := sess.BaselineFiles[f.Path]; exists && prev.Size == f.Size && prev.MtimeNs == f.MtimeNs {
+			if f.Mode != "" {
+				prev.Mode = f.Mode
+			}
+			sess.Files[f.Path] = prev
+			sess.Unchanged[f.Path] = true
+			unchanged = append(unchanged, f.Path)
+		} else {
+			delete(sess.Unchanged, f.Path)
+			needUpload = append(needUpload, f.Path)
+		}
+	}
+
+	writeJSON(w, http.StatusOK, manifestResp{
+		Unchanged:  unchanged,
+		NeedUpload: needUpload,
+	})
+}
+
+type chunksExistsReq struct {
+	Hashes []string `json:"hashes"`
+}
+
+func (s *Server) handleChunksExists(w http.ResponseWriter, r *http.Request) {
+	var req chunksExistsReq
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	for _, h := range req.Hashes {
+		if !isValidHexHash(h) {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid blake3 hash %q", h))
+			return
+		}
+	}
+	missing := s.repo.HasChunks(req.Hashes)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"missing": missing,
+	})
+}
+
+func (s *Server) handleChunkPut(w http.ResponseWriter, r *http.Request) {
+	hash := strings.ToLower(r.PathValue("hash"))
+	if !isValidHexHash(hash) {
+		writeError(w, http.StatusBadRequest, "invalid chunk hash")
+		return
+	}
+
+	maxSize := int64(s.repo.Chunker().Config().MaxSize)
+	r.Body = http.MaxBytesReader(w, r.Body, maxSize)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "chunk exceeds maximum size")
+			return
+		}
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("read chunk body: %v", err))
+		return
+	}
+
+	stored, storedSize, err := s.repo.PutChunk(hash, body)
+	if err != nil {
+		if errors.Is(err, repo.ErrCorruptData) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"hash":        hash,
+		"stored":      stored,
+		"stored_size": storedSize,
+		"raw_size":    len(body),
+	})
+}
+
+type filesReq struct {
+	Files []repo.FileEntry `json:"files"`
+}
+
+func (s *Server) handleSessionFiles(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.loadMutableSession(w, r.PathValue("id"))
+	if !ok {
+		return
+	}
+
+	var req filesReq
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+
+	cleaned := make([]repo.FileEntry, len(req.Files))
+	allChunks := make([]string, 0)
+	for i, f := range req.Files {
+		cleanPath, err := repo.ValidateRelPath(f.Path)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		f.Path = cleanPath
+		normChunks := make([]string, len(f.Chunks))
+		for j, ch := range f.Chunks {
+			if !isValidHexHash(ch) {
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid chunk hash %q in file %q", ch, cleanPath))
+				return
+			}
+			norm := strings.ToLower(ch)
+			normChunks[j] = norm
+			allChunks = append(allChunks, norm)
+		}
+		f.Chunks = normChunks
+		cleaned[i] = f
+	}
+
+	if missing := s.repo.HasChunks(allChunks); len(missing) > 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error":   "missing chunks in repository",
+			"missing": missing,
+		})
+		return
+	}
+
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	if sess.Committed {
+		writeError(w, http.StatusConflict, "session already committed")
+		return
+	}
+
+	for _, f := range cleaned {
+		delete(sess.Unchanged, f.Path)
+		sess.Files[f.Path] = f
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"recorded": len(cleaned),
+	})
+}
+
+func (s *Server) handleStructuredPut(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.loadMutableSession(w, r.PathValue("id"))
+	if !ok {
+		return
+	}
+
+	kind := r.PathValue("kind")
+	if !isValidKind(kind) {
+		writeError(w, http.StatusBadRequest, "invalid structured dataset kind")
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxStructuredBytes)
+	res, err := s.repo.PutStream(r.Body)
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "structured payload exceeds limit")
+			return
+		}
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("store structured stream: %v", err))
+		return
+	}
+
+	ref := repo.BlobRef{
+		Name:        kind,
+		Size:        res.TotalBytes,
+		Chunks:      res.Chunks,
+		ContentHash: res.ContentHash,
+		UpdatedAt:   time.Now().UTC(),
+	}
+
+	sess.mu.Lock()
+	if sess.Committed {
+		sess.mu.Unlock()
+		writeError(w, http.StatusConflict, "session already committed")
+		return
+	}
+	sess.Structured[kind] = ref
+	sess.mu.Unlock()
+
+	writeJSON(w, http.StatusOK, ref)
+}
+
+type commitReq struct {
+	Tags []string `json:"tags"`
+}
+
+func (s *Server) handleSessionCommit(w http.ResponseWriter, r *http.Request) {
+	sess, ok := s.loadMutableSession(w, r.PathValue("id"))
+	if !ok {
+		return
+	}
+
+	var req commitReq
+	if r.Body != nil {
+		if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+			writeDecodeError(w, err)
+			return
+		}
+	}
+
+	snap, err := sess.Commit(s.repo, req.Tags)
+	if err != nil {
+		if errors.Is(err, ErrSessionCommitted) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) handleSnapshotsList(w http.ResponseWriter, r *http.Request) {
+	snaps, err := s.repo.ListSnapshots()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"snapshots": snaps,
+	})
+}
+
+func (s *Server) handleSnapshotGet(w http.ResponseWriter, r *http.Request) {
+	snap, err := s.repo.GetSnapshot(r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, repo.ErrSnapshotNotFound) {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) handleSnapshotFileGet(w http.ResponseWriter, r *http.Request) {
+	relPath := r.URL.Query().Get("path")
+	cleaned, err := repo.ValidateRelPath(relPath)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	snap, err := s.repo.GetSnapshot(r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, repo.ErrSnapshotNotFound) {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	idx := sort.Search(len(snap.Files), func(i int) bool {
+		return snap.Files[i].Path >= cleaned
+	})
+	var found *repo.FileEntry
+	if idx < len(snap.Files) && snap.Files[idx].Path == cleaned {
+		found = &snap.Files[idx]
+	} else {
+		// Fall back to linear scan in case a snapshot wasn't pre-sorted.
+		for i := range snap.Files {
+			if snap.Files[i].Path == cleaned {
+				found = &snap.Files[i]
+				break
+			}
+		}
+	}
+	if found == nil {
+		writeError(w, http.StatusNotFound, "file not found in snapshot")
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.FormatInt(found.Size, 10))
+	if err := s.repo.ReadFileTo(*found, w); err != nil {
+		// Headers already sent; log or stop cleanly.
+		return
+	}
+}
+
+func (s *Server) handleSnapshotStructuredGet(w http.ResponseWriter, r *http.Request) {
+	kind := r.PathValue("kind")
+	if !isValidKind(kind) {
+		writeError(w, http.StatusBadRequest, "invalid structured dataset kind")
+		return
+	}
+
+	snap, err := s.repo.GetSnapshot(r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, repo.ErrSnapshotNotFound) {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	ref, ok := snap.Structured[kind]
+	if !ok {
+		writeError(w, http.StatusNotFound, "structured dataset not found in snapshot")
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.FormatInt(ref.Size, 10))
+	_ = s.repo.ReadChunksTo(ref.Chunks, ref.ContentHash, w)
+}
+
+func (s *Server) loadMutableSession(w http.ResponseWriter, id string) (*Session, bool) {
+	sess, err := s.sessions.Get(id)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "session not found")
+		return nil, false
+	}
+	sess.mu.Lock()
+	committed := sess.Committed
+	sess.mu.Unlock()
+	if committed {
+		writeError(w, http.StatusConflict, "session already committed")
+		return nil, false
+	}
+	return sess, true
+}
+
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONRequestBytes)
+	dec := json.NewDecoder(r.Body)
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	return nil
+}
+
+func decodeOptionalJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONRequestBytes)
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		return err
+	}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return nil
+	}
+	return json.Unmarshal(data, dst)
+}
+
+func writeDecodeError(w http.ResponseWriter, err error) {
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+		return
+	}
+	writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid json: %v", err))
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func isValidHexHash(s string) bool {
+	if len(s) != blake3HexLen {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+func isValidKind(kind string) bool {
+	if len(kind) == 0 || len(kind) > maxStructuredKindLen {
+		return false
+	}
+	for i := 0; i < len(kind); i++ {
+		c := kind[i]
+		isLower := c >= 'a' && c <= 'z'
+		isUpper := c >= 'A' && c <= 'Z'
+		isDigit := c >= '0' && c <= '9'
+		if !isLower && !isUpper && !isDigit && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}

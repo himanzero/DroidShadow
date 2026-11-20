@@ -1,0 +1,196 @@
+package api
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"driodshadow/server/internal/repo"
+)
+
+var (
+	// ErrSessionNotFound is returned when an unknown session ID is referenced.
+	ErrSessionNotFound = errors.New("api: session not found")
+	// ErrSessionCommitted is returned when mutating an already-committed session.
+	ErrSessionCommitted = errors.New("api: session already committed")
+)
+
+// Session tracks in-progress backup state between start and commit.
+type Session struct {
+	mu             sync.Mutex
+	ID             string
+	DeviceID       string
+	DeviceModel    string
+	AndroidVersion string
+	BaselineID     string
+	BaselineFiles  map[string]repo.FileEntry
+	Files          map[string]repo.FileEntry
+	Unchanged      map[string]bool
+	Structured     map[string]repo.BlobRef
+	StartChunkSeq  uint64
+	StartedAt      time.Time
+	Committed      bool
+}
+
+// SessionManager manages active backup sessions in memory.
+type SessionManager struct {
+	mu       sync.RWMutex
+	sessions map[string]*Session
+}
+
+// NewSessionManager creates an empty thread-safe SessionManager.
+func NewSessionManager() *SessionManager {
+	return &SessionManager{
+		sessions: make(map[string]*Session),
+	}
+}
+
+// Create initializes and stores a new backup session.
+func (m *SessionManager) Create(deviceID, deviceModel, androidVersion, baselineID string, baselineFiles map[string]repo.FileEntry, startChunkSeq uint64) (*Session, error) {
+	idBytes := make([]byte, 12)
+	if _, err := io.ReadFull(rand.Reader, idBytes); err != nil {
+		return nil, fmt.Errorf("api: generate session id: %w", err)
+	}
+	if baselineFiles == nil {
+		baselineFiles = make(map[string]repo.FileEntry)
+	}
+
+	sess := &Session{
+		ID:             hex.EncodeToString(idBytes),
+		DeviceID:       deviceID,
+		DeviceModel:    deviceModel,
+		AndroidVersion: androidVersion,
+		BaselineID:     baselineID,
+		BaselineFiles:  baselineFiles,
+		Files:          make(map[string]repo.FileEntry),
+		Unchanged:      make(map[string]bool),
+		Structured:     make(map[string]repo.BlobRef),
+		StartChunkSeq:  startChunkSeq,
+		StartedAt:      time.Now().UTC(),
+	}
+
+	m.mu.Lock()
+	m.sessions[sess.ID] = sess
+	m.mu.Unlock()
+
+	return sess, nil
+}
+
+// Get retrieves an active session by ID.
+func (m *SessionManager) Get(id string) (*Session, error) {
+	m.mu.RLock()
+	sess, ok := m.sessions[id]
+	m.mu.RUnlock()
+	if !ok {
+		return nil, ErrSessionNotFound
+	}
+	return sess, nil
+}
+
+// Commit finalizes the session, builds a Snapshot with deduplication stats, and persists it to r.
+func (s *Session) Commit(r *repo.Repo, tags []string) (*repo.Snapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.Committed {
+		return nil, ErrSessionCommitted
+	}
+
+	paths := make([]string, 0, len(s.Files))
+	for p := range s.Files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+
+	files := make([]repo.FileEntry, 0, len(paths))
+	var stats repo.SnapshotStats
+	seenNew := make(map[string]struct{})
+
+	countChunk := func(id string) {
+		if _, counted := seenNew[id]; counted {
+			stats.ReusedChunks++
+			return
+		}
+		loc, seq, ok := r.ChunkMeta(id)
+		if ok && seq > s.StartChunkSeq {
+			seenNew[id] = struct{}{}
+			stats.NewChunks++
+			stats.UploadedBytes += int64(loc.RawSize)
+			stats.StoredBytes += int64(loc.SealedLen)
+		} else {
+			stats.ReusedChunks++
+		}
+	}
+
+	for _, p := range paths {
+		entry := s.Files[p]
+		files = append(files, entry)
+		stats.TotalFiles++
+		stats.TotalBytes += entry.Size
+
+		if s.Unchanged[p] {
+			stats.UnchangedFiles++
+			stats.ReusedChunks += len(entry.Chunks)
+			continue
+		}
+
+		stats.ChangedFiles++
+		for _, ch := range entry.Chunks {
+			countChunk(ch)
+		}
+	}
+
+	var structuredCopy map[string]repo.BlobRef
+	if len(s.Structured) > 0 {
+		structuredCopy = make(map[string]repo.BlobRef, len(s.Structured))
+		kinds := make([]string, 0, len(s.Structured))
+		for k := range s.Structured {
+			kinds = append(kinds, k)
+		}
+		sort.Strings(kinds)
+		for _, k := range kinds {
+			ref := s.Structured[k]
+			structuredCopy[k] = ref
+			stats.TotalBytes += ref.Size
+			for _, ch := range ref.Chunks {
+				countChunk(ch)
+			}
+		}
+	}
+
+	if stats.TotalBytes >= stats.UploadedBytes {
+		stats.DedupSavedBytes = stats.TotalBytes - stats.UploadedBytes
+	}
+	stats.DurationMs = time.Since(s.StartedAt).Milliseconds()
+
+	var cleanTags []string
+	for _, t := range tags {
+		if trimmed := strings.TrimSpace(t); trimmed != "" {
+			cleanTags = append(cleanTags, trimmed)
+		}
+	}
+
+	snap := &repo.Snapshot{
+		ParentID:    s.BaselineID,
+		DeviceID:    s.DeviceID,
+		DeviceModel: s.DeviceModel,
+		Source:      "protocol-v1",
+		CreatedAt:   time.Now().UTC(),
+		Files:       files,
+		Structured:  structuredCopy,
+		Stats:       stats,
+		Tags:        cleanTags,
+	}
+
+	if err := r.WriteSnapshot(snap); err != nil {
+		return nil, err
+	}
+	s.Committed = true
+	return snap, nil
+}
