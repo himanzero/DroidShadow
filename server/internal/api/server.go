@@ -11,6 +11,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"os"
 	"path"
 	"path/filepath"
 	"sort"
@@ -21,6 +22,7 @@ import (
 
 	"driodshadow/server/internal/adb"
 	"driodshadow/server/internal/chunker"
+	"driodshadow/server/internal/crypto"
 	"driodshadow/server/internal/repo"
 )
 
@@ -41,9 +43,16 @@ func WithADBClient(c *adb.Client) ServerOption {
 	}
 }
 
-// Server exposes the DriodShadow v1 HTTP API over a Repository.
+// WithVaultManager configures a dynamic VaultManager for Web UI setup/unlock/lock workflows.
+func WithVaultManager(vm *VaultManager) ServerOption {
+	return func(s *Server) {
+		s.vault = vm
+	}
+}
+
+// Server exposes the DriodShadow v1 HTTP API over a Repository or VaultManager.
 type Server struct {
-	repo      *repo.Repo
+	vault     *VaultManager
 	sessions  *SessionManager
 	authToken string
 	handler   http.Handler
@@ -64,7 +73,6 @@ func NewServer(r *repo.Repo, authToken string) *Server {
 // NewServerWithOptions constructs an API Server with optional configuration.
 func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) *Server {
 	s := &Server{
-		repo:      r,
 		sessions:  NewSessionManager(),
 		authToken: authToken,
 		adbState:  ADBBackupState{State: "idle"},
@@ -74,9 +82,17 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 			opt(s)
 		}
 	}
+	if s.vault == nil {
+		s.vault = NewVaultManagerWithRepo(r, "")
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
+	mux.HandleFunc("GET /api/v1/vault/status", s.handleVaultStatus)
+	mux.HandleFunc("GET /api/v1/vault/inspect", s.handleVaultInspect)
+	mux.HandleFunc("POST /api/v1/vault/init", s.handleVaultInit)
+	mux.HandleFunc("POST /api/v1/vault/unlock", s.handleVaultUnlock)
+	mux.HandleFunc("POST /api/v1/vault/lock", s.handleVaultLock)
 	mux.HandleFunc("POST /api/v1/sessions/start", s.handleSessionStart)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/manifest", s.handleSessionManifest)
 	mux.HandleFunc("POST /api/v1/chunks/exists", s.handleChunksExists)
@@ -96,7 +112,7 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 	return s
 }
 
-// Close cancels any active background ADB job and waits for it to finish.
+// Close cancels any active background ADB job, waits for completion, and closes owned repositories.
 func (s *Server) Close() {
 	s.adbMu.Lock()
 	cancel := s.adbCancel
@@ -105,6 +121,25 @@ func (s *Server) Close() {
 		cancel()
 	}
 	s.adbWG.Wait()
+	if s.vault != nil {
+		_ = s.vault.Close()
+	}
+}
+
+func (s *Server) activeRepo() *repo.Repo {
+	if s.vault == nil {
+		return nil
+	}
+	return s.vault.ActiveRepo()
+}
+
+func (s *Server) requireRepo(w http.ResponseWriter) *repo.Repo {
+	r := s.activeRepo()
+	if r == nil {
+		writeCodeError(w, http.StatusLocked, "vault is locked", "vault_locked")
+		return nil
+	}
+	return r
 }
 
 // Handler returns the HTTP handler for this Server.
@@ -137,22 +172,146 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	snaps, err := s.repo.ListSnapshots()
+	st := s.vault.Status()
+	active := s.activeRepo()
+	if active == nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":         "ok",
+			"version":        "0.3.0",
+			"vault_state":    st.State,
+			"snapshots":      0,
+			"chunks":         0,
+			"cipher":         "aes-256-gcm",
+			"kdf":            "argon2id",
+			"hash_algorithm": "blake3",
+		})
+		return
+	}
+
+	snaps, err := active.ListSnapshots()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":         "ok",
-		"version":        "0.2.0",
-		"repo_id":        s.repo.RepoID(),
+		"version":        "0.3.0",
+		"vault_state":    st.State,
+		"repo_id":        active.RepoID(),
 		"snapshots":      len(snaps),
-		"chunks":         s.repo.ChunkCount(),
-		"chunker":        s.repo.Chunker().Config(),
+		"chunks":         active.ChunkCount(),
+		"chunker":        active.Chunker().Config(),
 		"cipher":         "aes-256-gcm",
 		"kdf":            "argon2id",
 		"hash_algorithm": "blake3",
 	})
+}
+
+func (s *Server) handleVaultStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.vault.Status())
+}
+
+func (s *Server) handleVaultInspect(w http.ResponseWriter, r *http.Request) {
+	expanded, exists, isRepo, err := s.vault.InspectPath(r.URL.Query().Get("path"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"path":    expanded,
+		"exists":  exists,
+		"is_repo": isRepo,
+	})
+}
+
+type vaultCredsReq struct {
+	RepoPath string `json:"repo_path"`
+	Password string `json:"password"`
+}
+
+func (s *Server) isADBBackupRunning() bool {
+	s.adbMu.Lock()
+	running := s.adbState.State == "running"
+	s.adbMu.Unlock()
+	return running
+}
+
+func (s *Server) resetADBState() {
+	s.adbMu.Lock()
+	s.adbState = ADBBackupState{State: "idle"}
+	s.adbMu.Unlock()
+}
+
+func (s *Server) handleVaultInit(w http.ResponseWriter, r *http.Request) {
+	if s.isADBBackupRunning() {
+		writeCodeError(w, http.StatusConflict, "cannot switch vault while an ADB backup is running", "backup_running")
+		return
+	}
+	var req vaultCredsReq
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	if req.Password == "" {
+		writeCodeError(w, http.StatusBadRequest, "passphrase is required", "password_required")
+		return
+	}
+	st, err := s.vault.InitVault(req.RepoPath, req.Password, nil)
+	if err != nil {
+		if errors.Is(err, repo.ErrRepoExists) {
+			writeCodeError(w, http.StatusConflict, "repository already exists", "repo_exists")
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.resetADBState()
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) handleVaultUnlock(w http.ResponseWriter, r *http.Request) {
+	if s.isADBBackupRunning() {
+		writeCodeError(w, http.StatusConflict, "cannot switch vault while an ADB backup is running", "backup_running")
+		return
+	}
+	var req vaultCredsReq
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	if req.Password == "" {
+		writeCodeError(w, http.StatusBadRequest, "passphrase is required", "password_required")
+		return
+	}
+	st, err := s.vault.UnlockVault(req.RepoPath, req.Password)
+	if err != nil {
+		if errors.Is(err, crypto.ErrDecryptFailed) {
+			writeCodeError(w, http.StatusBadRequest, "invalid passphrase", "invalid_password")
+			return
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			writeCodeError(w, http.StatusNotFound, "repository not found", "repo_not_found")
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.resetADBState()
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) handleVaultLock(w http.ResponseWriter, r *http.Request) {
+	if s.isADBBackupRunning() {
+		writeCodeError(w, http.StatusConflict, "cannot lock vault while an ADB backup is running", "backup_running")
+		return
+	}
+	st, err := s.vault.LockVault()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.resetADBState()
+	writeJSON(w, http.StatusOK, st)
 }
 
 type startSessionReq struct {
@@ -171,6 +330,11 @@ type startSessionResp struct {
 }
 
 func (s *Server) handleSessionStart(w http.ResponseWriter, r *http.Request) {
+	active := s.requireRepo(w)
+	if active == nil {
+		return
+	}
+
 	var req startSessionReq
 	if err := decodeJSONBody(w, r, &req); err != nil {
 		writeDecodeError(w, err)
@@ -184,7 +348,7 @@ func (s *Server) handleSessionStart(w http.ResponseWriter, r *http.Request) {
 	var baselineID string
 	baselineFiles := make(map[string]repo.FileEntry)
 	if req.LastSnapshotID != "" {
-		snap, err := s.repo.GetSnapshot(req.LastSnapshotID)
+		snap, err := active.GetSnapshot(req.LastSnapshotID)
 		if err != nil {
 			if errors.Is(err, repo.ErrSnapshotNotFound) {
 				if req.LastSnapshotID != "latest" {
@@ -203,7 +367,7 @@ func (s *Server) handleSessionStart(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	sess, err := s.sessions.Create(req.DeviceID, req.DeviceModel, req.AndroidVersion, baselineID, baselineFiles, s.repo.ChunkSeq())
+	sess, err := s.sessions.Create(req.DeviceID, req.DeviceModel, req.AndroidVersion, baselineID, baselineFiles, active.ChunkSeq())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -211,9 +375,9 @@ func (s *Server) handleSessionStart(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, startSessionResp{
 		SessionID:     sess.ID,
-		RepoID:        s.repo.RepoID(),
+		RepoID:        active.RepoID(),
 		BaselineID:    baselineID,
-		Chunker:       s.repo.Chunker().Config(),
+		Chunker:       active.Chunker().Config(),
 		HashAlgorithm: "blake3",
 	})
 }
@@ -291,6 +455,11 @@ type chunksExistsReq struct {
 }
 
 func (s *Server) handleChunksExists(w http.ResponseWriter, r *http.Request) {
+	active := s.requireRepo(w)
+	if active == nil {
+		return
+	}
+
 	var req chunksExistsReq
 	if err := decodeJSONBody(w, r, &req); err != nil {
 		writeDecodeError(w, err)
@@ -302,20 +471,25 @@ func (s *Server) handleChunksExists(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	missing := s.repo.HasChunks(req.Hashes)
+	missing := active.HasChunks(req.Hashes)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"missing": missing,
 	})
 }
 
 func (s *Server) handleChunkPut(w http.ResponseWriter, r *http.Request) {
+	active := s.requireRepo(w)
+	if active == nil {
+		return
+	}
+
 	hash := strings.ToLower(r.PathValue("hash"))
 	if !isValidHexHash(hash) {
 		writeError(w, http.StatusBadRequest, "invalid chunk hash")
 		return
 	}
 
-	maxSize := int64(s.repo.Chunker().Config().MaxSize)
+	maxSize := int64(active.Chunker().Config().MaxSize)
 	r.Body = http.MaxBytesReader(w, r.Body, maxSize)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -328,7 +502,7 @@ func (s *Server) handleChunkPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stored, storedSize, err := s.repo.PutChunk(hash, body)
+	stored, storedSize, err := active.PutChunk(hash, body)
 	if err != nil {
 		if errors.Is(err, repo.ErrCorruptData) {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -351,6 +525,11 @@ type filesReq struct {
 }
 
 func (s *Server) handleSessionFiles(w http.ResponseWriter, r *http.Request) {
+	active := s.requireRepo(w)
+	if active == nil {
+		return
+	}
+
 	sess, ok := s.loadMutableSession(w, r.PathValue("id"))
 	if !ok {
 		return
@@ -385,7 +564,7 @@ func (s *Server) handleSessionFiles(w http.ResponseWriter, r *http.Request) {
 		cleaned[i] = f
 	}
 
-	if missing := s.repo.HasChunks(allChunks); len(missing) > 0 {
+	if missing := active.HasChunks(allChunks); len(missing) > 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
 			"error":   "missing chunks in repository",
 			"missing": missing,
@@ -411,6 +590,11 @@ func (s *Server) handleSessionFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStructuredPut(w http.ResponseWriter, r *http.Request) {
+	active := s.requireRepo(w)
+	if active == nil {
+		return
+	}
+
 	sess, ok := s.loadMutableSession(w, r.PathValue("id"))
 	if !ok {
 		return
@@ -423,7 +607,7 @@ func (s *Server) handleStructuredPut(w http.ResponseWriter, r *http.Request) {
 	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxStructuredBytes)
-	res, err := s.repo.PutStream(r.Body)
+	res, err := active.PutStream(r.Body)
 	if err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
@@ -459,6 +643,11 @@ type commitReq struct {
 }
 
 func (s *Server) handleSessionCommit(w http.ResponseWriter, r *http.Request) {
+	active := s.requireRepo(w)
+	if active == nil {
+		return
+	}
+
 	sess, ok := s.loadMutableSession(w, r.PathValue("id"))
 	if !ok {
 		return
@@ -472,7 +661,7 @@ func (s *Server) handleSessionCommit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	snap, err := sess.Commit(s.repo, req.Tags)
+	snap, err := sess.Commit(active, req.Tags)
 	if err != nil {
 		if errors.Is(err, ErrSessionCommitted) {
 			writeError(w, http.StatusConflict, err.Error())
@@ -485,7 +674,12 @@ func (s *Server) handleSessionCommit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSnapshotsList(w http.ResponseWriter, r *http.Request) {
-	snaps, err := s.repo.ListSnapshots()
+	active := s.requireRepo(w)
+	if active == nil {
+		return
+	}
+
+	snaps, err := active.ListSnapshots()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -496,7 +690,12 @@ func (s *Server) handleSnapshotsList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSnapshotGet(w http.ResponseWriter, r *http.Request) {
-	snap, err := s.repo.GetSnapshot(r.PathValue("id"))
+	active := s.requireRepo(w)
+	if active == nil {
+		return
+	}
+
+	snap, err := active.GetSnapshot(r.PathValue("id"))
 	if err != nil {
 		if errors.Is(err, repo.ErrSnapshotNotFound) {
 			writeError(w, http.StatusNotFound, err.Error())
@@ -509,6 +708,11 @@ func (s *Server) handleSnapshotGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSnapshotFileGet(w http.ResponseWriter, r *http.Request) {
+	active := s.requireRepo(w)
+	if active == nil {
+		return
+	}
+
 	relPath := r.URL.Query().Get("path")
 	cleaned, err := repo.ValidateRelPath(relPath)
 	if err != nil {
@@ -516,7 +720,7 @@ func (s *Server) handleSnapshotFileGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	snap, err := s.repo.GetSnapshot(r.PathValue("id"))
+	snap, err := active.GetSnapshot(r.PathValue("id"))
 	if err != nil {
 		if errors.Is(err, repo.ErrSnapshotNotFound) {
 			writeError(w, http.StatusNotFound, err.Error())
@@ -565,7 +769,7 @@ func (s *Server) handleSnapshotFileGet(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Length", strconv.FormatInt(found.Size, 10))
-	if err := s.repo.ReadFileTo(*found, w); err != nil {
+	if err := active.ReadFileTo(*found, w); err != nil {
 		// Headers already sent; log or stop cleanly.
 		return
 	}
@@ -610,13 +814,18 @@ func detectInlineMime(filePath string) string {
 }
 
 func (s *Server) handleSnapshotStructuredGet(w http.ResponseWriter, r *http.Request) {
+	active := s.requireRepo(w)
+	if active == nil {
+		return
+	}
+
 	kind := r.PathValue("kind")
 	if !isValidKind(kind) {
 		writeError(w, http.StatusBadRequest, "invalid structured dataset kind")
 		return
 	}
 
-	snap, err := s.repo.GetSnapshot(r.PathValue("id"))
+	snap, err := active.GetSnapshot(r.PathValue("id"))
 	if err != nil {
 		if errors.Is(err, repo.ErrSnapshotNotFound) {
 			writeError(w, http.StatusNotFound, err.Error())
@@ -634,7 +843,7 @@ func (s *Server) handleSnapshotStructuredGet(w http.ResponseWriter, r *http.Requ
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Length", strconv.FormatInt(ref.Size, 10))
-	_ = s.repo.ReadChunksTo(ref.Chunks, ref.ContentHash, w)
+	_ = active.ReadChunksTo(ref.Chunks, ref.ContentHash, w)
 }
 
 func (s *Server) loadMutableSession(w http.ResponseWriter, id string) (*Session, bool) {
@@ -691,6 +900,10 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func writeCodeError(w http.ResponseWriter, status int, msg, code string) {
+	writeJSON(w, status, map[string]string{"error": msg, "code": code})
 }
 
 func isValidHexHash(s string) bool {

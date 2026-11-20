@@ -137,3 +137,10 @@ export const CpuIcon: React.FC<IconProps> = ({ size = 15, className }) => (
     <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3" />
   </svg>
 );
+
+export const LockIcon: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...baseProps(size, className)}>
+    <rect x="5" y="11" width="14" height="9.5" rx="2" />
+    <path d="M8.5 11V7.5a3.5 3.5 0 017 0V11" />
+  </svg>
+);

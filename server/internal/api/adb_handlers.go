@@ -110,6 +110,11 @@ func (s *Server) handleADBDevices(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
+	activeRepo := s.requireRepo(w)
+	if activeRepo == nil {
+		return
+	}
+
 	client, err := s.resolveADBClient()
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
@@ -158,7 +163,7 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 		defer s.adbWG.Done()
 		defer cancel()
 
-		res, runErr := adb.BackupDevice(ctx, client, s.repo, adb.BackupOptions{
+		res, runErr := adb.BackupDevice(ctx, client, activeRepo, adb.BackupOptions{
 			Serial:            strings.TrimSpace(req.Serial),
 			RemoteRoot:        remoteRoot,
 			Excludes:          adb.DefaultExcludes(),

@@ -5,6 +5,7 @@ Thumbs.db
 # Go
 /server/bin/
 /server/dist/
+/build/
 *.exe
 *.test
 *.out

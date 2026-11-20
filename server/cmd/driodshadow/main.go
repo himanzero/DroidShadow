@@ -17,6 +17,7 @@ import (
 
 	"driodshadow/server/internal/adb"
 	"driodshadow/server/internal/api"
+	"driodshadow/server/internal/launcher"
 	"driodshadow/server/internal/repo"
 	"driodshadow/server/internal/webui"
 )
@@ -30,11 +31,12 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		printUsage()
-		return errors.New("subcommand required")
+		return runDesktop(nil)
 	}
 
 	switch args[0] {
+	case "desktop":
+		return runDesktop(args[1:])
 	case "init":
 		return cmdInit(args[1:])
 	case "devices":
@@ -64,17 +66,19 @@ func printUsage() {
 	fmt.Fprintln(os.Stderr, `DriodShadow Server CLI
 
 Usage:
+  driodshadow                  Launch desktop Web UI and open browser automatically
   driodshadow <command> [flags]
 
 Commands:
+  desktop            Start the local Web UI & API and open the browser automatically
+  serve              Start the DriodShadow Web UI & HTTP protocol server
   init               Initialize a new encrypted backup repository
   devices            List Android devices attached via USB ADB
   backup-adb         Stream an incremental backup from a USB ADB device
   backup-dir         Back up a local directory into an incremental snapshot
   snapshots          List snapshots stored in the repository
   export-structured  Decrypt and export a structured dataset (e.g. installed_apps)
-  restore            Restore a snapshot (ID or "latest") to a target directory
-  serve              Start the DriodShadow HTTP protocol server`)
+  restore            Restore a snapshot (ID or "latest") to a target directory`)
 }
 
 func cmdInit(args []string) error {
@@ -209,35 +213,103 @@ func cmdRestore(args []string) error {
 	return nil
 }
 
-func cmdServe(args []string) error {
-	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	repoPath := fs.String("repo", "", "path to repository directory")
-	addr := fs.String("addr", "127.0.0.1:8765", "HTTP listen address")
+type serveConfig struct {
+	repoPath          string
+	addr              string
+	token             string
+	noUI              bool
+	openBrowser       bool
+	allowPortFallback bool
+	singleInstance    bool
+	password          string
+}
+
+func runDesktop(args []string) error {
+	fs := flag.NewFlagSet("desktop", flag.ContinueOnError)
+	repoPath := fs.String("repo", "", "optional repository path (defaults to last used or ~/DriodShadowVault)")
+	addr := fs.String("addr", "127.0.0.1:8765", "preferred HTTP listen address")
 	token := fs.String("token", "", "optional bearer authentication token")
-	noUI := fs.Bool("no-ui", false, "disable embedded Web UI and serve API only")
-	password := fs.String("password", "", "repository passphrase (or DRIODSHADOW_PASSWORD)")
+	password := fs.String("password", "", "optional repository passphrase (or DRIODSHADOW_PASSWORD)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *repoPath == "" {
-		return errors.New("--repo is required")
+
+	return serveWithConfig(serveConfig{
+		repoPath:          *repoPath,
+		addr:              *addr,
+		token:             *token,
+		openBrowser:       true,
+		allowPortFallback: true,
+		singleInstance:    true,
+		password:          *password,
+	})
+}
+
+func cmdServe(args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	repoPath := fs.String("repo", "", "optional path to repository directory (managed in Web UI if omitted)")
+	addr := fs.String("addr", "127.0.0.1:8765", "HTTP listen address")
+	token := fs.String("token", "", "optional bearer authentication token")
+	noUI := fs.Bool("no-ui", false, "disable embedded Web UI and serve API only")
+	openBrowser := fs.Bool("open", false, "open default browser automatically on startup")
+	password := fs.String("password", "", "optional repository passphrase (or DRIODSHADOW_PASSWORD)")
+	if err := fs.Parse(args); err != nil {
+		return err
 	}
-	pw, err := resolvePassword(*password)
+
+	return serveWithConfig(serveConfig{
+		repoPath:    *repoPath,
+		addr:        *addr,
+		token:       *token,
+		noUI:        *noUI,
+		openBrowser: *openBrowser,
+		password:    *password,
+	})
+}
+
+func serveWithConfig(cfg serveConfig) error {
+	if cfg.singleInstance && !cfg.noUI && launcher.IsHealthyInstance(cfg.addr, 400*time.Millisecond) {
+		url := launcher.BrowserURL(cfg.addr)
+		fmt.Printf("DriodShadow is already running at %s\n", url)
+		if cfg.openBrowser {
+			if err := launcher.OpenBrowser(url); err != nil {
+				fmt.Fprintf(os.Stderr, "warning: could not open browser automatically: %v\n", err)
+			}
+		}
+		return nil
+	}
+
+	appCfgPath, err := api.DefaultAppConfigPath()
+	if err != nil {
+		appCfgPath = ""
+	}
+	vm, err := api.NewVaultManager(appCfgPath)
+	if err != nil {
+		return err
+	}
+	defer vm.Close()
+
+	if strings.TrimSpace(cfg.repoPath) != "" {
+		pw, pwErr := resolvePassword(cfg.password)
+		if pwErr == nil {
+			if _, err := vm.UnlockVault(cfg.repoPath, pw); err != nil {
+				return err
+			}
+		} else if err := vm.SetInitialPath(cfg.repoPath); err != nil {
+			return err
+		}
+	}
+
+	ln, boundAddr, err := launcher.ListenWithFallback(cfg.addr, cfg.allowPortFallback)
 	if err != nil {
 		return err
 	}
 
-	r, err := repo.Open(*repoPath, pw)
-	if err != nil {
-		return err
-	}
-	defer r.Close()
-
-	apiSrv := api.NewServer(r, *token)
+	apiSrv := api.NewServerWithOptions(nil, cfg.token, api.WithVaultManager(vm))
 	defer apiSrv.Close()
 
 	var handler http.Handler
-	if *noUI {
+	if cfg.noUI {
 		handler = apiSrv.Handler()
 	} else {
 		rootMux := http.NewServeMux()
@@ -247,7 +319,6 @@ func cmdServe(args []string) error {
 	}
 
 	httpSrv := &http.Server{
-		Addr:              *addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -255,18 +326,30 @@ func cmdServe(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	browserURL := launcher.BrowserURL(boundAddr)
+	st := vm.Status()
+	if cfg.noUI {
+		fmt.Printf("DriodShadow API server listening on http://%s (vault=%s, ui=disabled)\n", boundAddr, st.State)
+	} else {
+		fmt.Printf("DriodShadow Web UI & API listening on %s (vault=%s)\n", browserURL, st.State)
+	}
+
 	errCh := make(chan error, 1)
 	go func() {
-		if *noUI {
-			fmt.Printf("DriodShadow API server listening on http://%s (repo=%s, ui=disabled)\n", *addr, r.RepoID())
-		} else {
-			fmt.Printf("DriodShadow Web UI & API listening on http://%s/ (repo=%s)\n", *addr, r.RepoID())
-		}
-		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 		close(errCh)
 	}()
+
+	if cfg.openBrowser && !cfg.noUI {
+		go func() {
+			time.Sleep(80 * time.Millisecond)
+			if err := launcher.OpenBrowser(browserURL); err != nil {
+				fmt.Fprintf(os.Stderr, "warning: could not open browser automatically: %v\n", err)
+			}
+		}()
+	}
 
 	select {
 	case err := <-errCh:

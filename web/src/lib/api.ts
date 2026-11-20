@@ -7,13 +7,29 @@ export interface ChunkerConfig {
 export interface HealthResponse {
   status: string;
   version?: string;
-  repo_id: string;
+  vault_state?: 'uninitialized' | 'locked' | 'unlocked';
+  repo_id?: string;
   snapshots: number;
   chunks: number;
   chunker?: ChunkerConfig;
   cipher?: string;
   kdf?: string;
   hash_algorithm?: string;
+}
+
+export interface VaultStatus {
+  state: 'uninitialized' | 'locked' | 'unlocked';
+  default_repo_path: string;
+  current_repo_path: string;
+  recent_repos: string[];
+  repo_exists: boolean;
+  repo_id?: string;
+}
+
+export interface VaultInspectResponse {
+  path: string;
+  exists: boolean;
+  is_repo: boolean;
 }
 
 export interface FileEntry {
@@ -116,6 +132,18 @@ export class UnauthorizedError extends Error {
   }
 }
 
+export class APIError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = 'APIError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
 const TOKEN_STORAGE_KEY = 'driodshadow.token';
 
 export function getStoredToken(): string {
@@ -150,21 +178,56 @@ async function requestJSON<T>(url: string, init?: RequestInit): Promise<T> {
   }
   if (!resp.ok) {
     let errMsg = `HTTP ${resp.status}`;
+    let errCode: string | undefined;
     try {
-      const body = (await resp.json()) as { error?: string };
+      const body = (await resp.json()) as { error?: string; code?: string };
       if (body.error) {
         errMsg = body.error;
+      }
+      if (body.code) {
+        errCode = body.code;
       }
     } catch {
       // Keep default message.
     }
-    throw new Error(errMsg);
+    throw new APIError(errMsg, resp.status, errCode);
   }
   return (await resp.json()) as T;
 }
 
 export async function fetchHealth(): Promise<HealthResponse> {
   return requestJSON<HealthResponse>('/api/v1/health');
+}
+
+export async function fetchVaultStatus(): Promise<VaultStatus> {
+  return requestJSON<VaultStatus>('/api/v1/vault/status');
+}
+
+export async function inspectVaultPath(path: string): Promise<VaultInspectResponse> {
+  const qs = path.trim() ? `?path=${encodeURIComponent(path.trim())}` : '';
+  return requestJSON<VaultInspectResponse>(`/api/v1/vault/inspect${qs}`);
+}
+
+export async function initVault(repoPath: string, password: string): Promise<VaultStatus> {
+  return requestJSON<VaultStatus>('/api/v1/vault/init', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repo_path: repoPath, password }),
+  });
+}
+
+export async function unlockVault(repoPath: string, password: string): Promise<VaultStatus> {
+  return requestJSON<VaultStatus>('/api/v1/vault/unlock', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repo_path: repoPath, password }),
+  });
+}
+
+export async function lockVault(): Promise<VaultStatus> {
+  return requestJSON<VaultStatus>('/api/v1/vault/lock', {
+    method: 'POST',
+  });
 }
 
 export async function fetchSnapshots(): Promise<Snapshot[]> {

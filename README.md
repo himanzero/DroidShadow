@@ -30,36 +30,60 @@ DriodShadow/
 └── android/               # Android Kotlin 伴侣 App
 ```
 
-## 快速开始（USB ADB 有线全量/增量备份）
+## 快速开始（零配置桌面启动，推荐）
 
-手机开启“开发者选项 -> USB 调试”并通过数据线连接电脑后，可直接在 `server/` 目录下编译运行：
+最简单的方式是**不带任何参数直接启动**，或打包为可双击运行的 macOS `.app`：
+
+### 方式 A：双击运行的 macOS `.app`（推荐）
+
+```bash
+./scripts/build_macos_app.sh
+open build/DriodShadow.app
+```
+
+双击 `DriodShadow.app` 后会自动在后台启动服务端并弹出浏览器；首次打开即可在网页里创建或解锁保险库（默认路径 `~/DriodShadowVault`，也支持外接移动硬盘），插上手机后网页会自动识别并亮起绿灯。
+
+### 方式 B：单二进制零参数启动（macOS / Linux / Windows）
 
 ```bash
 cd server
-go build -o driodshadow ./cmd/driodshadow
+go build -o ./bin/driodshadow ./cmd/driodshadow
+./bin/driodshadow
+```
+
+直接运行 `./bin/driodshadow`（无需 `--repo` 和密码）会自动打开默认浏览器，在网页引导页完成创建、解锁或切换仓库。
+
+---
+
+## 命令行高阶用法（脚本 / 定时任务 / 无界面）
+
+手机开启“开发者选项 -> USB 调试”并通过数据线连接电脑后，也可纯命令行操作：
+
+```bash
+cd server
+go build -o ./bin/driodshadow ./cmd/driodshadow
 
 # 1. 查看已连接的手机
-./driodshadow devices
+./bin/driodshadow devices
 
 # 2. 初始化加密备份仓库
 export DRIODSHADOW_PASSWORD="your-strong-passphrase"
-./driodshadow init --repo ~/Backups/FindX6Pro.shadowrepo
+./bin/driodshadow init --repo ~/Backups/FindX6Pro.shadowrepo
 
 # 3. 执行首次全量 / 后续定期增量备份（自动跳过未变更文件并记录已安装 App 清单）
-./driodshadow backup-adb --repo ~/Backups/FindX6Pro.shadowrepo
+./bin/driodshadow backup-adb --repo ~/Backups/FindX6Pro.shadowrepo
 
 # 4. 查看历史快照与节省空间统计
-./driodshadow snapshots --repo ~/Backups/FindX6Pro.shadowrepo
+./bin/driodshadow snapshots --repo ~/Backups/FindX6Pro.shadowrepo
 
 # 5. 导出已安装应用清单或设备信息 JSON
-./driodshadow export-structured --repo ~/Backups/FindX6Pro.shadowrepo --kind installed_apps
+./bin/driodshadow export-structured --repo ~/Backups/FindX6Pro.shadowrepo --kind installed_apps
 
-# 6. 启动本地 Web UI 与 API 服务（单二进制内嵌多巴胺仪表盘）
-./driodshadow serve --repo ~/Backups/FindX6Pro.shadowrepo --addr 127.0.0.1:8765
-# 浏览器打开 http://127.0.0.1:8765/ 即可浏览快照、预览照片、查看去重战报或一键触发 USB 备份
+# 6. 显式启动 Web UI 与 API 服务（--repo 与密码均为可选）
+./bin/driodshadow serve --repo ~/Backups/FindX6Pro.shadowrepo --addr 127.0.0.1:8765
 
 # 7. 还原最新快照到指定目录
-./driodshadow restore --repo ~/Backups/FindX6Pro.shadowrepo --snapshot latest --dest ~/RestoredPhone
+./bin/driodshadow restore --repo ~/Backups/FindX6Pro.shadowrepo --snapshot latest --dest ~/RestoredPhone
 ```
 
 ### Web UI 前端开发模式
