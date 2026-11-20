@@ -2,14 +2,20 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"driodshadow/server/internal/adb"
 	"driodshadow/server/internal/chunker"
 	"driodshadow/server/internal/crypto"
 	"driodshadow/server/internal/repo"
@@ -341,4 +347,122 @@ func makeDeterministicPayload(size int, seed int64) []byte {
 	b := make([]byte, size)
 	_, _ = rng.Read(b)
 	return b
+}
+
+type mockADBRunner struct {
+	mu    sync.Mutex
+	files map[string][]byte
+}
+
+func (m *mockADBRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if len(args) >= 2 && args[0] == "devices" {
+		return []byte("List of devices attached\nX6TEST\tdevice product:PGEM10 model:PGEM10 device:OP5929L1\n"), nil, nil
+	}
+	if len(args) >= 4 && args[0] == "-s" && args[2] == "shell" {
+		cmdStr := strings.Join(args[3:], " ")
+		switch {
+		case strings.Contains(cmdStr, "getprop "):
+			return []byte("OPPO\n__DS_SEP__\nPGEM10\n__DS_SEP__\nFind X6 Pro\n__DS_SEP__\nOPPO Find X6 Pro\n__DS_SEP__\n15\n__DS_SEP__\n35\n__DS_SEP__\nfp\n"), nil, nil
+		case strings.Contains(cmdStr, "pm list packages"):
+			return []byte("package:com.tencent.mm installer=com.heytap.market versionCode:2740\n"), nil, nil
+		case strings.HasPrefix(cmdStr, "find "):
+			var out strings.Builder
+			for p, data := range m.files {
+				statPath := strings.Replace(p, "/sdcard/", "/sdcard/./", 1)
+				fmt.Fprintf(&out, "%d 1700001000 644 %s\n", len(data), statPath)
+			}
+			return []byte(out.String()), nil, nil
+		}
+	}
+	return nil, nil, fmt.Errorf("unexpected mock adb Run: %v", args)
+}
+
+func (m *mockADBRunner) Stream(ctx context.Context, args ...string) (io.ReadCloser, func() ([]byte, error), error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if len(args) >= 4 && args[0] == "-s" && args[2] == "exec-out" {
+		cmdStr := args[3]
+		const prefix = "cat -- '"
+		if strings.HasPrefix(cmdStr, prefix) && strings.HasSuffix(cmdStr, "'") {
+			p := strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(cmdStr, prefix), "'"), `'\''`, "'")
+			if data, ok := m.files[p]; ok {
+				cp := append([]byte(nil), data...)
+				return io.NopCloser(bytes.NewReader(cp)), func() ([]byte, error) { return nil, nil }, nil
+			}
+		}
+	}
+	return nil, nil, fmt.Errorf("unexpected mock adb Stream: %v", args)
+}
+
+func TestInlinePreviewAndADBEndpoints(t *testing.T) {
+	r := openTestRepo(t)
+	mockADB := adb.NewClientWithRunner(&mockADBRunner{
+		files: map[string][]byte{
+			"/sdcard/DCIM/sample.png":    {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A},
+			"/sdcard/Documents/note.txt": []byte("hello inline preview"),
+		},
+	})
+
+	srv := NewServerWithOptions(r, "", WithADBClient(mockADB))
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	client := ts.Client()
+
+	// 1. Query attached ADB devices.
+	var devResp struct {
+		Available bool            `json:"available"`
+		Devices   []ADBDeviceView `json:"devices"`
+	}
+	doJSONReq(t, client, http.MethodGet, ts.URL+"/api/v1/adb/devices", "", nil, http.StatusOK, &devResp)
+	if !devResp.Available || len(devResp.Devices) != 1 || devResp.Devices[0].MarketName != "OPPO Find X6 Pro" {
+		t.Fatalf("unexpected adb devices response: %+v", devResp)
+	}
+
+	// 2. Trigger async USB ADB backup and poll status until succeeded.
+	var job ADBBackupState
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/adb/backup", "", map[string]any{}, http.StatusAccepted, &job)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		doJSONReq(t, client, http.MethodGet, ts.URL+"/api/v1/adb/backup/status", "", nil, http.StatusOK, &job)
+		if job.State == "succeeded" || job.State == "failed" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if job.State != "succeeded" || job.Snapshot == nil {
+		t.Fatalf("expected ADB backup to succeed, got state=%q err=%q", job.State, job.Error)
+	}
+
+	// 3. Verify ?inline=1 MIME headers & ?download=1 Content-Disposition on snapshot files.
+	pngResp, err := client.Get(ts.URL + "/api/v1/snapshots/" + job.Snapshot.ID + "/file?path=DCIM/sample.png&inline=1")
+	if err != nil {
+		t.Fatalf("GET inline png failed: %v", err)
+	}
+	pngBody, _ := io.ReadAll(pngResp.Body)
+	_ = pngResp.Body.Close()
+	if pngResp.StatusCode != http.StatusOK || pngResp.Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("unexpected inline png headers/status: status=%d ct=%q", pngResp.StatusCode, pngResp.Header.Get("Content-Type"))
+	}
+	if pngResp.Header.Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(pngResp.Header.Get("Content-Disposition"), "inline") {
+		t.Fatalf("missing inline safety headers: %v", pngResp.Header)
+	}
+	if !bytes.Equal(pngBody, []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}) {
+		t.Fatalf("inline png body mismatch")
+	}
+
+	txtResp, err := client.Get(ts.URL + "/api/v1/snapshots/" + job.Snapshot.ID + "/file?path=Documents/note.txt&download=1")
+	if err != nil {
+		t.Fatalf("GET download txt failed: %v", err)
+	}
+	_ = txtResp.Body.Close()
+	if !strings.Contains(txtResp.Header.Get("Content-Disposition"), "attachment") {
+		t.Fatalf("expected attachment disposition, got %q", txtResp.Header.Get("Content-Disposition"))
+	}
 }

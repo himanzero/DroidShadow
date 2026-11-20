@@ -2,18 +2,24 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
+	"path"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"driodshadow/server/internal/adb"
 	"driodshadow/server/internal/chunker"
 	"driodshadow/server/internal/repo"
 )
@@ -25,21 +31,48 @@ const (
 	maxStructuredKindLen       = 64
 )
 
+// ServerOption configures optional dependencies on Server.
+type ServerOption func(*Server)
+
+// WithADBClient injects a custom adb.Client (useful for tests or custom adb paths).
+func WithADBClient(c *adb.Client) ServerOption {
+	return func(s *Server) {
+		s.adbClient = c
+	}
+}
+
 // Server exposes the DriodShadow v1 HTTP API over a Repository.
 type Server struct {
 	repo      *repo.Repo
 	sessions  *SessionManager
 	authToken string
 	handler   http.Handler
+
+	adbClient *adb.Client
+	adbMu     sync.Mutex
+	adbState  ADBBackupState
+	adbCancel context.CancelFunc
+	adbWG     sync.WaitGroup
 }
 
 // NewServer constructs an API Server backed by r. If authToken is non-empty,
 // all /api/v1/* endpoints except /api/v1/health require Authorization: Bearer <token>.
 func NewServer(r *repo.Repo, authToken string) *Server {
+	return NewServerWithOptions(r, authToken)
+}
+
+// NewServerWithOptions constructs an API Server with optional configuration.
+func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) *Server {
 	s := &Server{
 		repo:      r,
 		sessions:  NewSessionManager(),
 		authToken: authToken,
+		adbState:  ADBBackupState{State: "idle"},
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
 	}
 
 	mux := http.NewServeMux()
@@ -55,9 +88,23 @@ func NewServer(r *repo.Repo, authToken string) *Server {
 	mux.HandleFunc("GET /api/v1/snapshots/{id}", s.handleSnapshotGet)
 	mux.HandleFunc("GET /api/v1/snapshots/{id}/file", s.handleSnapshotFileGet)
 	mux.HandleFunc("GET /api/v1/snapshots/{id}/structured/{kind}", s.handleSnapshotStructuredGet)
+	mux.HandleFunc("GET /api/v1/adb/devices", s.handleADBDevices)
+	mux.HandleFunc("POST /api/v1/adb/backup", s.handleADBBackupStart)
+	mux.HandleFunc("GET /api/v1/adb/backup/status", s.handleADBBackupStatus)
 
 	s.handler = s.withAuth(mux)
 	return s
+}
+
+// Close cancels any active background ADB job and waits for it to finish.
+func (s *Server) Close() {
+	s.adbMu.Lock()
+	cancel := s.adbCancel
+	s.adbMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	s.adbWG.Wait()
 }
 
 // Handler returns the HTTP handler for this Server.
@@ -96,10 +143,15 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":    "ok",
-		"repo_id":   s.repo.RepoID(),
-		"snapshots": len(snaps),
-		"chunks":    s.repo.ChunkCount(),
+		"status":         "ok",
+		"version":        "0.2.0",
+		"repo_id":        s.repo.RepoID(),
+		"snapshots":      len(snaps),
+		"chunks":         s.repo.ChunkCount(),
+		"chunker":        s.repo.Chunker().Config(),
+		"cipher":         "aes-256-gcm",
+		"kdf":            "argon2id",
+		"hash_algorithm": "blake3",
 	})
 }
 
@@ -494,12 +546,67 @@ func (s *Server) handleSnapshotFileGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/octet-stream")
+	contentType := "application/octet-stream"
+	fileName := path.Base(found.Path)
+	q := r.URL.Query()
+	switch {
+	case q.Get("download") == "1":
+		if disp := mime.FormatMediaType("attachment", map[string]string{"filename": fileName}); disp != "" {
+			w.Header().Set("Content-Disposition", disp)
+		}
+	case q.Get("inline") == "1":
+		contentType = detectInlineMime(found.Path)
+		if disp := mime.FormatMediaType("inline", map[string]string{"filename": fileName}); disp != "" {
+			w.Header().Set("Content-Disposition", disp)
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	}
+
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Length", strconv.FormatInt(found.Size, 10))
 	if err := s.repo.ReadFileTo(*found, w); err != nil {
 		// Headers already sent; log or stop cleanly.
 		return
 	}
+}
+
+func detectInlineMime(filePath string) string {
+	ext := strings.ToLower(filepath.Ext(filePath))
+	switch ext {
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".png":
+		return "image/png"
+	case ".webp":
+		return "image/webp"
+	case ".gif":
+		return "image/gif"
+	case ".heic", ".heif":
+		return "image/heic"
+	case ".mp4":
+		return "video/mp4"
+	case ".mov":
+		return "video/quicktime"
+	case ".webm":
+		return "video/webm"
+	case ".mp3":
+		return "audio/mpeg"
+	case ".m4a":
+		return "audio/mp4"
+	case ".wav":
+		return "audio/wav"
+	case ".txt", ".log", ".md", ".csv":
+		return "text/plain; charset=utf-8"
+	case ".json":
+		return "application/json; charset=utf-8"
+	case ".pdf":
+		return "application/pdf"
+	}
+	if m := mime.TypeByExtension(ext); m != "" {
+		return m
+	}
+	return "application/octet-stream"
 }
 
 func (s *Server) handleSnapshotStructuredGet(w http.ResponseWriter, r *http.Request) {

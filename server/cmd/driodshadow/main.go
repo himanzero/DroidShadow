@@ -18,6 +18,7 @@ import (
 	"driodshadow/server/internal/adb"
 	"driodshadow/server/internal/api"
 	"driodshadow/server/internal/repo"
+	"driodshadow/server/internal/webui"
 )
 
 func main() {
@@ -213,6 +214,7 @@ func cmdServe(args []string) error {
 	repoPath := fs.String("repo", "", "path to repository directory")
 	addr := fs.String("addr", "127.0.0.1:8765", "HTTP listen address")
 	token := fs.String("token", "", "optional bearer authentication token")
+	noUI := fs.Bool("no-ui", false, "disable embedded Web UI and serve API only")
 	password := fs.String("password", "", "repository passphrase (or DRIODSHADOW_PASSWORD)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -232,9 +234,21 @@ func cmdServe(args []string) error {
 	defer r.Close()
 
 	apiSrv := api.NewServer(r, *token)
+	defer apiSrv.Close()
+
+	var handler http.Handler
+	if *noUI {
+		handler = apiSrv.Handler()
+	} else {
+		rootMux := http.NewServeMux()
+		rootMux.Handle("/api/", apiSrv.Handler())
+		rootMux.Handle("/", webui.Handler())
+		handler = rootMux
+	}
+
 	httpSrv := &http.Server{
 		Addr:              *addr,
-		Handler:           apiSrv.Handler(),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -243,7 +257,11 @@ func cmdServe(args []string) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		fmt.Printf("DriodShadow server listening on http://%s (repo=%s)\n", *addr, r.RepoID())
+		if *noUI {
+			fmt.Printf("DriodShadow API server listening on http://%s (repo=%s, ui=disabled)\n", *addr, r.RepoID())
+		} else {
+			fmt.Printf("DriodShadow Web UI & API listening on http://%s/ (repo=%s)\n", *addr, r.RepoID())
+		}
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}

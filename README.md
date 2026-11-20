@@ -54,8 +54,23 @@ export DRIODSHADOW_PASSWORD="your-strong-passphrase"
 # 5. 导出已安装应用清单或设备信息 JSON
 ./driodshadow export-structured --repo ~/Backups/FindX6Pro.shadowrepo --kind installed_apps
 
-# 6. 还原最新快照到指定目录
+# 6. 启动本地 Web UI 与 API 服务（单二进制内嵌多巴胺仪表盘）
+./driodshadow serve --repo ~/Backups/FindX6Pro.shadowrepo --addr 127.0.0.1:8765
+# 浏览器打开 http://127.0.0.1:8765/ 即可浏览快照、预览照片、查看去重战报或一键触发 USB 备份
+
+# 7. 还原最新快照到指定目录
 ./driodshadow restore --repo ~/Backups/FindX6Pro.shadowrepo --snapshot latest --dest ~/RestoredPhone
+```
+
+### Web UI 前端开发模式
+
+如果需要修改 `web/` 源码并热更新调试：
+
+```bash
+cd web
+npm install
+npm run dev      # 开发调试（自动代理 /api 到 127.0.0.1:8765）
+npm run build    # 构建生产资源并自动输出至 server/internal/webui/dist/
 ```
 
 ## 文档

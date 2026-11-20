@@ -1,0 +1,220 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"driodshadow/server/internal/adb"
+	"driodshadow/server/internal/repo"
+)
+
+// ADBDeviceView combines adb devices -l metadata with friendly model/OS properties.
+type ADBDeviceView struct {
+	Serial         string `json:"serial"`
+	State          string `json:"state"`
+	Product        string `json:"product,omitempty"`
+	Model          string `json:"model,omitempty"`
+	MarketName     string `json:"market_name,omitempty"`
+	AndroidVersion string `json:"android_version,omitempty"`
+	DeviceName     string `json:"device,omitempty"`
+	TransportID    string `json:"transport_id,omitempty"`
+}
+
+// ADBBackupState tracks the lifecycle and live progress of an async USB ADB backup job.
+type ADBBackupState struct {
+	State        string         `json:"state"`
+	Serial       string         `json:"serial,omitempty"`
+	RemoteRoot   string         `json:"remote_root,omitempty"`
+	Phase        string         `json:"phase,omitempty"`
+	Current      int            `json:"current"`
+	Total        int            `json:"total"`
+	Path         string         `json:"path,omitempty"`
+	StartedAt    *time.Time     `json:"started_at,omitempty"`
+	FinishedAt   *time.Time     `json:"finished_at,omitempty"`
+	Snapshot     *repo.Snapshot `json:"snapshot,omitempty"`
+	Warnings     []string       `json:"warnings,omitempty"`
+	SkippedFiles int            `json:"skipped_files"`
+	Error        string         `json:"error,omitempty"`
+}
+
+type adbBackupStartReq struct {
+	Serial      string `json:"serial"`
+	RemoteRoot  string `json:"remote_root"`
+	IncludeApps *bool  `json:"include_apps"`
+	AllApps     bool   `json:"all_apps"`
+}
+
+func (s *Server) resolveADBClient() (*adb.Client, error) {
+	if s.adbClient != nil {
+		return s.adbClient, nil
+	}
+	return adb.NewClient("")
+}
+
+func (s *Server) handleADBDevices(w http.ResponseWriter, r *http.Request) {
+	client, err := s.resolveADBClient()
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"available": false,
+			"error":     err.Error(),
+			"devices":   []ADBDeviceView{},
+		})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	rawDevices, err := client.ListDevices(ctx)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"available": true,
+			"error":     err.Error(),
+			"devices":   []ADBDeviceView{},
+		})
+		return
+	}
+
+	views := make([]ADBDeviceView, 0, len(rawDevices))
+	for _, d := range rawDevices {
+		view := ADBDeviceView{
+			Serial:      d.Serial,
+			State:       d.State,
+			Product:     d.Product,
+			Model:       d.Model,
+			MarketName:  d.Model,
+			DeviceName:  d.DeviceName,
+			TransportID: d.TransportID,
+		}
+		if d.State == "device" {
+			if info, infoErr := client.GetDeviceInfo(ctx, d.Serial); infoErr == nil {
+				if info.MarketName != "" {
+					view.MarketName = info.MarketName
+				}
+				if info.Model != "" {
+					view.Model = info.Model
+				}
+				view.AndroidVersion = info.AndroidVersion
+			}
+		}
+		views = append(views, view)
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"available": true,
+		"devices":   views,
+	})
+}
+
+func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
+	client, err := s.resolveADBClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	var req adbBackupStartReq
+	if r.Body != nil {
+		if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+			writeDecodeError(w, err)
+			return
+		}
+	}
+
+	includeApps := true
+	if req.IncludeApps != nil {
+		includeApps = *req.IncludeApps
+	}
+	remoteRoot := strings.TrimSpace(req.RemoteRoot)
+	if remoteRoot == "" {
+		remoteRoot = "/sdcard"
+	}
+
+	s.adbMu.Lock()
+	if s.adbState.State == "running" {
+		s.adbMu.Unlock()
+		writeError(w, http.StatusConflict, "an ADB backup job is already running")
+		return
+	}
+
+	now := time.Now().UTC()
+	ctx, cancel := context.WithCancel(context.Background())
+	s.adbCancel = cancel
+	s.adbState = ADBBackupState{
+		State:      "running",
+		Serial:     strings.TrimSpace(req.Serial),
+		RemoteRoot: remoteRoot,
+		Phase:      "scan",
+		StartedAt:  &now,
+	}
+	initialCopy := copyADBState(s.adbState)
+	s.adbWG.Add(1)
+	s.adbMu.Unlock()
+
+	go func() {
+		defer s.adbWG.Done()
+		defer cancel()
+
+		res, runErr := adb.BackupDevice(ctx, client, s.repo, adb.BackupOptions{
+			Serial:            strings.TrimSpace(req.Serial),
+			RemoteRoot:        remoteRoot,
+			Excludes:          adb.DefaultExcludes(),
+			Concurrency:       4,
+			IncludeApps:       includeApps,
+			IncludeSystemApps: req.AllApps,
+			SkipErrors:        true,
+			Progress: func(ev adb.ProgressEvent) {
+				s.adbMu.Lock()
+				if s.adbState.State == "running" {
+					s.adbState.Phase = ev.Phase
+					s.adbState.Current = ev.Current
+					s.adbState.Total = ev.Total
+					if ev.Path != "" {
+						s.adbState.Path = ev.Path
+					}
+				}
+				s.adbMu.Unlock()
+			},
+		})
+
+		doneAt := time.Now().UTC()
+		s.adbMu.Lock()
+		s.adbState.FinishedAt = &doneAt
+		if runErr != nil {
+			s.adbState.State = "failed"
+			if errors.Is(runErr, context.Canceled) {
+				s.adbState.Error = "backup canceled"
+			} else {
+				s.adbState.Error = runErr.Error()
+			}
+		} else {
+			s.adbState.State = "succeeded"
+			s.adbState.Phase = "done"
+			s.adbState.Snapshot = res.Snapshot
+			s.adbState.Warnings = append([]string(nil), res.Warnings...)
+			s.adbState.SkippedFiles = res.SkippedFiles
+		}
+		s.adbCancel = nil
+		s.adbMu.Unlock()
+	}()
+
+	writeJSON(w, http.StatusAccepted, initialCopy)
+}
+
+func (s *Server) handleADBBackupStatus(w http.ResponseWriter, r *http.Request) {
+	s.adbMu.Lock()
+	snapshot := copyADBState(s.adbState)
+	s.adbMu.Unlock()
+	writeJSON(w, http.StatusOK, snapshot)
+}
+
+func copyADBState(st ADBBackupState) ADBBackupState {
+	cp := st
+	if len(st.Warnings) > 0 {
+		cp.Warnings = append([]string(nil), st.Warnings...)
+	}
+	return cp
+}
