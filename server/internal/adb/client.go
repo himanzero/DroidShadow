@@ -1,0 +1,544 @@
+// Package adb provides USB ADB device discovery, remote filesystem scanning,
+// structured metadata extraction, and zero-temp-disk streaming into DriodShadow.
+package adb
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os/exec"
+	"path"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"driodshadow/server/internal/repo"
+)
+
+const propSeparator = "__DS_SEP__"
+
+// Runner abstracts adb command execution for testability.
+type Runner interface {
+	Run(ctx context.Context, args ...string) (stdout []byte, stderr []byte, err error)
+	Stream(ctx context.Context, args ...string) (io.ReadCloser, func() ([]byte, error), error)
+}
+
+// ExecRunner invokes the local adb binary via os/exec.
+type ExecRunner struct {
+	ADBPath string
+}
+
+// Run executes adb with args and captures stdout and stderr.
+func (e *ExecRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, error) {
+	cmd := exec.CommandContext(ctx, e.ADBPath, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	return stdout.Bytes(), stderr.Bytes(), err
+}
+
+// Stream starts adb with args and returns its stdout pipe alongside a wait/stderr finalizer.
+func (e *ExecRunner) Stream(ctx context.Context, args ...string) (io.ReadCloser, func() ([]byte, error), error) {
+	cmd := exec.CommandContext(ctx, e.ADBPath, args...)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, nil, fmt.Errorf("adb: stdout pipe: %w", err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return nil, nil, fmt.Errorf("adb: start %v: %w", args, err)
+	}
+	wait := func() ([]byte, error) {
+		err := cmd.Wait()
+		return stderr.Bytes(), err
+	}
+	return stdout, wait, nil
+}
+
+// Device represents an entry reported by `adb devices -l`.
+type Device struct {
+	Serial      string `json:"serial"`
+	State       string `json:"state"`
+	Product     string `json:"product,omitempty"`
+	Model       string `json:"model,omitempty"`
+	DeviceName  string `json:"device,omitempty"`
+	TransportID string `json:"transport_id,omitempty"`
+}
+
+// DeviceInfo holds Android build properties queried via `getprop`.
+type DeviceInfo struct {
+	Serial         string `json:"serial"`
+	Manufacturer   string `json:"manufacturer,omitempty"`
+	Model          string `json:"model,omitempty"`
+	MarketName     string `json:"market_name,omitempty"`
+	AndroidVersion string `json:"android_version,omitempty"`
+	SDKInt         string `json:"sdk_int,omitempty"`
+	Fingerprint    string `json:"fingerprint,omitempty"`
+}
+
+// InstalledApp describes a package reported by Android's package manager.
+type InstalledApp struct {
+	PackageName string `json:"package_name"`
+	VersionCode string `json:"version_code,omitempty"`
+	Installer   string `json:"installer,omitempty"`
+	IsSystem    bool   `json:"is_system"`
+}
+
+// RemoteFile describes a regular file discovered on the Android device.
+type RemoteFile struct {
+	RelPath    string `json:"rel_path"`
+	RemotePath string `json:"remote_path"`
+	Size       int64  `json:"size"`
+	MtimeNs    int64  `json:"mtime_ns"`
+	Mode       string `json:"mode"`
+}
+
+// Client wraps ADB operations over a Runner.
+type Client struct {
+	runner Runner
+}
+
+// NewClient locates the adb binary (or uses adbPath if specified) and returns a Client.
+func NewClient(adbPath string) (*Client, error) {
+	bin := strings.TrimSpace(adbPath)
+	if bin == "" {
+		resolved, err := exec.LookPath("adb")
+		if err != nil {
+			return nil, fmt.Errorf("adb binary not found in PATH: %w", err)
+		}
+		bin = resolved
+	}
+	return &Client{runner: &ExecRunner{ADBPath: bin}}, nil
+}
+
+// NewClientWithRunner constructs a Client using a custom Runner.
+func NewClientWithRunner(r Runner) *Client {
+	return &Client{runner: r}
+}
+
+// DefaultExcludes returns default noisy/transient paths skipped during /sdcard scans.
+func DefaultExcludes() []string {
+	return []string{".thumbnails", "DCIM/.thumbnails", "*.tmp"}
+}
+
+// ShellQuote wraps s in POSIX single quotes, escaping embedded single quotes safely.
+func ShellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// ListDevices runs `adb devices -l` and parses attached targets.
+func (c *Client) ListDevices(ctx context.Context) ([]Device, error) {
+	stdout, stderr, err := c.runner.Run(ctx, "devices", "-l")
+	if err != nil {
+		return nil, fmt.Errorf("adb devices -l: %w (stderr: %s)", err, strings.TrimSpace(string(stderr)))
+	}
+
+	var devices []Device
+	for _, rawLine := range strings.Split(string(stdout), "\n") {
+		line := strings.TrimSpace(strings.TrimRight(rawLine, "\r"))
+		if line == "" || strings.HasPrefix(line, "*") || strings.HasPrefix(line, "List of devices attached") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		d := Device{
+			Serial: fields[0],
+			State:  fields[1],
+		}
+		for _, kv := range fields[2:] {
+			k, v, ok := strings.Cut(kv, ":")
+			if !ok {
+				continue
+			}
+			switch k {
+			case "product":
+				d.Product = v
+			case "model":
+				d.Model = v
+			case "device":
+				d.DeviceName = v
+			case "transport_id":
+				d.TransportID = v
+			}
+		}
+		devices = append(devices, d)
+	}
+	return devices, nil
+}
+
+// ResolveDevice selects a single authorized target device or returns an actionable error.
+func (c *Client) ResolveDevice(ctx context.Context, preferredSerial string) (Device, error) {
+	devices, err := c.ListDevices(ctx)
+	if err != nil {
+		return Device{}, err
+	}
+
+	if preferredSerial != "" {
+		for _, d := range devices {
+			if d.Serial == preferredSerial {
+				if d.State != "device" {
+					return Device{}, notReadyDeviceError(d)
+				}
+				return d, nil
+			}
+		}
+		return Device{}, fmt.Errorf("device %q not found via adb", preferredSerial)
+	}
+
+	var ready []Device
+	var notReady []Device
+	for _, d := range devices {
+		if d.State == "device" {
+			ready = append(ready, d)
+		} else {
+			notReady = append(notReady, d)
+		}
+	}
+
+	if len(ready) == 1 {
+		return ready[0], nil
+	}
+	if len(ready) > 1 {
+		serials := make([]string, len(ready))
+		for i, d := range ready {
+			serials[i] = d.Serial
+		}
+		return Device{}, fmt.Errorf("multiple devices attached (%s); specify --serial", strings.Join(serials, ", "))
+	}
+
+	if len(notReady) > 0 {
+		return Device{}, notReadyDeviceError(notReady[0])
+	}
+	return Device{}, errors.New("no Android device detected via adb; connect USB cable and enable USB debugging")
+}
+
+func notReadyDeviceError(d Device) error {
+	if d.State == "unauthorized" {
+		return fmt.Errorf("device %s is unauthorized; unlock your phone and accept the USB debugging prompt", d.Serial)
+	}
+	return fmt.Errorf("device %s is not ready (state=%s)", d.Serial, d.State)
+}
+
+// GetDeviceInfo fetches manufacturer, model, market name, and Android OS properties in one shell call.
+func (c *Client) GetDeviceInfo(ctx context.Context, serial string) (DeviceInfo, error) {
+	props := []string{
+		"ro.product.manufacturer",
+		"ro.product.model",
+		"ro.product.marketname",
+		"ro.vendor.oplus.market.name",
+		"ro.build.version.release",
+		"ro.build.version.sdk",
+		"ro.build.fingerprint",
+	}
+	parts := make([]string, len(props))
+	for i, p := range props {
+		parts[i] = "getprop " + p
+	}
+	script := strings.Join(parts, "; echo "+propSeparator+"; ")
+
+	stdout, stderr, err := c.runner.Run(ctx, "-s", serial, "shell", script)
+	if err != nil {
+		return DeviceInfo{}, fmt.Errorf("adb getprop: %w (stderr: %s)", err, strings.TrimSpace(string(stderr)))
+	}
+
+	clean := strings.ReplaceAll(string(stdout), "\r", "")
+	vals := strings.Split(clean, propSeparator)
+	get := func(idx int) string {
+		if idx >= len(vals) {
+			return ""
+		}
+		return strings.TrimSpace(vals[idx])
+	}
+
+	info := DeviceInfo{
+		Serial:         serial,
+		Manufacturer:   get(0),
+		Model:          get(1),
+		MarketName:     get(3), // Prefer ColorOS/Oplus market name when present.
+		AndroidVersion: get(4),
+		SDKInt:         get(5),
+		Fingerprint:    get(6),
+	}
+	if info.MarketName == "" {
+		info.MarketName = get(2)
+	}
+	if info.MarketName == "" {
+		info.MarketName = info.Model
+	}
+	return info, nil
+}
+
+// ListInstalledApps queries installed package inventory metadata without pulling APK binaries.
+func (c *Client) ListInstalledApps(ctx context.Context, serial string, includeSystem bool) ([]InstalledApp, error) {
+	args := []string{"-s", serial, "shell", "pm", "list", "packages", "-i", "--show-versioncode"}
+	if !includeSystem {
+		args = append(args, "-3")
+	}
+
+	stdout, stderr, err := c.runner.Run(ctx, args...)
+	if err != nil && (len(bytes.TrimSpace(stdout)) == 0 || isUnknownOptionOutput(stdout, stderr)) {
+		fallback := []string{"-s", serial, "shell", "pm", "list", "packages", "-i"}
+		if !includeSystem {
+			fallback = append(fallback, "-3")
+		}
+		stdout, stderr, err = c.runner.Run(ctx, fallback...)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("adb pm list packages: %w (stderr: %s)", err, strings.TrimSpace(string(stderr)))
+	}
+
+	var systemSet map[string]bool
+	if includeSystem {
+		sysOut, _, sysErr := c.runner.Run(ctx, "-s", serial, "shell", "pm", "list", "packages", "-s")
+		if sysErr == nil {
+			systemSet = make(map[string]bool)
+			for _, rawLine := range strings.Split(string(sysOut), "\n") {
+				line := strings.TrimSpace(strings.TrimRight(rawLine, "\r"))
+				if strings.HasPrefix(line, "package:") {
+					pkg := strings.TrimPrefix(line, "package:")
+					if pkg != "" {
+						systemSet[pkg] = true
+					}
+				}
+			}
+		}
+	}
+
+	var apps []InstalledApp
+	for _, rawLine := range strings.Split(string(stdout), "\n") {
+		line := strings.TrimSpace(strings.TrimRight(rawLine, "\r"))
+		if !strings.HasPrefix(line, "package:") {
+			continue
+		}
+		var app InstalledApp
+		for _, tok := range strings.Fields(line) {
+			switch {
+			case strings.HasPrefix(tok, "package:"):
+				app.PackageName = strings.TrimPrefix(tok, "package:")
+			case strings.HasPrefix(tok, "versionCode:"):
+				app.VersionCode = strings.TrimPrefix(tok, "versionCode:")
+			case strings.HasPrefix(tok, "installer="):
+				inst := strings.TrimPrefix(tok, "installer=")
+				if inst != "null" {
+					app.Installer = inst
+				}
+			}
+		}
+		if app.PackageName == "" {
+			continue
+		}
+		if systemSet != nil {
+			app.IsSystem = systemSet[app.PackageName]
+		}
+		apps = append(apps, app)
+	}
+
+	sort.Slice(apps, func(i, j int) bool {
+		return apps[i].PackageName < apps[j].PackageName
+	})
+	return apps, nil
+}
+
+func isUnknownOptionOutput(stdout, stderr []byte) bool {
+	combined := strings.ToLower(string(stdout) + "\n" + string(stderr))
+	return strings.Contains(combined, "unknown option") || strings.Contains(combined, "illegal") || strings.Contains(combined, "invalid option")
+}
+
+// ScanRemoteFiles enumerates regular files under remoteRoot and gathers size, mtime, and mode.
+// Partial errors (such as restricted subdirectories yielding non-zero exit with stdout) are returned as warnings.
+func (c *Client) ScanRemoteFiles(ctx context.Context, serial, remoteRoot string, excludes []string) ([]RemoteFile, []string, error) {
+	if strings.TrimSpace(remoteRoot) == "" {
+		remoteRoot = "/sdcard"
+	}
+	cleanRoot := path.Clean(remoteRoot)
+	scanTarget := cleanRoot + "/."
+	if cleanRoot == "/" {
+		scanTarget = "/."
+	}
+
+	cmdStr := fmt.Sprintf("find %s -type f -exec stat -c '%%s %%Y %%a %%n' {} +", ShellQuote(scanTarget))
+	stdout, stderr, err := c.runner.Run(ctx, "-s", serial, "shell", cmdStr)
+	if err != nil && len(bytes.TrimSpace(stdout)) == 0 {
+		return nil, nil, fmt.Errorf("adb scan %s: %w (stderr: %s)", cleanRoot, err, strings.TrimSpace(string(stderr)))
+	}
+
+	var warnings []string
+	if err != nil {
+		for _, wLine := range strings.Split(string(stderr), "\n") {
+			if trimmed := strings.TrimSpace(strings.TrimRight(wLine, "\r")); trimmed != "" {
+				warnings = append(warnings, trimmed)
+			}
+		}
+		if len(warnings) == 0 {
+			warnings = append(warnings, fmt.Sprintf("partial scan warning (%v)", err))
+		}
+	}
+
+	prefix := cleanRoot + "/"
+	if cleanRoot == "/" {
+		prefix = "/"
+	}
+
+	var files []RemoteFile
+	for _, rawLine := range strings.Split(string(stdout), "\n") {
+		if strings.TrimSpace(strings.TrimRight(rawLine, "\r")) == "" {
+			continue
+		}
+		size, mtimeSec, mode, fullPath, parseErr := parseStatLine(rawLine)
+		if parseErr != nil {
+			warnings = append(warnings, parseErr.Error())
+			continue
+		}
+
+		cleanedFull := path.Clean(fullPath)
+		if !strings.HasPrefix(cleanedFull, prefix) {
+			continue
+		}
+		relPath := strings.TrimPrefix(cleanedFull, prefix)
+		validatedRel, valErr := repo.ValidateRelPath(relPath)
+		if valErr != nil {
+			warnings = append(warnings, fmt.Sprintf("skipped unsafe remote path %q: %v", fullPath, valErr))
+			continue
+		}
+		if matchesAnyExclude(validatedRel, excludes) {
+			continue
+		}
+
+		files = append(files, RemoteFile{
+			RelPath:    validatedRel,
+			RemotePath: cleanedFull,
+			Size:       size,
+			MtimeNs:    mtimeSec * int64(time.Second),
+			Mode:       mode,
+		})
+	}
+
+	sort.Slice(files, func(i, j int) bool {
+		return files[i].RelPath < files[j].RelPath
+	})
+	return files, warnings, nil
+}
+
+// parseStatLine extracts "%s %Y %a %n" while preserving spaces/special characters in the trailing path.
+func parseStatLine(rawLine string) (size int64, mtimeSec int64, mode string, fullPath string, err error) {
+	line := strings.TrimRight(rawLine, "\r")
+	rest := strings.TrimLeft(line, " \t")
+
+	tok1, after1, ok := cutField(rest)
+	if !ok {
+		return 0, 0, "", "", fmt.Errorf("malformed stat line %q", line)
+	}
+	tok2, after2, ok := cutField(strings.TrimLeft(after1, " \t"))
+	if !ok {
+		return 0, 0, "", "", fmt.Errorf("malformed stat line %q", line)
+	}
+	tok3, after3, ok := cutField(strings.TrimLeft(after2, " \t"))
+	if !ok {
+		return 0, 0, "", "", fmt.Errorf("malformed stat line %q", line)
+	}
+	// Strip the single space delimiter between %a and %n, keeping any leading spaces in filenames intact.
+	if len(after3) > 0 && (after3[0] == ' ' || after3[0] == '\t') {
+		fullPath = after3[1:]
+	} else {
+		fullPath = after3
+	}
+	if fullPath == "" {
+		return 0, 0, "", "", fmt.Errorf("empty path in stat line %q", line)
+	}
+
+	size, err = strconv.ParseInt(tok1, 10, 64)
+	if err != nil {
+		return 0, 0, "", "", fmt.Errorf("invalid file size %q: %w", tok1, err)
+	}
+	mtimeSec, err = strconv.ParseInt(tok2, 10, 64)
+	if err != nil {
+		return 0, 0, "", "", fmt.Errorf("invalid mtime %q: %w", tok2, err)
+	}
+	perm, err := strconv.ParseUint(tok3, 8, 32)
+	if err != nil {
+		return 0, 0, "", "", fmt.Errorf("invalid mode %q: %w", tok3, err)
+	}
+	mode = fmt.Sprintf("%04o", perm&0o7777)
+	return size, mtimeSec, mode, fullPath, nil
+}
+
+func cutField(s string) (field string, rest string, ok bool) {
+	idx := strings.IndexAny(s, " \t")
+	if idx < 0 {
+		return "", "", false
+	}
+	return s[:idx], s[idx:], true
+}
+
+func matchesAnyExclude(relPath string, excludes []string) bool {
+	if len(excludes) == 0 {
+		return false
+	}
+	base := path.Base(relPath)
+	segments := strings.Split(relPath, "/")
+
+	for _, rawPat := range excludes {
+		pat := strings.Trim(strings.TrimSpace(rawPat), "/")
+		if pat == "" {
+			continue
+		}
+		if matchPattern(pat, relPath) || matchPattern(pat, base) {
+			return true
+		}
+		// Match any individual path segment or cumulative directory prefix (e.g. ".thumbnails", "DCIM/.thumbnails").
+		prefix := ""
+		for _, seg := range segments {
+			if matchPattern(pat, seg) {
+				return true
+			}
+			if prefix == "" {
+				prefix = seg
+			} else {
+				prefix = prefix + "/" + seg
+			}
+			if matchPattern(pat, prefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func matchPattern(pat, target string) bool {
+	if pat == target {
+		return true
+	}
+	matched, err := path.Match(pat, target)
+	return err == nil && matched
+}
+
+// OpenRemoteFile opens a raw binary stream of remotePath via `adb exec-out`.
+func (c *Client) OpenRemoteFile(ctx context.Context, serial, remotePath string) (io.ReadCloser, func() ([]byte, error), error) {
+	cmdStr := fmt.Sprintf("cat -- %s", ShellQuote(remotePath))
+	return c.runner.Stream(ctx, "-s", serial, "exec-out", cmdStr)
+}
+
+// ReversePort maps devicePort on the Android device to hostPort on the PC over USB ADB.
+func (c *Client) ReversePort(ctx context.Context, serial string, devicePort, hostPort int) error {
+	_, stderr, err := c.runner.Run(ctx, "-s", serial, "reverse", fmt.Sprintf("tcp:%d", devicePort), fmt.Sprintf("tcp:%d", hostPort))
+	if err != nil {
+		return fmt.Errorf("adb reverse: %w (stderr: %s)", err, strings.TrimSpace(string(stderr)))
+	}
+	return nil
+}
+
+// ForwardPort maps hostPort on the PC to devicePort on the Android device over USB ADB.
+func (c *Client) ForwardPort(ctx context.Context, serial string, hostPort, devicePort int) error {
+	_, stderr, err := c.runner.Run(ctx, "-s", serial, "forward", fmt.Sprintf("tcp:%d", hostPort), fmt.Sprintf("tcp:%d", devicePort))
+	if err != nil {
+		return fmt.Errorf("adb forward: %w (stderr: %s)", err, strings.TrimSpace(string(stderr)))
+	}
+	return nil
+}

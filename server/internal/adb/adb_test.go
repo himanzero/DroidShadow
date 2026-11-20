@@ -1,0 +1,423 @@
+package adb
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"driodshadow/server/internal/chunker"
+	"driodshadow/server/internal/crypto"
+	"driodshadow/server/internal/repo"
+)
+
+type virtualFile struct {
+	data     []byte
+	mtimeSec int64
+	mode     string
+	catErr   error
+}
+
+type mockRunner struct {
+	mu           sync.Mutex
+	devicesOut   string
+	propsOut     string
+	pmModernOut  string
+	pmModernErr  error
+	pmLegacyOut  string
+	pmLegacyErr  error
+	pmSystemOut  string
+	scanWarnings string
+	scanErr      error
+	files        map[string]*virtualFile
+	streamCount  int
+}
+
+func (m *mockRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if len(args) >= 2 && args[0] == "devices" {
+		return []byte(m.devicesOut), nil, nil
+	}
+
+	// Strip optional "-s <serial>" prefix.
+	rest := args
+	if len(rest) >= 2 && rest[0] == "-s" {
+		rest = rest[2:]
+	}
+	if len(rest) >= 2 && rest[0] == "shell" {
+		cmdStr := strings.Join(rest[1:], " ")
+		switch {
+		case strings.Contains(cmdStr, "getprop "):
+			return []byte(m.propsOut), nil, nil
+		case strings.Contains(cmdStr, "pm list packages") && strings.Contains(cmdStr, "--show-versioncode"):
+			return []byte(m.pmModernOut), nil, m.pmModernErr
+		case strings.Contains(cmdStr, "pm list packages -s"):
+			return []byte(m.pmSystemOut), nil, nil
+		case strings.Contains(cmdStr, "pm list packages"):
+			return []byte(m.pmLegacyOut), nil, m.pmLegacyErr
+		case strings.HasPrefix(cmdStr, "find "):
+			var out strings.Builder
+			for p, vf := range m.files {
+				// Simulate Android `find /sdcard/. ...` returning `/sdcard/./<rel>` lines.
+				statPath := strings.Replace(p, "/sdcard/", "/sdcard/./", 1)
+				mode := vf.mode
+				if mode == "" {
+					mode = "660"
+				}
+				fmt.Fprintf(&out, "%d %d %s %s\n", len(vf.data), vf.mtimeSec, mode, statPath)
+			}
+			return []byte(out.String()), []byte(m.scanWarnings), m.scanErr
+		}
+	}
+	return nil, nil, fmt.Errorf("unexpected mock adb Run call: %v", args)
+}
+
+func (m *mockRunner) Stream(ctx context.Context, args ...string) (io.ReadCloser, func() ([]byte, error), error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	rest := args
+	if len(rest) >= 2 && rest[0] == "-s" {
+		rest = rest[2:]
+	}
+	if len(rest) >= 2 && rest[0] == "exec-out" {
+		m.streamCount++
+		cmdStr := rest[1]
+		const prefix = "cat -- "
+		if strings.HasPrefix(cmdStr, prefix) {
+			quoted := strings.TrimPrefix(cmdStr, prefix)
+			remotePath := unquoteShell(quoted)
+			vf, ok := m.files[remotePath]
+			if !ok {
+				return io.NopCloser(bytes.NewReader(nil)), func() ([]byte, error) {
+					return []byte("cat: No such file or directory\n"), errors.New("exit status 1")
+				}, nil
+			}
+			if vf.catErr != nil {
+				return io.NopCloser(bytes.NewReader(nil)), func() ([]byte, error) {
+					return []byte("cat: vanished during pull\n"), vf.catErr
+				}, nil
+			}
+			cp := append([]byte(nil), vf.data...)
+			return io.NopCloser(bytes.NewReader(cp)), func() ([]byte, error) {
+				return nil, nil
+			}, nil
+		}
+	}
+	return nil, nil, fmt.Errorf("unexpected mock adb Stream call: %v", args)
+}
+
+func unquoteShell(q string) string {
+	if len(q) >= 2 && q[0] == '\'' && q[len(q)-1] == '\'' {
+		inner := q[1 : len(q)-1]
+		return strings.ReplaceAll(inner, `'\''`, "'")
+	}
+	return q
+}
+
+func TestShellQuote(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"/sdcard/DCIM/a.jpg", "'/sdcard/DCIM/a.jpg'"},
+		{"/sdcard/My Photos/IMG (1).jpg", "'/sdcard/My Photos/IMG (1).jpg'"},
+		{"/sdcard/Bob's $HOME/照片.jpg", `'/sdcard/Bob'\''s $HOME/照片.jpg'`},
+	}
+	for _, tc := range cases {
+		if got := ShellQuote(tc.in); got != tc.want {
+			t.Fatalf("ShellQuote(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestListAndResolveDevices(t *testing.T) {
+	ctx := context.Background()
+
+	// Daemon noise + single ready device.
+	m := &mockRunner{
+		devicesOut: "* daemon not running; starting now at tcp:5037\r\n" +
+			"* daemon started successfully\r\n" +
+			"List of devices attached\r\n" +
+			"FINDX6SERIAL\tdevice usb:1-1 product:PGEM10 model:PGEM10 device:OP5929L1 transport_id:4\r\n\r\n",
+	}
+	c := NewClientWithRunner(m)
+
+	devs, err := c.ListDevices(ctx)
+	if err != nil {
+		t.Fatalf("ListDevices failed: %v", err)
+	}
+	if len(devs) != 1 || devs[0].Serial != "FINDX6SERIAL" || devs[0].Model != "PGEM10" {
+		t.Fatalf("unexpected devices: %+v", devs)
+	}
+
+	dev, err := c.ResolveDevice(ctx, "")
+	if err != nil || dev.Serial != "FINDX6SERIAL" {
+		t.Fatalf("ResolveDevice failed: dev=%+v err=%v", dev, err)
+	}
+
+	// Unauthorized guidance.
+	m.devicesOut = "List of devices attached\nABC123\tunauthorized transport_id:1\n"
+	if _, err := c.ResolveDevice(ctx, ""); err == nil || !strings.Contains(err.Error(), "unauthorized") {
+		t.Fatalf("expected unauthorized error, got: %v", err)
+	}
+
+	// Multiple ready devices require --serial.
+	m.devicesOut = "List of devices attached\nDEV1\tdevice model:A\nDEV2\tdevice model:B\n"
+	if _, err := c.ResolveDevice(ctx, ""); err == nil || !strings.Contains(err.Error(), "--serial") {
+		t.Fatalf("expected multi-device ambiguity error, got: %v", err)
+	}
+	if d, err := c.ResolveDevice(ctx, "DEV2"); err != nil || d.Serial != "DEV2" {
+		t.Fatalf("explicit serial resolution failed: d=%+v err=%v", d, err)
+	}
+}
+
+func TestScanRemoteFilesAndExcludes(t *testing.T) {
+	ctx := context.Background()
+	m := &mockRunner{
+		files: map[string]*virtualFile{
+			"/sdcard/DCIM/Camera/照片 2026 (1).jpg":         {data: []byte("jpg"), mtimeSec: 1700000100, mode: "660"},
+			"/sdcard/Documents/Bob's \"Notes\".txt":        {data: []byte("txt"), mtimeSec: 1700000200, mode: "644"},
+			"/sdcard/DCIM/.thumbnails/thumb_001.jpg":       {data: []byte("thumb"), mtimeSec: 1700000300, mode: "660"},
+			"/sdcard/Download/pending.tmp":                 {data: []byte("tmp"), mtimeSec: 1700000400, mode: "660"},
+			"/sdcard/Android/media/com.tencent.mm/vid.mp4": {data: []byte("mp4"), mtimeSec: 1700000500, mode: "660"},
+		},
+		scanWarnings: "find: /sdcard/Android/data: Permission denied\n",
+		scanErr:      errors.New("exit status 1"),
+	}
+	c := NewClientWithRunner(m)
+
+	files, warnings, err := c.ScanRemoteFiles(ctx, "SER1", "/sdcard", DefaultExcludes())
+	if err != nil {
+		t.Fatalf("ScanRemoteFiles failed: %v", err)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "Permission denied") {
+		t.Fatalf("expected partial scan warning, got: %v", warnings)
+	}
+	if len(files) != 3 {
+		t.Fatalf("expected 3 non-excluded files, got %d: %+v", len(files), files)
+	}
+
+	gotPaths := []string{files[0].RelPath, files[1].RelPath, files[2].RelPath}
+	wantPaths := []string{
+		"Android/media/com.tencent.mm/vid.mp4",
+		"DCIM/Camera/照片 2026 (1).jpg",
+		"Documents/Bob's \"Notes\".txt",
+	}
+	for i := range wantPaths {
+		if gotPaths[i] != wantPaths[i] {
+			t.Fatalf("path[%d] = %q, want %q", i, gotPaths[i], wantPaths[i])
+		}
+	}
+}
+
+func TestListInstalledAppsAndFallback(t *testing.T) {
+	ctx := context.Background()
+	m := &mockRunner{
+		pmModernOut: "package:com.tencent.mm  installer=com.heytap.market versionCode:2740\r\n" +
+			"package:org.example.app versionCode:100 installer=null\r\n",
+	}
+	c := NewClientWithRunner(m)
+
+	apps, err := c.ListInstalledApps(ctx, "SER1", false)
+	if err != nil {
+		t.Fatalf("ListInstalledApps modern failed: %v", err)
+	}
+	if len(apps) != 2 {
+		t.Fatalf("expected 2 apps, got %d", len(apps))
+	}
+	if apps[0].PackageName != "com.tencent.mm" || apps[0].VersionCode != "2740" || apps[0].Installer != "com.heytap.market" {
+		t.Fatalf("unexpected app[0]: %+v", apps[0])
+	}
+	if apps[1].PackageName != "org.example.app" || apps[1].Installer != "" {
+		t.Fatalf("unexpected app[1]: %+v", apps[1])
+	}
+
+	// Simulate older Android rejecting --show-versioncode -> fallback to `pm list packages -i`.
+	m.pmModernOut = ""
+	m.pmModernErr = errors.New("Error: Unknown option: --show-versioncode")
+	m.pmLegacyOut = "package:com.legacy.tool installer=com.android.vending\n"
+	apps2, err := c.ListInstalledApps(ctx, "SER1", false)
+	if err != nil {
+		t.Fatalf("ListInstalledApps fallback failed: %v", err)
+	}
+	if len(apps2) != 1 || apps2[0].PackageName != "com.legacy.tool" || apps2[0].Installer != "com.android.vending" {
+		t.Fatalf("unexpected fallback apps: %+v", apps2)
+	}
+}
+
+func TestBackupDeviceFullIncrementalAndErrors(t *testing.T) {
+	ctx := context.Background()
+	repoRoot := t.TempDir()
+	restoreRoot := t.TempDir()
+
+	kdf := crypto.KDFParams{
+		Algorithm: "argon2id",
+		Salt:      []byte("adb-test-salt-16"),
+		Time:      1,
+		MemoryKiB: 8 * 1024,
+		Threads:   1,
+		KeyLen:    crypto.MasterKeySize,
+	}
+	r, err := repo.Init(repoRoot, "pw", &repo.InitOptions{
+		Chunker:     chunker.Config{MinSize: 4096, AvgSize: 8192, MaxSize: 32768},
+		MaxPackSize: 1024 * 1024,
+		KDFParams:   &kdf,
+	})
+	if err != nil {
+		t.Fatalf("repo.Init failed: %v", err)
+	}
+	defer r.Close()
+
+	largeBin := makeRandomPayload(256*1024, 33)
+	noteText := []byte("Oppo Find X6 Pro 备份测试内容")
+
+	m := &mockRunner{
+		devicesOut: "List of devices attached\nX6SERIAL\tdevice product:PGEM10 model:PGEM10 device:OP5929L1\n",
+		propsOut: strings.Join([]string{
+			"OPPO",
+			"PGEM10",
+			"Find X6 Pro",
+			"OPPO Find X6 Pro",
+			"15",
+			"35",
+			"OPPO/PGEM10/OP5929L1",
+		}, "\n"+propSeparator+"\n"),
+		pmModernOut: "package:com.tencent.mm installer=com.heytap.market versionCode:2740\n",
+		files: map[string]*virtualFile{
+			"/sdcard/DCIM/Camera/video.bin":  {data: largeBin, mtimeSec: 1700001000, mode: "660"},
+			"/sdcard/Documents/我的笔记 01.txt":  {data: noteText, mtimeSec: 1700001001, mode: "644"},
+			"/sdcard/DCIM/.thumbnails/t.jpg": {data: []byte("skip"), mtimeSec: 1700001002, mode: "660"},
+		},
+	}
+	client := NewClientWithRunner(m)
+
+	// 1. Full ADB backup.
+	res1, err := BackupDevice(ctx, client, r, BackupOptions{
+		Excludes:    DefaultExcludes(),
+		Concurrency: 4,
+		IncludeApps: true,
+		SkipErrors:  true,
+	})
+	if err != nil {
+		t.Fatalf("BackupDevice #1 failed: %v", err)
+	}
+	if res1.Snapshot.Source != "adb" || res1.Snapshot.DeviceModel != "OPPO Find X6 Pro" {
+		t.Fatalf("unexpected snapshot #1 metadata: %+v", res1.Snapshot)
+	}
+	if res1.Snapshot.Stats.TotalFiles != 2 || res1.Snapshot.Stats.ChangedFiles != 2 {
+		t.Fatalf("unexpected snapshot #1 stats: %+v", res1.Snapshot.Stats)
+	}
+
+	// Verify installed_apps structured blob.
+	appsRef, ok := res1.Snapshot.Structured["installed_apps"]
+	if !ok {
+		t.Fatalf("missing installed_apps structured entry")
+	}
+	var appsBuf bytes.Buffer
+	if err := r.ReadChunksTo(appsRef.Chunks, appsRef.ContentHash, &appsBuf); err != nil {
+		t.Fatalf("ReadChunksTo installed_apps failed: %v", err)
+	}
+	var decodedApps []InstalledApp
+	if err := json.Unmarshal(appsBuf.Bytes(), &decodedApps); err != nil || len(decodedApps) != 1 || decodedApps[0].PackageName != "com.tencent.mm" {
+		t.Fatalf("unexpected decoded installed_apps: %s err=%v", appsBuf.String(), err)
+	}
+
+	// Restore snap1 and compare byte-for-byte.
+	restored1 := filepath.Join(restoreRoot, "r1")
+	if err := repo.RestoreSnapshot(r, res1.Snapshot.ID, restored1); err != nil {
+		t.Fatalf("RestoreSnapshot #1 failed: %v", err)
+	}
+	gotBin1, err := os.ReadFile(filepath.Join(restored1, "DCIM", "Camera", "video.bin"))
+	if err != nil || !bytes.Equal(gotBin1, largeBin) {
+		t.Fatalf("restored snap1 video.bin mismatch: err=%v", err)
+	}
+	gotNote1, err := os.ReadFile(filepath.Join(restored1, "Documents", "我的笔记 01.txt"))
+	if err != nil || !bytes.Equal(gotNote1, noteText) {
+		t.Fatalf("restored snap1 note mismatch: err=%v", err)
+	}
+
+	// 2. Incremental ADB backup with no changes -> 0 exec-out streams.
+	m.mu.Lock()
+	m.streamCount = 0
+	m.mu.Unlock()
+
+	res2, err := BackupDevice(ctx, client, r, BackupOptions{
+		Excludes:    DefaultExcludes(),
+		Concurrency: 4,
+		IncludeApps: true,
+		SkipErrors:  true,
+	})
+	if err != nil {
+		t.Fatalf("BackupDevice #2 failed: %v", err)
+	}
+	m.mu.Lock()
+	streams2 := m.streamCount
+	m.mu.Unlock()
+	if streams2 != 0 {
+		t.Fatalf("expected 0 exec-out streams on unchanged incremental backup, got %d", streams2)
+	}
+	if res2.Snapshot.Stats.UnchangedFiles != 2 || res2.Snapshot.Stats.ChangedFiles != 0 || res2.Snapshot.Stats.UploadedBytes != 0 {
+		t.Fatalf("unexpected snap2 stats: %+v", res2.Snapshot.Stats)
+	}
+
+	// 3. Modify 128 bytes near start of video.bin, add a new file, and simulate a vanished file.
+	modifiedBin := append([]byte(nil), largeBin...)
+	for i := 0; i < 128; i++ {
+		modifiedBin[800+i] ^= 0x5A
+	}
+	m.mu.Lock()
+	m.files["/sdcard/DCIM/Camera/video.bin"] = &virtualFile{data: modifiedBin, mtimeSec: 1700002000, mode: "660"}
+	m.files["/sdcard/Download/new_doc.pdf"] = &virtualFile{data: []byte("%PDF-1.7 test"), mtimeSec: 1700002005, mode: "644"}
+	m.files["/sdcard/Download/vanished.tmp_keep"] = &virtualFile{data: []byte("gone"), mtimeSec: 1700002010, mode: "644", catErr: errors.New("exit status 1")}
+	m.mu.Unlock()
+
+	res3, err := BackupDevice(ctx, client, r, BackupOptions{
+		Excludes:    DefaultExcludes(),
+		Concurrency: 4,
+		IncludeApps: true,
+		SkipErrors:  true,
+	})
+	if err != nil {
+		t.Fatalf("BackupDevice #3 failed: %v", err)
+	}
+	if res3.SkippedFiles != 1 || len(res3.Warnings) == 0 {
+		t.Fatalf("expected 1 skipped vanished file with warning, got skipped=%d warnings=%v", res3.SkippedFiles, res3.Warnings)
+	}
+	if res3.Snapshot.Stats.UnchangedFiles != 1 || res3.Snapshot.Stats.ChangedFiles != 2 {
+		t.Fatalf("unexpected snap3 changed/unchanged counts: %+v", res3.Snapshot.Stats)
+	}
+	if res3.Snapshot.Stats.ReusedChunks == 0 || res3.Snapshot.Stats.DedupSavedBytes <= 0 {
+		t.Fatalf("expected FastCDC chunk reuse and dedup savings in snap3: %+v", res3.Snapshot.Stats)
+	}
+
+	restored3 := filepath.Join(restoreRoot, "r3")
+	if err := repo.RestoreSnapshot(r, res3.Snapshot.ID, restored3); err != nil {
+		t.Fatalf("RestoreSnapshot #3 failed: %v", err)
+	}
+	gotBin3, err := os.ReadFile(filepath.Join(restored3, "DCIM", "Camera", "video.bin"))
+	if err != nil || !bytes.Equal(gotBin3, modifiedBin) {
+		t.Fatalf("restored snap3 video.bin mismatch: err=%v", err)
+	}
+	gotPDF, err := os.ReadFile(filepath.Join(restored3, "Download", "new_doc.pdf"))
+	if err != nil || string(gotPDF) != "%PDF-1.7 test" {
+		t.Fatalf("restored snap3 new_doc.pdf mismatch: err=%v", err)
+	}
+}
+
+func makeRandomPayload(size int, seed int64) []byte {
+	rng := rand.New(rand.NewSource(seed))
+	b := make([]byte, size)
+	_, _ = rng.Read(b)
+	return b
+}

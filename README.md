@@ -30,6 +30,34 @@ DriodShadow/
 └── android/               # Android Kotlin 伴侣 App
 ```
 
+## 快速开始（USB ADB 有线全量/增量备份）
+
+手机开启“开发者选项 -> USB 调试”并通过数据线连接电脑后，可直接在 `server/` 目录下编译运行：
+
+```bash
+cd server
+go build -o driodshadow ./cmd/driodshadow
+
+# 1. 查看已连接的手机
+./driodshadow devices
+
+# 2. 初始化加密备份仓库
+export DRIODSHADOW_PASSWORD="your-strong-passphrase"
+./driodshadow init --repo ~/Backups/FindX6Pro.shadowrepo
+
+# 3. 执行首次全量 / 后续定期增量备份（自动跳过未变更文件并记录已安装 App 清单）
+./driodshadow backup-adb --repo ~/Backups/FindX6Pro.shadowrepo
+
+# 4. 查看历史快照与节省空间统计
+./driodshadow snapshots --repo ~/Backups/FindX6Pro.shadowrepo
+
+# 5. 导出已安装应用清单或设备信息 JSON
+./driodshadow export-structured --repo ~/Backups/FindX6Pro.shadowrepo --kind installed_apps
+
+# 6. 还原最新快照到指定目录
+./driodshadow restore --repo ~/Backups/FindX6Pro.shadowrepo --snapshot latest --dest ~/RestoredPhone
+```
+
 ## 文档
 
 - [系统架构设计](docs/ARCHITECTURE.md)

@@ -7,12 +7,15 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
+	"driodshadow/server/internal/adb"
 	"driodshadow/server/internal/api"
 	"driodshadow/server/internal/repo"
 )
@@ -33,10 +36,16 @@ func run(args []string) error {
 	switch args[0] {
 	case "init":
 		return cmdInit(args[1:])
+	case "devices":
+		return cmdDevices(args[1:])
+	case "backup-adb":
+		return cmdBackupADB(args[1:])
 	case "backup-dir":
 		return cmdBackupDir(args[1:])
 	case "snapshots":
 		return cmdSnapshots(args[1:])
+	case "export-structured":
+		return cmdExportStructured(args[1:])
 	case "restore":
 		return cmdRestore(args[1:])
 	case "serve":
@@ -57,11 +66,14 @@ Usage:
   driodshadow <command> [flags]
 
 Commands:
-  init        Initialize a new encrypted backup repository
-  backup-dir  Back up a local directory into an incremental snapshot
-  snapshots   List snapshots stored in the repository
-  restore     Restore a snapshot (ID or "latest") to a target directory
-  serve       Start the DriodShadow HTTP protocol server`)
+  init               Initialize a new encrypted backup repository
+  devices            List Android devices attached via USB ADB
+  backup-adb         Stream an incremental backup from a USB ADB device
+  backup-dir         Back up a local directory into an incremental snapshot
+  snapshots          List snapshots stored in the repository
+  export-structured  Decrypt and export a structured dataset (e.g. installed_apps)
+  restore            Restore a snapshot (ID or "latest") to a target directory
+  serve              Start the DriodShadow HTTP protocol server`)
 }
 
 func cmdInit(args []string) error {
@@ -256,4 +268,179 @@ func resolvePassword(flagVal string) (string, error) {
 		return env, nil
 	}
 	return "", errors.New("password required via --password or DRIODSHADOW_PASSWORD")
+}
+
+func cmdDevices(args []string) error {
+	fs := flag.NewFlagSet("devices", flag.ContinueOnError)
+	adbPath := fs.String("adb", "", "path to adb binary (default: lookup in PATH)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	client, err := adb.NewClient(*adbPath)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	devices, err := client.ListDevices(ctx)
+	if err != nil {
+		return err
+	}
+	if len(devices) == 0 {
+		fmt.Println("No Android devices attached.")
+		return nil
+	}
+
+	for _, d := range devices {
+		if d.State == "device" {
+			info, infoErr := client.GetDeviceInfo(ctx, d.Serial)
+			if infoErr == nil {
+				fmt.Printf("%s\tstate=%s\tmodel=%s\tandroid=%s\n", d.Serial, d.State, info.MarketName, info.AndroidVersion)
+				continue
+			}
+		}
+		fmt.Printf("%s\tstate=%s\tmodel=%s\n", d.Serial, d.State, d.Model)
+	}
+	return nil
+}
+
+func cmdBackupADB(args []string) error {
+	fs := flag.NewFlagSet("backup-adb", flag.ContinueOnError)
+	repoPath := fs.String("repo", "", "path to repository directory")
+	serial := fs.String("serial", "", "target ADB device serial (optional if only one device is attached)")
+	remoteRoot := fs.String("remote", "/sdcard", "remote directory root on device")
+	deviceID := fs.String("device", "", "logical device ID (default: ADB serial)")
+	concurrency := fs.Int("concurrency", 4, "parallel ADB pull workers (1-16)")
+	excludeCSV := fs.String("exclude", "", "comma-separated exclude patterns")
+	noDefaultExcludes := fs.Bool("no-default-excludes", false, "disable default excludes (.thumbnails, DCIM/.thumbnails, *.tmp)")
+	noApps := fs.Bool("no-apps", false, "skip collecting installed apps inventory")
+	allApps := fs.Bool("all-apps", false, "include system apps in installed_apps inventory")
+	strict := fs.Bool("strict", false, "abort immediately on any unreadable/vanished file")
+	adbPath := fs.String("adb", "", "path to adb binary (default: lookup in PATH)")
+	password := fs.String("password", "", "repository passphrase (or DRIODSHADOW_PASSWORD)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *repoPath == "" {
+		return errors.New("--repo is required")
+	}
+	pw, err := resolvePassword(*password)
+	if err != nil {
+		return err
+	}
+
+	client, err := adb.NewClient(*adbPath)
+	if err != nil {
+		return err
+	}
+
+	r, err := repo.Open(*repoPath, pw)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+
+	var excludes []string
+	if !*noDefaultExcludes {
+		excludes = append(excludes, adb.DefaultExcludes()...)
+	}
+	if strings.TrimSpace(*excludeCSV) != "" {
+		for _, p := range strings.Split(*excludeCSV, ",") {
+			if trimmed := strings.TrimSpace(p); trimmed != "" {
+				excludes = append(excludes, trimmed)
+			}
+		}
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	res, err := adb.BackupDevice(ctx, client, r, adb.BackupOptions{
+		Serial:            *serial,
+		RemoteRoot:        *remoteRoot,
+		DeviceID:          *deviceID,
+		Excludes:          excludes,
+		Concurrency:       *concurrency,
+		IncludeApps:       !*noApps,
+		IncludeSystemApps: *allApps,
+		SkipErrors:        !*strict,
+		Progress: func(ev adb.ProgressEvent) {
+			switch ev.Phase {
+			case "scan":
+				fmt.Fprintf(os.Stderr, "[adb] scanning %s...\n", ev.Path)
+			case "pull":
+				if ev.Total == 0 {
+					fmt.Fprintln(os.Stderr, "[adb] all files unchanged; 0 transfers needed")
+				} else if ev.Path != "" && (ev.Current == ev.Total || ev.Current%25 == 0) {
+					fmt.Fprintf(os.Stderr, "[adb] pulled %d/%d (%s)\n", ev.Current, ev.Total, ev.Path)
+				}
+			case "apps":
+				fmt.Fprintln(os.Stderr, "[adb] exporting installed apps inventory...")
+			case "commit":
+				fmt.Fprintln(os.Stderr, "[adb] committing encrypted snapshot...")
+			}
+		},
+	})
+	if err != nil {
+		return err
+	}
+
+	for _, w := range res.Warnings {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+	}
+	if res.SkippedFiles > 0 {
+		fmt.Fprintf(os.Stderr, "warning: skipped %d unreadable/vanished file(s)\n", res.SkippedFiles)
+	}
+
+	out, _ := json.MarshalIndent(res.Snapshot, "", "  ")
+	fmt.Println(string(out))
+	return nil
+}
+
+func cmdExportStructured(args []string) error {
+	fs := flag.NewFlagSet("export-structured", flag.ContinueOnError)
+	repoPath := fs.String("repo", "", "path to repository directory")
+	kind := fs.String("kind", "", "structured dataset name (e.g. installed_apps, device_info)")
+	snapshotID := fs.String("snapshot", "latest", "snapshot ID or \"latest\"")
+	outPath := fs.String("out", "", "optional output file path (default: stdout)")
+	password := fs.String("password", "", "repository passphrase (or DRIODSHADOW_PASSWORD)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *repoPath == "" || *kind == "" {
+		return errors.New("--repo and --kind are required")
+	}
+	pw, err := resolvePassword(*password)
+	if err != nil {
+		return err
+	}
+
+	r, err := repo.Open(*repoPath, pw)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+
+	snap, err := r.GetSnapshot(*snapshotID)
+	if err != nil {
+		return err
+	}
+	ref, ok := snap.Structured[*kind]
+	if !ok {
+		return fmt.Errorf("structured dataset %q not found in snapshot %s", *kind, snap.ID)
+	}
+
+	var dst io.Writer = os.Stdout
+	if *outPath != "" {
+		f, err := os.OpenFile(*outPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		dst = f
+	}
+
+	return r.ReadChunksTo(ref.Chunks, ref.ContentHash, dst)
 }
