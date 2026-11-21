@@ -73,9 +73,36 @@ body {
   background: var(--bg);
   color: var(--fg);
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'PingFang SC',
-    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+    'Hiragino Sans GB', 'MiSans', 'HarmonyOS Sans SC', 'Noto Sans SC', 'Microsoft YaHei',
+    sans-serif;
+  text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+:lang(zh-Hans) body {
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB',
+    'MiSans', 'HarmonyOS Sans SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+}
+
+:lang(zh-HK) body {
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang HK', 'Noto Sans HK',
+    'PingFang TC', 'Microsoft JhengHei', sans-serif;
+}
+
+:lang(zh-TW) body {
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang TC', 'Noto Sans TC',
+    'Microsoft JhengHei', sans-serif;
+}
+
+:lang(ja) body {
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Hiragino Sans',
+    'Hiragino Kaku Gothic ProN', 'Yu Gothic', 'Noto Sans JP', sans-serif;
+}
+
+:lang(ko) body {
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Apple SD Gothic Neo',
+    'Malgun Gothic', 'Noto Sans KR', sans-serif;
 }
 
 ::selection {
@@ -130,6 +157,36 @@ body {
   font-family: 'Didot', 'Bodoni Moda', 'Playfair Display', 'Songti SC', 'Noto Serif SC', Georgia,
     serif;
   letter-spacing: -0.02em;
+}
+
+:lang(zh-Hans) .font-serif-display {
+  font-family: 'Didot', 'Bodoni Moda', 'Playfair Display', 'Songti SC', 'Noto Serif SC', 'STSong',
+    Georgia, serif;
+  letter-spacing: 0.01em;
+}
+
+:lang(zh-HK) .font-serif-display {
+  font-family: 'Didot', 'Bodoni Moda', 'Playfair Display', 'Noto Serif HK', 'Songti TC',
+    'Noto Serif TC', Georgia, serif;
+  letter-spacing: 0.01em;
+}
+
+:lang(zh-TW) .font-serif-display {
+  font-family: 'Didot', 'Bodoni Moda', 'Playfair Display', 'Songti TC', 'Noto Serif TC', 'PMingLiU',
+    Georgia, serif;
+  letter-spacing: 0.01em;
+}
+
+:lang(ja) .font-serif-display {
+  font-family: 'Didot', 'Bodoni Moda', 'Playfair Display', 'Hiragino Mincho ProN', 'Yu Mincho',
+    'Noto Serif JP', Georgia, serif;
+  letter-spacing: 0;
+}
+
+:lang(ko) .font-serif-display {
+  font-family: 'Didot', 'Bodoni Moda', 'Playfair Display', 'AppleMyungjo', 'Batang',
+    'Noto Serif KR', Georgia, serif;
+  letter-spacing: -0.01em;
 }
 
 .font-mono-num {
