@@ -67,7 +67,7 @@
 - **Standard Dataset Kinds & JSON Schemas**:
   - `device_info`: `{ serial, manufacturer, model, market_name, android_version, sdk_int, fingerprint }`
   - `installed_apps`: `[{ package_name, version_code, installer, is_system }]`
-  - `contacts`: `[{ id, display_name, phones, emails, organization, note }]`
+  - `contacts`: `[{ id, display_name, phones, emails, organization, title, nickname, addresses, websites, events, note }]`
   - `sms`: `[{ id, thread_id, address, body, date_ms, type, read }]`
   - `call_logs`: `[{ id, number, cached_name, type, date_ms, duration_sec }]`
   - `calendar`: `[{ id, calendar_name, title, location, start_ms, end_ms, all_day, rrule }]`

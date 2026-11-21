@@ -10,6 +10,11 @@ data class ContactRecord(
     val phones: List<String> = emptyList(),
     val emails: List<String> = emptyList(),
     val organization: String = "",
+    val title: String = "",
+    val nickname: String = "",
+    val addresses: List<String> = emptyList(),
+    val websites: List<String> = emptyList(),
+    val events: List<String> = emptyList(),
     val note: String = "",
 )
 

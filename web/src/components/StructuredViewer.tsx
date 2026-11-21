@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { type Locale, useI18n } from '../i18n';
 import {
   fetchStructured,
@@ -55,7 +55,35 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [appSearch, setAppSearch] = useState('');
+  const [visibleLimit, setVisibleLimit] = useState(200);
   const [copiedPkg, setCopiedPkg] = useState<string | null>(null);
+  const [selectedContact, setSelectedContact] = useState<ContactRecord | null>(null);
+  const contactDialogRef = useRef<HTMLDialogElement | null>(null);
+
+  useEffect(() => {
+    setVisibleLimit(200);
+    setSelectedContact(null);
+  }, [snapshot?.id, selectedKind, appSearch]);
+
+  useEffect(() => {
+    const dlg = contactDialogRef.current;
+    if (!dlg) return;
+    if (selectedContact) {
+      if (!dlg.open) dlg.showModal();
+    } else if (dlg.open) {
+      dlg.close();
+    }
+  }, [selectedContact]);
+
+  const handleListScroll = (totalCount: number) => (e: React.UIEvent<HTMLDivElement>) => {
+    if (visibleLimit >= totalCount) {
+      return;
+    }
+    const el = e.currentTarget;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 240) {
+      setVisibleLimit((prev) => Math.min(prev + 200, totalCount));
+    }
+  };
 
   useEffect(() => {
     if (datasetKeys.length === 0) {
@@ -148,9 +176,15 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
     return contacts.filter(
       (c) =>
         (c.display_name ?? '').toLowerCase().includes(q) ||
+        (c.nickname ?? '').toLowerCase().includes(q) ||
         (c.organization ?? '').toLowerCase().includes(q) ||
+        (c.title ?? '').toLowerCase().includes(q) ||
+        (c.note ?? '').toLowerCase().includes(q) ||
         (c.phones ?? []).some((p) => String(p).toLowerCase().includes(q)) ||
-        (c.emails ?? []).some((e) => String(e).toLowerCase().includes(q)),
+        (c.emails ?? []).some((e) => String(e).toLowerCase().includes(q)) ||
+        (c.addresses ?? []).some((a) => String(a).toLowerCase().includes(q)) ||
+        (c.websites ?? []).some((w) => String(w).toLowerCase().includes(q)) ||
+        (c.events ?? []).some((ev) => String(ev).toLowerCase().includes(q)),
     );
   }, [contacts, appSearch]);
 
@@ -407,25 +441,56 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
               {t('structured.recordsCount', { shown: filteredContacts.length, total: contacts.length })}
             </span>
           </div>
-          <div className="apps-grid">
-            {filteredContacts.slice(0, 200).map((c, idx) => (
-              <div key={`${c.id}-${idx}`} className="app-item">
-                <div style={{ fontWeight: 600, fontSize: 13.5 }}>
-                  {c.display_name || t('structured.unnamedContact')}
+          <div
+            className="apps-grid"
+            style={{ maxHeight: '60vh', overflowY: 'auto', paddingRight: 4 }}
+            onScroll={handleListScroll(filteredContacts.length)}
+          >
+            {filteredContacts.slice(0, visibleLimit).map((c, idx) => {
+              const extraCount =
+                (c.emails?.length ?? 0) +
+                (c.addresses?.length ?? 0) +
+                (c.websites?.length ?? 0) +
+                (c.events?.length ?? 0) +
+                (c.nickname ? 1 : 0) +
+                (c.note ? 1 : 0);
+              const orgLine = [c.organization, c.title].filter(Boolean).join(' · ');
+              return (
+                <div
+                  key={`${c.id}-${idx}`}
+                  role="button"
+                  tabIndex={0}
+                  className="app-item"
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => setSelectedContact(c)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedContact(c);
+                    }
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+                      {c.display_name || t('structured.unnamedContact')}
+                    </div>
+                    {extraCount > 0 && (
+                      <span className="tag-chip" style={{ fontSize: 11 }}>
+                        {t('structured.contactMoreDetails', { count: extraCount })}
+                      </span>
+                    )}
+                  </div>
+                  {orgLine && (
+                    <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{orgLine}</div>
+                  )}
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {(c.phones ?? []).map((ph, pIdx) => (
+                      <span key={`${ph}-${pIdx}`} className="tag-chip font-mono-num">{ph}</span>
+                    ))}
+                  </div>
                 </div>
-                {c.organization && (
-                  <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{c.organization}</div>
-                )}
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  {(c.phones ?? []).map((ph, pIdx) => (
-                    <span key={`${ph}-${pIdx}`} className="tag-chip font-mono-num">{ph}</span>
-                  ))}
-                  {(c.emails ?? []).map((em, eIdx) => (
-                    <span key={`${em}-${eIdx}`} className="tag-chip">{em}</span>
-                  ))}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -440,8 +505,12 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
               {t('structured.recordsCount', { shown: filteredSms.length, total: smsList.length })}
             </span>
           </div>
-          <div className="kv-list">
-            {filteredSms.slice(0, 200).map((m, idx) => (
+          <div
+            className="kv-list"
+            style={{ maxHeight: '60vh', overflowY: 'auto', paddingRight: 4 }}
+            onScroll={handleListScroll(filteredSms.length)}
+          >
+            {filteredSms.slice(0, visibleLimit).map((m, idx) => (
               <div key={`${m.id}-${idx}`} className="app-item">
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                   <span className="font-mono-num" style={{ fontWeight: 600, fontSize: 13 }}>{m.address}</span>
@@ -471,8 +540,12 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
               {t('structured.recordsCount', { shown: filteredCalls.length, total: callLogs.length })}
             </span>
           </div>
-          <div className="apps-grid">
-            {filteredCalls.slice(0, 200).map((c, idx) => (
+          <div
+            className="apps-grid"
+            style={{ maxHeight: '60vh', overflowY: 'auto', paddingRight: 4 }}
+            onScroll={handleListScroll(filteredCalls.length)}
+          >
+            {filteredCalls.slice(0, visibleLimit).map((c, idx) => (
               <div key={`${c.id}-${idx}`} className="app-item">
                 <div style={{ fontWeight: 600, fontSize: 13 }}>
                   {c.cached_name || c.number}
@@ -505,8 +578,12 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
               {t('structured.recordsCount', { shown: filteredEvents.length, total: calendarEvents.length })}
             </span>
           </div>
-          <div className="apps-grid">
-            {filteredEvents.slice(0, 200).map((ev, idx) => (
+          <div
+            className="apps-grid"
+            style={{ maxHeight: '60vh', overflowY: 'auto', paddingRight: 4 }}
+            onScroll={handleListScroll(filteredEvents.length)}
+          >
+            {filteredEvents.slice(0, visibleLimit).map((ev, idx) => (
               <div key={`${ev.id}-${idx}`} className="app-item">
                 <div style={{ fontWeight: 600, fontSize: 13.5 }}>{ev.title || '—'}</div>
                 {ev.location && (
@@ -541,6 +618,117 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
           <pre className="preview-text font-mono-num">{JSON.stringify(payload, null, 2)}</pre>
         </div>
       )}
+
+      <dialog
+        ref={contactDialogRef}
+        className="preview-dialog"
+        style={{ maxWidth: 560 }}
+        onClose={() => setSelectedContact(null)}
+        onClick={(e) => {
+          if (e.target === contactDialogRef.current) {
+            setSelectedContact(null);
+          }
+        }}
+      >
+        {selectedContact && (
+          <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+              <div>
+                <span className="kicker">{t('structured.contactDetailKicker')}</span>
+                <h3 className="font-serif-display" style={{ margin: '4px 0 0', fontSize: 22 }}>
+                  {selectedContact.display_name || t('structured.unnamedContact')}
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="editorial-btn"
+                onClick={() => setSelectedContact(null)}
+              >
+                {t('files.closePreview')}
+              </button>
+            </div>
+
+            <div className="kv-list">
+              {selectedContact.nickname && (
+                <div className="kv-row">
+                  <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactNickname')}</span>
+                  <span>{selectedContact.nickname}</span>
+                </div>
+              )}
+              {selectedContact.organization && (
+                <div className="kv-row">
+                  <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactOrg')}</span>
+                  <span>{selectedContact.organization}</span>
+                </div>
+              )}
+              {selectedContact.title && (
+                <div className="kv-row">
+                  <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactJobTitle')}</span>
+                  <span>{selectedContact.title}</span>
+                </div>
+              )}
+              {(selectedContact.phones?.length ?? 0) > 0 && (
+                <div className="kv-row">
+                  <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactPhones')}</span>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                    {selectedContact.phones.map((ph, i) => (
+                      <span key={`${ph}-${i}`} className="tag-chip font-mono-num">{ph}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {(selectedContact.emails?.length ?? 0) > 0 && (
+                <div className="kv-row">
+                  <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactEmails')}</span>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                    {selectedContact.emails.map((em, i) => (
+                      <span key={`${em}-${i}`} className="tag-chip">{em}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {(selectedContact.addresses?.length ?? 0) > 0 && (
+                <div className="kv-row">
+                  <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactAddresses')}</span>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, textAlign: 'right' }}>
+                    {selectedContact.addresses!.map((addr, i) => (
+                      <span key={`${addr}-${i}`}>{addr}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {(selectedContact.websites?.length ?? 0) > 0 && (
+                <div className="kv-row">
+                  <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactWebsites')}</span>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, textAlign: 'right' }}>
+                    {selectedContact.websites!.map((site, i) => (
+                      <span key={`${site}-${i}`} className="font-mono-num">{site}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {(selectedContact.events?.length ?? 0) > 0 && (
+                <div className="kv-row">
+                  <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactEvents')}</span>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                    {selectedContact.events!.map((ev, i) => (
+                      <span key={`${ev}-${i}`} className="tag-chip font-mono-num">{ev}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {selectedContact.note && (
+                <div className="kv-row" style={{ alignItems: 'flex-start' }}>
+                  <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactNote')}</span>
+                  <span style={{ whiteSpace: 'pre-wrap', textAlign: 'right', maxWidth: '72%' }}>
+                    {selectedContact.note}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </dialog>
     </div>
   );
 };

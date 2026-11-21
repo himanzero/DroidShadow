@@ -132,6 +132,11 @@ export interface ContactRecord {
   phones: string[];
   emails: string[];
   organization?: string;
+  title?: string;
+  nickname?: string;
+  addresses?: string[];
+  websites?: string[];
+  events?: string[];
   note?: string;
 }
 

@@ -108,6 +108,11 @@ object ContentExtractor {
         }
 
         val orgs = mutableMapOf<String, String>()
+        val titles = mutableMapOf<String, String>()
+        val nicknames = mutableMapOf<String, String>()
+        val addresses = mutableMapOf<String, LinkedHashSet<String>>()
+        val websites = mutableMapOf<String, LinkedHashSet<String>>()
+        val events = mutableMapOf<String, LinkedHashSet<String>>()
         val notes = mutableMapOf<String, String>()
         resolver.query(
             ContactsContract.Data.CONTENT_URI,
@@ -115,27 +120,54 @@ object ContentExtractor {
                 ContactsContract.Data.CONTACT_ID,
                 ContactsContract.Data.MIMETYPE,
                 ContactsContract.Data.DATA1,
+                ContactsContract.Data.DATA2,
+                ContactsContract.Data.DATA4,
             ),
-            "${ContactsContract.Data.MIMETYPE} IN (?, ?)",
+            "${ContactsContract.Data.MIMETYPE} IN (?, ?, ?, ?, ?, ?)",
             arrayOf(
                 ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE,
                 ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE,
+                ContactsContract.CommonDataKinds.Nickname.CONTENT_ITEM_TYPE,
+                ContactsContract.CommonDataKinds.StructuredPostal.CONTENT_ITEM_TYPE,
+                ContactsContract.CommonDataKinds.Website.CONTENT_ITEM_TYPE,
+                ContactsContract.CommonDataKinds.Event.CONTENT_ITEM_TYPE,
             ),
             null,
         )?.use { c ->
             val idIdx = c.getColumnIndex(ContactsContract.Data.CONTACT_ID)
             val mimeIdx = c.getColumnIndex(ContactsContract.Data.MIMETYPE)
             val data1Idx = c.getColumnIndex(ContactsContract.Data.DATA1)
+            val data2Idx = c.getColumnIndex(ContactsContract.Data.DATA2)
+            val data4Idx = c.getColumnIndex(ContactsContract.Data.DATA4)
             while (c.moveToNext()) {
                 val id = c.safeString(idIdx)
                 val mime = c.safeString(mimeIdx)
                 val val1 = c.safeString(data1Idx).trim()
-                if (id.isEmpty() || val1.isEmpty()) continue
+                val val4 = c.safeString(data4Idx).trim()
+                if (id.isEmpty()) continue
                 when (mime) {
-                    ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE ->
-                        orgs.putIfAbsent(id, val1)
+                    ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE -> {
+                        if (val1.isNotEmpty()) orgs.putIfAbsent(id, val1)
+                        if (val4.isNotEmpty()) titles.putIfAbsent(id, val4)
+                    }
                     ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE ->
-                        notes.putIfAbsent(id, val1)
+                        if (val1.isNotEmpty()) notes.putIfAbsent(id, val1)
+                    ContactsContract.CommonDataKinds.Nickname.CONTENT_ITEM_TYPE ->
+                        if (val1.isNotEmpty()) nicknames.putIfAbsent(id, val1)
+                    ContactsContract.CommonDataKinds.StructuredPostal.CONTENT_ITEM_TYPE ->
+                        if (val1.isNotEmpty()) addresses.getOrPut(id) { linkedSetOf() }.add(val1)
+                    ContactsContract.CommonDataKinds.Website.CONTENT_ITEM_TYPE ->
+                        if (val1.isNotEmpty()) websites.getOrPut(id) { linkedSetOf() }.add(val1)
+                    ContactsContract.CommonDataKinds.Event.CONTENT_ITEM_TYPE -> {
+                        if (val1.isNotEmpty()) {
+                            val evType = when (c.safeInt(data2Idx)) {
+                                ContactsContract.CommonDataKinds.Event.TYPE_BIRTHDAY -> "Birthday"
+                                ContactsContract.CommonDataKinds.Event.TYPE_ANNIVERSARY -> "Anniversary"
+                                else -> "Event"
+                            }
+                            events.getOrPut(id) { linkedSetOf() }.add("$evType: $val1")
+                        }
+                    }
                 }
             }
         }
@@ -147,6 +179,11 @@ object ContentExtractor {
                 phones = phones[id]?.toList().orEmpty(),
                 emails = emails[id]?.toList().orEmpty(),
                 organization = orgs[id].orEmpty(),
+                title = titles[id].orEmpty(),
+                nickname = nicknames[id].orEmpty(),
+                addresses = addresses[id]?.toList().orEmpty(),
+                websites = websites[id]?.toList().orEmpty(),
+                events = events[id]?.toList().orEmpty(),
                 note = notes[id].orEmpty(),
             )
         }
