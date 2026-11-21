@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DriodShadow</string>
+    <string name="hero_kicker">COMPANION BRIDGE</string>
+    <string name="hero_title">Personal Data Vault Sync</string>
+    <string name="hero_subtitle">Securely export Contacts, SMS, Call Logs, and Calendar into your DriodShadow PC vault over USB or LAN.</string>
+
+    <string name="server_section_title">PC Server Connection</string>
+    <string name="server_url_label">Server URL</string>
+    <string name="server_url_hint">http://127.0.0.1:8765 (USB) or http://192.168.x.x:8765</string>
+    <string name="server_token_label">Bearer Token (optional)</string>
+    <string name="server_token_hint">Leave empty if --token is not enabled</string>
+    <string name="btn_test_connection">Test Connection</string>
+    <string name="btn_testing_connection">Checking…</string>
+
+    <string name="status_idle">Not checked yet</string>
+    <string name="status_connected_unlocked">Vault unlocked · v%1$s (%2$d snapshots)</string>
+    <string name="status_connected_locked">Server reachable (v%1$s), but vault is locked — unlock it in the PC Web UI first.</string>
+    <string name="status_connection_error">Connection failed: %1$s</string>
+
+    <string name="categories_section_title">Protected Personal Datasets</string>
+    <string name="btn_grant_permissions">Grant Permissions</string>
+    <string name="perm_granted">Granted</string>
+    <string name="perm_missing">Permission needed</string>
+    <string name="record_count">%1$d records</string>
+
+    <string name="cat_contacts">Contacts</string>
+    <string name="cat_contacts_desc">Names, phone numbers, emails, orgs</string>
+    <string name="cat_sms">SMS Messages</string>
+    <string name="cat_sms_desc">Inbox, sent messages, threads, timestamps</string>
+    <string name="cat_call_logs">Call Logs</string>
+    <string name="cat_call_logs_desc">Incoming, outgoing, missed calls &amp; duration</string>
+    <string name="cat_calendar">Calendar Events</string>
+    <string name="cat_calendar_desc">Titles, schedules, locations, recurrence</string>
+
+    <string name="btn_sync_now">Sync Selected to Vault</string>
+    <string name="btn_syncing">Encrypting &amp; Syncing…</string>
+    <string name="sync_progress_reading">Reading %1$s from device…</string>
+    <string name="sync_progress_uploading">Uploading %1$s (%2$d records)…</string>
+    <string name="sync_progress_committing">Sealing encrypted snapshot…</string>
+    <string name="sync_success">Snapshot %1$s sealed! Synced %2$d dataset(s).</string>
+    <string name="sync_err_no_category">Select at least one granted dataset to sync.</string>
+    <string name="sync_err_failed">Sync failed: %1$s</string>
+
+    <string name="usb_tip_title">USB Reverse Tunnel Tip</string>
+    <string name="usb_tip_body">When using USB (http://127.0.0.1:8765), run "adb reverse tcp:8765 tcp:8765" on your PC or use your PC\'s LAN IP over Wi-Fi.</string>
+</resources>

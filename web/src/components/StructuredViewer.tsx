@@ -2,10 +2,15 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../i18n';
 import {
   fetchStructured,
+  type CalendarEventRecord,
+  type CallLogRecord,
+  type ContactRecord,
   type DeviceInfo,
   type InstalledApp,
+  type SmsRecord,
   type Snapshot,
 } from '../lib/api';
+import { formatDateTime } from '../lib/format';
 import { SearchIcon } from './Icons';
 
 interface StructuredViewerProps {
@@ -17,7 +22,7 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
   snapshot,
   onUnauthorized,
 }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const datasetKeys = useMemo(
     () => (snapshot?.structured ? Object.keys(snapshot.structured).sort() : []),
     [snapshot],
@@ -80,14 +85,87 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
   }
 
   const labelForKind = (kind: string) => {
-    if (kind === 'installed_apps') {
-      return t('structured.datasetTabApps');
+    switch (kind) {
+      case 'installed_apps':
+        return t('structured.datasetTabApps');
+      case 'device_info':
+        return t('structured.datasetTabDevice');
+      case 'contacts':
+        return t('structured.datasetTabContacts');
+      case 'sms':
+        return t('structured.datasetTabSms');
+      case 'call_logs':
+        return t('structured.datasetTabCallLogs');
+      case 'calendar':
+        return t('structured.datasetTabCalendar');
+      default:
+        return kind;
     }
-    if (kind === 'device_info') {
-      return t('structured.datasetTabDevice');
-    }
-    return kind;
   };
+
+  const contacts =
+    selectedKind === 'contacts' && Array.isArray(payload)
+      ? (payload as ContactRecord[])
+      : null;
+  const smsList =
+    selectedKind === 'sms' && Array.isArray(payload)
+      ? (payload as SmsRecord[])
+      : null;
+  const callLogs =
+    selectedKind === 'call_logs' && Array.isArray(payload)
+      ? (payload as CallLogRecord[])
+      : null;
+  const calendarEvents =
+    selectedKind === 'calendar' && Array.isArray(payload)
+      ? (payload as CalendarEventRecord[])
+      : null;
+
+  const filteredContacts = useMemo(() => {
+    if (!contacts) return [];
+    const q = appSearch.trim().toLowerCase();
+    if (!q) return contacts;
+    return contacts.filter(
+      (c) =>
+        c.display_name.toLowerCase().includes(q) ||
+        (c.organization ?? '').toLowerCase().includes(q) ||
+        c.phones.some((p) => p.toLowerCase().includes(q)) ||
+        c.emails.some((e) => e.toLowerCase().includes(q)),
+    );
+  }, [contacts, appSearch]);
+
+  const filteredSms = useMemo(() => {
+    if (!smsList) return [];
+    const q = appSearch.trim().toLowerCase();
+    if (!q) return smsList;
+    return smsList.filter(
+      (m) =>
+        m.address.toLowerCase().includes(q) ||
+        m.body.toLowerCase().includes(q),
+    );
+  }, [smsList, appSearch]);
+
+  const filteredCalls = useMemo(() => {
+    if (!callLogs) return [];
+    const q = appSearch.trim().toLowerCase();
+    if (!q) return callLogs;
+    return callLogs.filter(
+      (c) =>
+        c.number.toLowerCase().includes(q) ||
+        (c.cached_name ?? '').toLowerCase().includes(q),
+    );
+  }, [callLogs, appSearch]);
+
+  const filteredEvents = useMemo(() => {
+    if (!calendarEvents) return [];
+    const q = appSearch.trim().toLowerCase();
+    if (!q) return calendarEvents;
+    return calendarEvents.filter(
+      (ev) =>
+        ev.title.toLowerCase().includes(q) ||
+        (ev.location ?? '').toLowerCase().includes(q) ||
+        (ev.calendar_name ?? '').toLowerCase().includes(q),
+    );
+  }, [calendarEvents, appSearch]);
 
   const apps =
     selectedKind === 'installed_apps' && Array.isArray(payload)
@@ -135,7 +213,7 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
           ))}
         </div>
 
-        {apps && (
+        {(apps || contacts || smsList || callLogs || calendarEvents) && (
           <div className="search-box">
             <SearchIcon size={15} className="search-icon" />
             <input
@@ -143,7 +221,17 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
               className="input-field"
               value={appSearch}
               onChange={(e) => setAppSearch(e.target.value)}
-              placeholder={t('structured.appsSearchPlaceholder')}
+              placeholder={
+                contacts
+                  ? t('structured.contactsSearchPlaceholder')
+                  : smsList
+                    ? t('structured.smsSearchPlaceholder')
+                    : callLogs
+                      ? t('structured.callsSearchPlaceholder')
+                      : calendarEvents
+                        ? t('structured.calendarSearchPlaceholder')
+                        : t('structured.appsSearchPlaceholder')
+              }
               aria-label={t('structured.appsSearchPlaceholder')}
             />
           </div>
@@ -272,7 +360,143 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
         </div>
       )}
 
-      {!loading && !error && !apps && !devInfo && payload !== null && (
+      {!loading && !error && contacts && (
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 12 }}>
+            <h4 className="font-serif-display" style={{ margin: 0, fontSize: 18 }}>
+              {t('structured.datasetTabContacts')}
+            </h4>
+            <span className="font-mono-num" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+              {t('structured.recordsCount', { shown: filteredContacts.length, total: contacts.length })}
+            </span>
+          </div>
+          <div className="apps-grid">
+            {filteredContacts.slice(0, 200).map((c) => (
+              <div key={c.id} className="app-item">
+                <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+                  {c.display_name || t('structured.unnamedContact')}
+                </div>
+                {c.organization && (
+                  <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{c.organization}</div>
+                )}
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {c.phones.map((ph) => (
+                    <span key={ph} className="tag-chip font-mono-num">{ph}</span>
+                  ))}
+                  {c.emails.map((em) => (
+                    <span key={em} className="tag-chip">{em}</span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {!loading && !error && smsList && (
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 12 }}>
+            <h4 className="font-serif-display" style={{ margin: 0, fontSize: 18 }}>
+              {t('structured.datasetTabSms')}
+            </h4>
+            <span className="font-mono-num" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+              {t('structured.recordsCount', { shown: filteredSms.length, total: smsList.length })}
+            </span>
+          </div>
+          <div className="kv-list">
+            {filteredSms.slice(0, 200).map((m) => (
+              <div key={m.id} className="app-item">
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <span className="font-mono-num" style={{ fontWeight: 600, fontSize: 13 }}>{m.address}</span>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <span className="tag-chip">{m.type}</span>
+                    <span className="font-mono-num" style={{ fontSize: 11.5, color: 'var(--fg-subtle)' }}>
+                      {formatDateTime(new Date(m.date_ms).toISOString(), locale)}
+                    </span>
+                  </div>
+                </div>
+                <div style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--fg-muted)', whiteSpace: 'pre-wrap' }}>
+                  {m.body}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {!loading && !error && callLogs && (
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 12 }}>
+            <h4 className="font-serif-display" style={{ margin: 0, fontSize: 18 }}>
+              {t('structured.datasetTabCallLogs')}
+            </h4>
+            <span className="font-mono-num" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+              {t('structured.recordsCount', { shown: filteredCalls.length, total: callLogs.length })}
+            </span>
+          </div>
+          <div className="apps-grid">
+            {filteredCalls.slice(0, 200).map((c) => (
+              <div key={c.id} className="app-item">
+                <div style={{ fontWeight: 600, fontSize: 13 }}>
+                  {c.cached_name || c.number}
+                </div>
+                {c.cached_name && (
+                  <div className="font-mono-num" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{c.number}</div>
+                )}
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span className="tag-chip">{c.type}</span>
+                  <span className="tag-chip font-mono-num">
+                    {t('structured.callDurationSec', { sec: c.duration_sec })}
+                  </span>
+                  <span className="font-mono-num" style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>
+                    {formatDateTime(new Date(c.date_ms).toISOString(), locale)}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {!loading && !error && calendarEvents && (
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 12 }}>
+            <h4 className="font-serif-display" style={{ margin: 0, fontSize: 18 }}>
+              {t('structured.datasetTabCalendar')}
+            </h4>
+            <span className="font-mono-num" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+              {t('structured.recordsCount', { shown: filteredEvents.length, total: calendarEvents.length })}
+            </span>
+          </div>
+          <div className="apps-grid">
+            {filteredEvents.slice(0, 200).map((ev) => (
+              <div key={ev.id} className="app-item">
+                <div style={{ fontWeight: 600, fontSize: 13.5 }}>{ev.title || '—'}</div>
+                {ev.location && (
+                  <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{ev.location}</div>
+                )}
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  {ev.calendar_name && <span className="tag-chip">{ev.calendar_name}</span>}
+                  {ev.all_day && <span className="tag-chip tag-chip-ok">{t('structured.allDay')}</span>}
+                  <span className="font-mono-num" style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>
+                    {formatDateTime(new Date(ev.start_ms).toISOString(), locale)}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {!loading &&
+        !error &&
+        !apps &&
+        !devInfo &&
+        !contacts &&
+        !smsList &&
+        !callLogs &&
+        !calendarEvents &&
+        payload !== null && (
         <div>
           <h4 className="font-serif-display" style={{ margin: '0 0 10px', fontSize: 18 }}>
             {t('structured.genericTitle', { name: selectedKind })}

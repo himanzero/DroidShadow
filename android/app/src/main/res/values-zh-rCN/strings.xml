@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DriodShadow</string>
+    <string name="hero_kicker">COMPANION BRIDGE</string>
+    <string name="hero_title">个人隐私数据加密同步</string>
+    <string name="hero_subtitle">免 Root 提取联系人、短信、通话记录与日历，经由 USB 或局域网加密写入电脑 DriodShadow 保险库。</string>
+
+    <string name="server_section_title">电脑服务端连接</string>
+    <string name="server_url_label">服务端地址</string>
+    <string name="server_url_hint">http://127.0.0.1:8765 (USB) 或 http://192.168.x.x:8765</string>
+    <string name="server_token_label">Bearer Token（可选）</string>
+    <string name="server_token_hint">未启用 --token 时留空即可</string>
+    <string name="btn_test_connection">测试连接</string>
+    <string name="btn_testing_connection">正在检测…</string>
+
+    <string name="status_idle">尚未检测连接</string>
+    <string name="status_connected_unlocked">保险库已解锁 · v%1$s（已有 %2$d 个快照）</string>
+    <string name="status_connected_locked">已连上服务端 (v%1$s)，但保险库处于锁定状态——请先在电脑网页端解锁。</string>
+    <string name="status_connection_error">连接失败：%1$s</string>
+
+    <string name="categories_section_title">待同步隐私数据集</string>
+    <string name="btn_grant_permissions">一键授权</string>
+    <string name="perm_granted">已授权</string>
+    <string name="perm_missing">待授权</string>
+    <string name="record_count">%1$d 条记录</string>
+
+    <string name="cat_contacts">通讯录联系人</string>
+    <string name="cat_contacts_desc">姓名、电话号码、邮箱、公司与备注</string>
+    <string name="cat_sms">短信记录</string>
+    <string name="cat_sms_desc">收发短信正文、号码、会话与时间戳</string>
+    <string name="cat_call_logs">通话记录</string>
+    <string name="cat_call_logs_desc">来电、去电、未接与通话时长</string>
+    <string name="cat_calendar">日历日程</string>
+    <string name="cat_calendar_desc">日程标题、起止时间、地点与重复规则</string>
+
+    <string name="btn_sync_now">立即同步至加密仓库</string>
+    <string name="btn_syncing">正在读取并加密上传…</string>
+    <string name="sync_progress_reading">正在从手机读取 %1$s…</string>
+    <string name="sync_progress_uploading">正在上传 %1$s（%2$d 条）…</string>
+    <string name="sync_progress_committing">正在封存加密快照…</string>
+    <string name="sync_success">快照 %1$s 封存成功！已同步 %2$d 项数据集。</string>
+    <string name="sync_err_no_category">请至少勾选一项已授权的数据集后再同步。</string>
+    <string name="sync_err_failed">同步失败：%1$s</string>
+
+    <string name="usb_tip_title">USB 通道小贴士</string>
+    <string name="usb_tip_body">使用 USB 本机回环地址 (http://127.0.0.1:8765) 时，请在电脑终端执行 adb reverse tcp:8765 tcp:8765；或在同一 Wi-Fi 下直接填写电脑局域网 IP。</string>
+</resources>

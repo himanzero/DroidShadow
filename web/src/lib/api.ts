@@ -126,6 +126,45 @@ export interface DeviceInfo {
   fingerprint?: string;
 }
 
+export interface ContactRecord {
+  id: string;
+  display_name: string;
+  phones: string[];
+  emails: string[];
+  organization?: string;
+  note?: string;
+}
+
+export interface SmsRecord {
+  id: string;
+  thread_id: number;
+  address: string;
+  body: string;
+  date_ms: number;
+  type: string;
+  read: boolean;
+}
+
+export interface CallLogRecord {
+  id: string;
+  number: string;
+  cached_name?: string;
+  type: string;
+  date_ms: number;
+  duration_sec: number;
+}
+
+export interface CalendarEventRecord {
+  id: string;
+  calendar_name?: string;
+  title: string;
+  location?: string;
+  start_ms: number;
+  end_ms: number;
+  all_day: boolean;
+  rrule?: string;
+}
+
 export class UnauthorizedError extends Error {
   constructor(message = 'Unauthorized') {
     super(message);

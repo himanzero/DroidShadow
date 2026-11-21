@@ -11,6 +11,9 @@
 - **FastCDC Content-Defined Chunking & Encrypted Vault**:
   - **FastCDC + BLAKE3** content-addressed deduplication, conditional **Zstd** compression, and **Argon2id + AES-256-GCM** encryption inside self-describing 64 MiB pack files (your passphrase derives the master key in memory and is never written to disk).
   - Immutable snapshots with timeline browsing, decrypted inline browser preview (images, video, audio, PDF, text), direct file download, and full snapshot restoration via CLI `restore`.
+- **Non-Root Android Companion App (`android/`, V1)**:
+  - Lightweight Kotlin + Jetpack Compose app that exports **Contacts**, **SMS Messages**, **Call Logs**, and **Calendar Events** after explicit runtime permission grants, syncing them into the same encrypted PC vault over USB (`adb reverse`) or LAN Wi-Fi (`en` / `zh-Hans`, Prism Dopamine UI, semantic haptics).
+  - Decrypted personal datasets are browsable & searchable directly inside the Web UI's **Apps & Device** tab.
 - **Prism Dopamine Embedded Web UI & Desktop Experience**:
   - Single-binary Go server embedding a **React + TypeScript + Vite** Web UI (zero runtime dependencies) with **Prism Pearl** (light) / **Prism Twilight** (dark) themes, bilingual UI (`en` / `zh-Hans`), live USB status polling, and an interactive **Developer Mode & USB Debugging setup guide modal**.
   - **Zero-Argument Desktop Launch**: Run the binary with no flags to initialize/unlock a vault in the browser, bind a local port automatically, and open your default browser. Includes an in-UI **Quit** button for clean shutdown across all platforms.
@@ -20,13 +23,14 @@
 
 - Built-in Web UI pairing & connection flow for Wi-Fi ADB (`adb pair` / `adb connect` + mDNS discovery)
 - Web UI batch / full-snapshot restore & push-back to device (currently available via CLI `restore`)
-- Android Kotlin companion app (non-root Contacts, SMS, Call Logs, Calendar extraction and silent LAN TLS background sync)
+- Silent background scheduling & mTLS pairing for the Android companion app
 - Optional Shizuku integration (`Android/data`, `Android/obb`) and native Windows / Linux system tray wrappers
 
 ## Repository Structure
 
 ```text
 DriodShadow/
+├── android/               # V1 Android Companion App (Kotlin + Jetpack Compose)
 ├── docs/
 │   ├── ARCHITECTURE.md    # System architecture, storage engine, and incremental sync design
 │   └── PROTOCOL.md        # HTTP v1 device-to-PC synchronization protocol specification
@@ -167,6 +171,24 @@ $env:DRIODSHADOW_PASSWORD = "your-strong-passphrase"
 .\bin\driodshadow.exe backup-adb --repo "$HOME\Backups\FindX6Pro.shadowrepo"
 .\bin\driodshadow.exe restore --repo "$HOME\Backups\FindX6Pro.shadowrepo" --snapshot latest --dest "$HOME\RestoredPhone"
 ```
+
+---
+
+## Android Companion App (Contacts, SMS, Call Logs & Calendar)
+
+Because non-root `adb shell` cannot read system-protected Contacts, SMS, Call Logs, or Calendar databases, DriodShadow includes a lightweight **Kotlin Companion App** (`android/`) that reads them via `ContentResolver` after you grant permissions on the phone:
+
+```bash
+# 1. Build the debug APK (requires JDK 17+ and Android SDK Platform 36)
+cd android
+./gradlew assembleDebug
+
+# 2. Install onto your connected phone and forward port 8765 over USB
+adb install -r app/build/outputs/apk/debug/DriodShadow-v0.3.1-debug.apk
+adb reverse tcp:8765 tcp:8765
+```
+
+Open **DriodShadow** on your phone, tap **Grant Permissions**, **Test Connection**, and **Sync Selected to Vault** (unlock the vault on your PC first).
 
 ---
 

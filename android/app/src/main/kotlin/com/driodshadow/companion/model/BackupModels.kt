@@ -1,0 +1,97 @@
+package com.driodshadow.companion.model
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class ContactRecord(
+    val id: String,
+    @SerialName("display_name") val displayName: String,
+    val phones: List<String> = emptyList(),
+    val emails: List<String> = emptyList(),
+    val organization: String = "",
+    val note: String = "",
+)
+
+@Serializable
+data class SmsRecord(
+    val id: String,
+    @SerialName("thread_id") val threadId: Long,
+    val address: String,
+    val body: String,
+    @SerialName("date_ms") val dateMs: Long,
+    val type: String,
+    val read: Boolean,
+)
+
+@Serializable
+data class CallLogRecord(
+    val id: String,
+    val number: String,
+    @SerialName("cached_name") val cachedName: String = "",
+    val type: String,
+    @SerialName("date_ms") val dateMs: Long,
+    @SerialName("duration_sec") val durationSec: Long,
+)
+
+@Serializable
+data class CalendarEventRecord(
+    val id: String,
+    @SerialName("calendar_name") val calendarName: String = "",
+    val title: String,
+    val location: String = "",
+    @SerialName("start_ms") val startMs: Long,
+    @SerialName("end_ms") val endMs: Long,
+    @SerialName("all_day") val allDay: Boolean,
+    val rrule: String = "",
+)
+
+@Serializable
+data class DeviceProfile(
+    val serial: String,
+    val manufacturer: String,
+    val model: String,
+    @SerialName("market_name") val marketName: String,
+    @SerialName("android_version") val androidVersion: String,
+    @SerialName("sdk_int") val sdkInt: String,
+    val fingerprint: String,
+)
+
+@Serializable
+data class HealthResp(
+    val status: String = "",
+    val version: String = "",
+    @SerialName("vault_state") val vaultState: String = "",
+    val snapshots: Int = 0,
+)
+
+@Serializable
+data class StartSessionReq(
+    @SerialName("device_id") val deviceId: String,
+    @SerialName("device_model") val deviceModel: String,
+    @SerialName("android_version") val androidVersion: String,
+    @SerialName("last_snapshot_id") val lastSnapshotId: String = "",
+)
+
+@Serializable
+data class StartSessionResp(
+    @SerialName("session_id") val sessionId: String,
+    @SerialName("repo_id") val repoId: String = "",
+)
+
+@Serializable
+data class CommitReq(
+    val tags: List<String> = emptyList(),
+)
+
+@Serializable
+data class SnapshotResp(
+    val id: String,
+)
+
+enum class DatasetKind(val apiKind: String) {
+    CONTACTS("contacts"),
+    SMS("sms"),
+    CALL_LOGS("call_logs"),
+    CALENDAR("calendar"),
+}
