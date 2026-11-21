@@ -221,6 +221,7 @@ type serveConfig struct {
 	openBrowser       bool
 	allowPortFallback bool
 	singleInstance    bool
+	allowShutdown     bool
 	password          string
 }
 
@@ -229,6 +230,7 @@ func runDesktop(args []string) error {
 	repoPath := fs.String("repo", "", "optional repository path (defaults to last used or ~/DriodShadowVault)")
 	addr := fs.String("addr", "127.0.0.1:8765", "preferred HTTP listen address")
 	token := fs.String("token", "", "optional bearer authentication token")
+	noOpen := fs.Bool("no-open", false, "do not automatically open the browser on startup")
 	password := fs.String("password", "", "optional repository passphrase (or DRIODSHADOW_PASSWORD)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -238,9 +240,10 @@ func runDesktop(args []string) error {
 		repoPath:          *repoPath,
 		addr:              *addr,
 		token:             *token,
-		openBrowser:       true,
+		openBrowser:       !*noOpen,
 		allowPortFallback: true,
-		singleInstance:    true,
+		singleInstance:    !*noOpen,
+		allowShutdown:     true,
 		password:          *password,
 	})
 }
@@ -252,18 +255,20 @@ func cmdServe(args []string) error {
 	token := fs.String("token", "", "optional bearer authentication token")
 	noUI := fs.Bool("no-ui", false, "disable embedded Web UI and serve API only")
 	openBrowser := fs.Bool("open", false, "open default browser automatically on startup")
+	allowShutdown := fs.Bool("allow-shutdown", false, "allow POST /api/v1/system/shutdown from Web UI")
 	password := fs.String("password", "", "optional repository passphrase (or DRIODSHADOW_PASSWORD)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
 	return serveWithConfig(serveConfig{
-		repoPath:    *repoPath,
-		addr:        *addr,
-		token:       *token,
-		noUI:        *noUI,
-		openBrowser: *openBrowser,
-		password:    *password,
+		repoPath:      *repoPath,
+		addr:          *addr,
+		token:         *token,
+		noUI:          *noUI,
+		openBrowser:   *openBrowser,
+		allowShutdown: *allowShutdown,
+		password:      *password,
 	})
 }
 
@@ -305,7 +310,17 @@ func serveWithConfig(cfg serveConfig) error {
 		return err
 	}
 
-	apiSrv := api.NewServerWithOptions(nil, cfg.token, api.WithVaultManager(vm))
+	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	runCtx, cancelRun := context.WithCancel(sigCtx)
+	defer cancelRun()
+
+	srvOpts := []api.ServerOption{api.WithVaultManager(vm)}
+	if cfg.allowShutdown {
+		srvOpts = append(srvOpts, api.WithShutdownFunc(cancelRun))
+	}
+
+	apiSrv := api.NewServerWithOptions(nil, cfg.token, srvOpts...)
 	defer apiSrv.Close()
 
 	var handler http.Handler
@@ -323,16 +338,8 @@ func serveWithConfig(cfg serveConfig) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
 	browserURL := launcher.BrowserURL(boundAddr)
 	st := vm.Status()
-	if cfg.noUI {
-		fmt.Printf("DriodShadow API server listening on http://%s (vault=%s, ui=disabled)\n", boundAddr, st.State)
-	} else {
-		fmt.Printf("DriodShadow Web UI & API listening on %s (vault=%s)\n", browserURL, st.State)
-	}
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -341,6 +348,14 @@ func serveWithConfig(cfg serveConfig) error {
 		}
 		close(errCh)
 	}()
+
+	// Emit machine-readable READY_URL line for native menu bar / desktop wrappers.
+	fmt.Printf("READY_URL=%s\n", browserURL)
+	if cfg.noUI {
+		fmt.Printf("DriodShadow API server listening on http://%s (vault=%s, ui=disabled)\n", boundAddr, st.State)
+	} else {
+		fmt.Printf("DriodShadow Web UI & API listening on %s (vault=%s)\n", browserURL, st.State)
+	}
 
 	if cfg.openBrowser && !cfg.noUI {
 		go func() {
@@ -354,7 +369,7 @@ func serveWithConfig(cfg serveConfig) error {
 	select {
 	case err := <-errCh:
 		return err
-	case <-ctx.Done():
+	case <-runCtx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		return httpSrv.Shutdown(shutdownCtx)

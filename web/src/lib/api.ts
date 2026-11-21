@@ -8,6 +8,7 @@ export interface HealthResponse {
   status: string;
   version?: string;
   vault_state?: 'uninitialized' | 'locked' | 'unlocked';
+  can_shutdown?: boolean;
   repo_id?: string;
   snapshots: number;
   chunks: number;
@@ -226,6 +227,12 @@ export async function unlockVault(repoPath: string, password: string): Promise<V
 
 export async function lockVault(): Promise<VaultStatus> {
   return requestJSON<VaultStatus>('/api/v1/vault/lock', {
+    method: 'POST',
+  });
+}
+
+export async function shutdownServer(): Promise<{ status: string }> {
+  return requestJSON<{ status: string }>('/api/v1/system/shutdown', {
     method: 'POST',
   });
 }

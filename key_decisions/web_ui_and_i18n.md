@@ -38,3 +38,20 @@
   - Running `driodshadow` with zero arguments (or `desktop`) checks for an existing healthy instance on `127.0.0.1:8765`, binds with port fallback (`+1..+20`), and automatically launches the default OS browser.
   - Provide `scripts/build_macos_app.sh` to package a double-clickable `DriodShadow.app` bundle (`LSUIElement=true`) with Homebrew/local `PATH` wiring so Finder-launched instances detect `adb` cleanly.
 - **Consequences**: Users can double-click `DriodShadow.app` or run `./driodshadow` with zero arguments, set up or unlock a vault directly in the browser, switch/lock vaults dynamically, and see USB phones light up automatically via visibility-aware polling.
+
+## Decision 5: Native macOS Menu Bar Host & Cross-Platform Graceful Shutdown
+- **Status**: Accepted
+- **Context**: An `LSUIElement=true` background app needs an intuitive native exit and status control without cluttering the Dock, while Windows/Linux users running zero-argument desktop mode also need a clean way to stop the server from the Web UI.
+- **Decision Outcome**:
+  - **Style 1 Native macOS Menu Bar Agent (`macos/DriodShadowMenuBar.swift`)**: Compiled directly via `swiftc` with zero third-party packages (`AppKit` + `Foundation`), managing `driodshadow-bin desktop --no-open` as a child process, listening for `READY_URL=` on stdout to open the exact bound URL, refreshing live vault/USB status on `menuWillOpen`, and sending `SIGTERM` (with an active-backup confirmation prompt) on Quit.
+  - **Cross-Platform Graceful Shutdown (`POST /api/v1/system/shutdown`)**: Opt-in via `WithShutdownFunc` (enabled in `desktop` mode and `serve --allow-shutdown`, disabled by default on `serve`), returning `403` when disabled and `409` while an ADB backup is active. The Web UI displays a header **Quit** button + `<dialog>` confirmation modal and transitions to a serene stopped state once triggered.
+  - **Bidirectional Lifecycle Sync**: When the user quits from the Web UI, `driodshadow-bin` exits `0`, causing `DriodShadowMenuBar` to exit cleanly too; conversely, quitting from the macOS menu bar sends `SIGTERM` to shut down the Go server and close the repository safely.
+- **Consequences**: Familiar macOS menu bar ergonomics (matching Ollama / Tailscale / Syncthing-macOS) with zero browser-engine bloat, plus safe cross-platform shutdown from the Web UI.
+
+## Decision 6: Prism Dopamine Palette Harmonization & Native `AppIcon.icns` (Option A1)
+- **Status**: Accepted (Supersedes warm alabaster/obsidian muted tones in Decision 2)
+- **Context**: User feedback requested a brighter, higher-fashion dopamine palette where the foreground phone stands out cleanly against a prism-lit backdrop, unifying the macOS `.app` icon and the Web UI under one cohesive visual identity.
+- **Decision Outcome**:
+  - **Option A1 `AppIcon.iconset` (`macos/AppIcon.iconset/`)**: Rendered a 10-size transparent RGBA macOS iconset featuring a frosted pearl-white crystal smartphone over a luminous tangerine-gold shield and electric cobalt-to-violet-to-coral prism gradient, clipped to a continuous superellipse squircle with soft drop shadow and compiled via `iconutil -c icns` inside `scripts/build_macos_app.sh`.
+  - **Prism Pearl & Prism Twilight Web Themes (`web/src/styles/editorial.css`, `web/index.html`)**: Preserved `alabaster`/`obsidian` storage keys for zero breakage while updating tokens to Prism Pearl (`#f6f4fb` + frosted glass cards) and Prism Twilight (`#0f1124` + twilight glass), paired with a diagonal Cobalt -> Orchid Violet -> Coral-Amber ambient aurora canvas, prism-gradient primary CTAs and victory stats, and a matching inline SVG favicon.
+- **Consequences**: Strong visual continuity across Finder (`AppIcon.icns`), browser tab favicon, and the interactive dashboard while preserving `prefers-reduced-motion` accessibility and contrast legibility.

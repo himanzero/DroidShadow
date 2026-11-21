@@ -50,12 +50,22 @@ func WithVaultManager(vm *VaultManager) ServerOption {
 	}
 }
 
+// WithShutdownFunc enables POST /api/v1/system/shutdown to trigger graceful server exit.
+func WithShutdownFunc(fn func()) ServerOption {
+	return func(s *Server) {
+		s.shutdownFn = fn
+	}
+}
+
 // Server exposes the DriodShadow v1 HTTP API over a Repository or VaultManager.
 type Server struct {
 	vault     *VaultManager
 	sessions  *SessionManager
 	authToken string
 	handler   http.Handler
+
+	shutdownFn   func()
+	shutdownOnce sync.Once
 
 	adbClient *adb.Client
 	adbMu     sync.Mutex
@@ -107,6 +117,7 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 	mux.HandleFunc("GET /api/v1/adb/devices", s.handleADBDevices)
 	mux.HandleFunc("POST /api/v1/adb/backup", s.handleADBBackupStart)
 	mux.HandleFunc("GET /api/v1/adb/backup/status", s.handleADBBackupStatus)
+	mux.HandleFunc("POST /api/v1/system/shutdown", s.handleSystemShutdown)
 
 	s.handler = s.withAuth(mux)
 	return s
@@ -173,12 +184,14 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	st := s.vault.Status()
+	canShutdown := s.shutdownFn != nil
 	active := s.activeRepo()
 	if active == nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":         "ok",
-			"version":        "0.3.0",
+			"version":        "0.3.1",
 			"vault_state":    st.State,
+			"can_shutdown":   canShutdown,
 			"snapshots":      0,
 			"chunks":         0,
 			"cipher":         "aes-256-gcm",
@@ -195,8 +208,9 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":         "ok",
-		"version":        "0.3.0",
+		"version":        "0.3.1",
 		"vault_state":    st.State,
+		"can_shutdown":   canShutdown,
 		"repo_id":        active.RepoID(),
 		"snapshots":      len(snaps),
 		"chunks":         active.ChunkCount(),
@@ -204,6 +218,30 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"cipher":         "aes-256-gcm",
 		"kdf":            "argon2id",
 		"hash_algorithm": "blake3",
+	})
+}
+
+func (s *Server) handleSystemShutdown(w http.ResponseWriter, r *http.Request) {
+	if s.shutdownFn == nil {
+		writeCodeError(w, http.StatusForbidden, "remote shutdown is disabled on this server", "shutdown_disabled")
+		return
+	}
+	if s.isADBBackupRunning() {
+		writeCodeError(w, http.StatusConflict, "cannot shut down while an ADB backup is running", "backup_running")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"status": "shutting_down"})
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+
+	s.shutdownOnce.Do(func() {
+		fn := s.shutdownFn
+		go func() {
+			time.Sleep(120 * time.Millisecond)
+			fn()
+		}()
 	})
 }
 

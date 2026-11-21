@@ -8,7 +8,9 @@ import {
   LayersIcon,
   LockIcon,
   MoonIcon,
+  PowerIcon,
   RefreshIcon,
+  ShieldVaultIcon,
   SmartphoneIcon,
   SunIcon,
 } from './components/Icons';
@@ -20,6 +22,7 @@ import { VaultGate } from './components/VaultGate';
 import { VaultStage } from './components/VaultStage';
 import { useI18n } from './i18n';
 import {
+  APIError,
   fetchADBBackupStatus,
   fetchADBDevices,
   fetchHealth,
@@ -27,6 +30,7 @@ import {
   fetchVaultStatus,
   lockVault,
   setStoredToken,
+  shutdownServer,
   startADBBackup,
   type ADBBackupState,
   type ADBDevicesResponse,
@@ -63,8 +67,13 @@ export const App: React.FC = () => {
   const [authInvalid, setAuthInvalid] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [quitDialogOpen, setQuitDialogOpen] = useState(false);
+  const [quitting, setQuitting] = useState(false);
+  const [quitError, setQuitError] = useState<string | null>(null);
+  const [serverStopped, setServerStopped] = useState(false);
 
   const tabPanelRef = useRef<HTMLDivElement>(null);
+  const quitDialogRef = useRef<HTMLDialogElement>(null);
 
   const handleUnauthorized = useCallback(() => {
     setAuthNeeded(true);
@@ -123,7 +132,7 @@ export const App: React.FC = () => {
 
   // Poll live ADB backup progress while a job is running.
   useEffect(() => {
-    if (adbBackup.state !== 'running') {
+    if (serverStopped || adbBackup.state !== 'running') {
       return;
     }
     const timer = window.setInterval(async () => {
@@ -143,11 +152,11 @@ export const App: React.FC = () => {
       }
     }, 450);
     return () => window.clearInterval(timer);
-  }, [adbBackup.state, refreshAll]);
+  }, [serverStopped, adbBackup.state, refreshAll]);
 
   // Gently detect USB ADB plug-in / disconnect while vault is unlocked and tab is visible.
   useEffect(() => {
-    if (vaultStatus?.state !== 'unlocked' || adbBackup.state === 'running') {
+    if (serverStopped || vaultStatus?.state !== 'unlocked' || adbBackup.state === 'running') {
       return;
     }
     const timer = window.setInterval(() => {
@@ -163,7 +172,20 @@ export const App: React.FC = () => {
         });
     }, 4000);
     return () => window.clearInterval(timer);
-  }, [vaultStatus?.state, adbBackup.state]);
+  }, [serverStopped, vaultStatus?.state, adbBackup.state]);
+
+  // Sync native top-layer <dialog> for graceful quit confirmation.
+  useEffect(() => {
+    const dialog = quitDialogRef.current;
+    if (!dialog) {
+      return;
+    }
+    if (quitDialogOpen && !dialog.open) {
+      dialog.showModal();
+    } else if (!quitDialogOpen && dialog.open) {
+      dialog.close();
+    }
+  }, [quitDialogOpen]);
 
   const handleStartBackup = useCallback(async (serial?: string) => {
     try {
@@ -212,6 +234,29 @@ export const App: React.FC = () => {
     [theme],
   );
 
+  const handleConfirmShutdown = useCallback(async () => {
+    setQuitError(null);
+    setQuitting(true);
+    try {
+      await shutdownServer();
+      setQuitDialogOpen(false);
+      setServerStopped(true);
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        setQuitDialogOpen(false);
+        setAuthNeeded(true);
+        return;
+      }
+      if (err instanceof APIError && err.code === 'backup_running') {
+        setQuitError(t('quit.errBackupRunning'));
+      } else {
+        setQuitError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setQuitting(false);
+    }
+  }, [t]);
+
   const handleTokenSubmit = useCallback(
     async (token: string) => {
       setStoredToken(token);
@@ -254,7 +299,7 @@ export const App: React.FC = () => {
           </div>
 
           <div className="ds-header-actions">
-            {isUnlocked && vaultStatus?.repo_id && (
+            {!serverStopped && isUnlocked && vaultStatus?.repo_id && (
               <span className="pill-badge">
                 <LiquidDot tone="protected" pulse />
                 <span>{t('header.vaultOnline')}</span>
@@ -264,7 +309,7 @@ export const App: React.FC = () => {
               </span>
             )}
 
-            {isUnlocked && (
+            {!serverStopped && isUnlocked && (
               <button
                 type="button"
                 className="editorial-btn"
@@ -306,21 +351,58 @@ export const App: React.FC = () => {
               {theme === 'alabaster' ? <MoonIcon size={15} /> : <SunIcon size={15} />}
             </button>
 
-            <button
-              type="button"
-              className="editorial-btn"
-              disabled={loading}
-              onClick={() => void refreshAll()}
-            >
-              <RefreshIcon size={14} />
-              <span>{t('header.refresh')}</span>
-            </button>
+            {!serverStopped && (
+              <button
+                type="button"
+                className="editorial-btn"
+                disabled={loading}
+                onClick={() => void refreshAll()}
+              >
+                <RefreshIcon size={14} />
+                <span>{t('header.refresh')}</span>
+              </button>
+            )}
+
+            {!serverStopped && health?.can_shutdown && (
+              <button
+                type="button"
+                className="editorial-btn"
+                disabled={adbBackup.state === 'running'}
+                onClick={() => {
+                  setQuitError(null);
+                  setQuitDialogOpen(true);
+                }}
+              >
+                <PowerIcon size={14} />
+                <span>{t('header.quitServer')}</span>
+              </button>
+            )}
           </div>
         </header>
 
-        {loadError && <div className="alert-banner alert-err">{loadError}</div>}
+        {loadError && !serverStopped && <div className="alert-banner alert-err">{loadError}</div>}
 
-        {vaultStatus && !isUnlocked ? (
+        {serverStopped ? (
+          <main style={{ maxWidth: 560, width: '100%', margin: '48px auto' }}>
+            <EditorialCard stagger={0} tilt={false}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+                <div className="vault-emblem-btn" style={{ cursor: 'default' }} aria-hidden="true">
+                  <ShieldVaultIcon size={30} />
+                </div>
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <LiquidDot tone="idle" />
+                    <span className="kicker">{t('app.name')}</span>
+                  </div>
+                  <h2 className="vault-headline font-serif-display" style={{ marginTop: 6 }}>
+                    {t('quit.stoppedTitle')}
+                  </h2>
+                  <p className="vault-subtitle">{t('quit.stoppedDesc')}</p>
+                </div>
+              </div>
+            </EditorialCard>
+          </main>
+        ) : vaultStatus && !isUnlocked ? (
           <main>
             <VaultGate
               vaultStatus={vaultStatus}
@@ -411,10 +493,54 @@ export const App: React.FC = () => {
         )}
 
         <footer className="ds-footer font-mono-num">
-          <span>{t('footer.version', { version: health?.version ?? '0.3.0' })}</span>
+          <span>{t('footer.version', { version: health?.version ?? '0.3.1' })}</span>
           <span>{t('footer.encryptionNote')}</span>
         </footer>
       </div>
+
+      <dialog
+        ref={quitDialogRef}
+        className="ds-dialog"
+        style={{ maxWidth: 460 }}
+        onClose={() => setQuitDialogOpen(false)}
+        onCancel={(e) => {
+          if (quitting) {
+            e.preventDefault();
+            return;
+          }
+          e.preventDefault();
+          setQuitDialogOpen(false);
+        }}
+      >
+        <div className="dialog-head">
+          <h3 className="font-serif-display" style={{ margin: 0, fontSize: 20 }}>
+            {t('quit.confirmTitle')}
+          </h3>
+        </div>
+        <div className="dialog-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <p className="vault-subtitle">{t('quit.confirmDesc')}</p>
+          {quitError && <div className="alert-banner alert-err">{quitError}</div>}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <button
+              type="button"
+              className="editorial-btn"
+              disabled={quitting}
+              onClick={() => setQuitDialogOpen(false)}
+            >
+              {t('quit.cancel')}
+            </button>
+            <button
+              type="button"
+              className="editorial-btn editorial-btn-primary"
+              disabled={quitting}
+              onClick={() => void handleConfirmShutdown()}
+            >
+              <PowerIcon size={14} />
+              <span>{quitting ? t('quit.quittingBtn') : t('quit.confirmBtn')}</span>
+            </button>
+          </div>
+        </div>
+      </dialog>
 
       <TokenModal open={authNeeded} errorInvalid={authInvalid} onSubmit={handleTokenSubmit} />
     </>

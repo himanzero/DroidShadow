@@ -144,3 +144,19 @@ export const LockIcon: React.FC<IconProps> = ({ size = 14, className }) => (
     <path d="M8.5 11V7.5a3.5 3.5 0 017 0V11" />
   </svg>
 );
+
+export const PowerIcon: React.FC<IconProps> = ({ size = 14, className }) => (
+  <svg {...baseProps(size, className)}>
+    <path d="M12 3.5v8" />
+    <path d="M6.8 6.4a7.5 7.5 0 1010.4 0" />
+  </svg>
+);
+
+export const WifiIcon: React.FC<IconProps> = ({ size = 15, className }) => (
+  <svg {...baseProps(size, className)}>
+    <path d="M5 12.6a10 10 0 0114 0" />
+    <path d="M8.5 16.1a5 5 0 017 0" />
+    <path d="M2 9a14.5 14.5 0 0120 0" />
+    <circle cx="12" cy="19.5" r="0.9" fill="currentColor" stroke="none" />
+  </svg>
+);

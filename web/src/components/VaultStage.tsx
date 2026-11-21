@@ -5,6 +5,7 @@ import { formatBytes, formatRelativeTime } from '../lib/format';
 import { EditorialCard } from './EditorialCard';
 import { ShieldVaultIcon, UsbIcon } from './Icons';
 import { LiquidDot, type DotTone } from './LiquidDot';
+import { SetupGuideModal } from './SetupGuideModal';
 
 interface VaultStageProps {
   latestSnapshot: Snapshot | null;
@@ -21,6 +22,7 @@ export const VaultStage: React.FC<VaultStageProps> = ({
 }) => {
   const { t, locale } = useI18n();
   const [sparkling, setSparkling] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
 
   const isRunning = adbBackup.state === 'running';
   const readyDevice = adbDevices?.devices.find((d) => d.state === 'device') ?? null;
@@ -30,6 +32,11 @@ export const VaultStage: React.FC<VaultStageProps> = ({
     setSparkling(true);
     window.setTimeout(() => setSparkling(false), 540);
   }, []);
+
+  const handleOpenGuide = useCallback(() => {
+    triggerEmblemBounce();
+    setGuideOpen(true);
+  }, [triggerEmblemBounce]);
 
   let dotTone: DotTone = 'idle';
   let statusBadge = t('stage.stateEmpty');
@@ -59,10 +66,15 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   let usbStatusNode: React.ReactNode;
   if (!adbDevices || !adbDevices.available) {
     usbStatusNode = (
-      <span className="pill-badge">
+      <button
+        type="button"
+        className="pill-badge pill-badge-btn"
+        onClick={() => setGuideOpen(true)}
+        title={t('stage.emblemGuideAria')}
+      >
         <LiquidDot tone="idle" />
         <span>{t('stage.adbUnavailable')}</span>
-      </span>
+      </button>
     );
   } else if (readyDevice) {
     usbStatusNode = (
@@ -78,17 +90,27 @@ export const VaultStage: React.FC<VaultStageProps> = ({
     );
   } else if (unauthDevice) {
     usbStatusNode = (
-      <span className="pill-badge">
+      <button
+        type="button"
+        className="pill-badge pill-badge-btn"
+        onClick={() => setGuideOpen(true)}
+        title={t('stage.emblemGuideAria')}
+      >
         <LiquidDot tone="warning" pulse />
         <span>{t('stage.deviceUnauthorized', { serial: unauthDevice.serial })}</span>
-      </span>
+      </button>
     );
   } else {
     usbStatusNode = (
-      <span className="pill-badge">
+      <button
+        type="button"
+        className="pill-badge pill-badge-btn"
+        onClick={() => setGuideOpen(true)}
+        title={t('stage.emblemGuideAria')}
+      >
         <LiquidDot tone="idle" />
         <span>{t('stage.noUsbDevice')}</span>
-      </span>
+      </button>
     );
   }
 
@@ -120,36 +142,41 @@ export const VaultStage: React.FC<VaultStageProps> = ({
       : 0;
 
   return (
-    <EditorialCard stagger={0} className="vault-stage">
-      <div>
-        <div className="vault-stage-top">
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-              <span className="kicker">{t('stage.kicker')}</span>
-              <span className="tag-chip">
-                <LiquidDot tone={dotTone} pulse={isRunning || dotTone === 'protected'} />
-                <span>{statusBadge}</span>
-              </span>
+    <>
+      <EditorialCard stagger={0} className="vault-stage">
+        <div>
+          <div className="vault-stage-top">
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <span className="kicker">{t('stage.kicker')}</span>
+                <span className="tag-chip">
+                  <LiquidDot tone={dotTone} pulse={isRunning || dotTone === 'protected'} />
+                  <span>{statusBadge}</span>
+                </span>
+              </div>
+              <h2 className="vault-headline font-serif-display">{headline}</h2>
+              <p className="vault-subtitle">{subtitle}</p>
             </div>
-            <h2 className="vault-headline font-serif-display">{headline}</h2>
-            <p className="vault-subtitle">{subtitle}</p>
-          </div>
 
-          <button
-            type="button"
-            className="vault-emblem-btn"
-            data-active={isRunning ? 'true' : 'false'}
-            data-spark={sparkling ? 'true' : 'false'}
-            onClick={triggerEmblemBounce}
-            aria-label={t('app.name')}
-          >
-            <span className="vault-halo-ring" aria-hidden="true" />
-            <span className="vault-sparkle" aria-hidden="true">
-              ✦
-            </span>
-            <ShieldVaultIcon size={32} />
-          </button>
-        </div>
+            <div className="vault-emblem-wrap">
+              <button
+                type="button"
+                className="vault-emblem-btn"
+                data-active={isRunning ? 'true' : 'false'}
+                data-spark={sparkling ? 'true' : 'false'}
+                onClick={handleOpenGuide}
+                aria-label={t('stage.emblemGuideAria')}
+                title={t('stage.emblemGuideAria')}
+              >
+                <span className="vault-halo-ring" aria-hidden="true" />
+                <span className="vault-sparkle" aria-hidden="true">
+                  ✦
+                </span>
+                <ShieldVaultIcon size={32} />
+              </button>
+              <span className="vault-emblem-hint">{t('stage.emblemGuideHint')}</span>
+            </div>
+          </div>
 
         {isRunning && (
           <div style={{ marginTop: 14 }}>
@@ -204,18 +231,27 @@ export const VaultStage: React.FC<VaultStageProps> = ({
         )}
       </div>
 
-      <div className="vault-stage-footer">
-        {usbStatusNode}
-        <button
-          type="button"
-          className="editorial-btn editorial-btn-primary"
-          disabled={isRunning || !readyDevice}
-          onClick={() => onStartBackup(readyDevice?.serial)}
-        >
-          <UsbIcon size={15} />
-          <span>{isRunning ? t('stage.backingUp') : t('stage.backupNow')}</span>
-        </button>
-      </div>
-    </EditorialCard>
+        <div className="vault-stage-footer">
+          {usbStatusNode}
+          <button
+            type="button"
+            className="editorial-btn editorial-btn-primary"
+            disabled={isRunning || !readyDevice}
+            onClick={() => onStartBackup(readyDevice?.serial)}
+          >
+            <UsbIcon size={15} />
+            <span>{isRunning ? t('stage.backingUp') : t('stage.backupNow')}</span>
+          </button>
+        </div>
+      </EditorialCard>
+
+      <SetupGuideModal
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        adbAvailable={Boolean(adbDevices?.available)}
+        hasReadyDevice={Boolean(readyDevice)}
+        hasUnauthDevice={Boolean(unauthDevice)}
+      />
+    </>
   );
 };

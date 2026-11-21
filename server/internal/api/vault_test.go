@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"driodshadow/server/internal/chunker"
 	"driodshadow/server/internal/crypto"
@@ -128,4 +129,64 @@ func TestVaultLifecycleAPI(t *testing.T) {
 		t.Fatalf("expected unlocked state, got %+v", st)
 	}
 	doJSONReq(t, client, http.MethodGet, ts.URL+"/api/v1/snapshots", "", nil, http.StatusOK, &snapsResp)
+}
+
+func TestSystemShutdownEndpoint(t *testing.T) {
+	tmpRoot := t.TempDir()
+	t.Setenv("HOME", tmpRoot)
+
+	// 1. Disabled by default: health reports can_shutdown=false, POST returns 403.
+	vmDisabled, err := NewVaultManager(filepath.Join(tmpRoot, "cfg1.json"))
+	if err != nil {
+		t.Fatalf("NewVaultManager failed: %v", err)
+	}
+	srvDisabled := NewServerWithOptions(nil, "", WithVaultManager(vmDisabled))
+	defer srvDisabled.Close()
+
+	tsDisabled := httptest.NewServer(srvDisabled.Handler())
+	defer tsDisabled.Close()
+
+	var h1 map[string]any
+	doJSONReq(t, tsDisabled.Client(), http.MethodGet, tsDisabled.URL+"/api/v1/health", "", nil, http.StatusOK, &h1)
+	if can, _ := h1["can_shutdown"].(bool); can {
+		t.Fatalf("expected can_shutdown=false by default, got %v", h1["can_shutdown"])
+	}
+
+	var errBody map[string]string
+	doJSONReq(t, tsDisabled.Client(), http.MethodPost, tsDisabled.URL+"/api/v1/system/shutdown", "", nil, http.StatusForbidden, &errBody)
+	if errBody["code"] != "shutdown_disabled" {
+		t.Fatalf("expected code=shutdown_disabled, got %+v", errBody)
+	}
+
+	// 2. Enabled via WithShutdownFunc: health reports can_shutdown=true, POST triggers callback.
+	vmEnabled, err := NewVaultManager(filepath.Join(tmpRoot, "cfg2.json"))
+	if err != nil {
+		t.Fatalf("NewVaultManager failed: %v", err)
+	}
+	doneCh := make(chan struct{})
+	srvEnabled := NewServerWithOptions(nil, "", WithVaultManager(vmEnabled), WithShutdownFunc(func() {
+		close(doneCh)
+	}))
+	defer srvEnabled.Close()
+
+	tsEnabled := httptest.NewServer(srvEnabled.Handler())
+	defer tsEnabled.Close()
+
+	var h2 map[string]any
+	doJSONReq(t, tsEnabled.Client(), http.MethodGet, tsEnabled.URL+"/api/v1/health", "", nil, http.StatusOK, &h2)
+	if can, _ := h2["can_shutdown"].(bool); !can {
+		t.Fatalf("expected can_shutdown=true when configured, got %v", h2["can_shutdown"])
+	}
+
+	var resp map[string]string
+	doJSONReq(t, tsEnabled.Client(), http.MethodPost, tsEnabled.URL+"/api/v1/system/shutdown", "", nil, http.StatusOK, &resp)
+	if resp["status"] != "shutting_down" {
+		t.Fatalf("unexpected shutdown response: %+v", resp)
+	}
+
+	select {
+	case <-doneCh:
+	case <-time.After(time.Second):
+		t.Fatalf("expected shutdown callback to be invoked within 1s")
+	}
 }

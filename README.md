@@ -25,6 +25,8 @@ DriodShadow/
 ├── docs/
 │   ├── ARCHITECTURE.md    # 系统架构、存储引擎与增量同步设计
 │   └── PROTOCOL.md        # 手机端与 PC 端通信协议规范
+├── macos/                 # macOS 原生菜单栏常驻宿主（Swift / AppKit）
+├── scripts/               # 跨平台打包脚本（build_macos_app.sh）
 ├── server/                # Go 服务端（FastCDC 存储引擎、ADB/TLS 传输、HTTP API）
 ├── web/                   # TypeScript + Vite 前端管理界面
 └── android/               # Android Kotlin 伴侣 App
@@ -34,14 +36,14 @@ DriodShadow/
 
 最简单的方式是**不带任何参数直接启动**，或打包为可双击运行的 macOS `.app`：
 
-### 方式 A：双击运行的 macOS `.app`（推荐）
+### 方式 A：双击运行的 macOS `.app`（菜单栏常驻，推荐）
 
 ```bash
 ./scripts/build_macos_app.sh
 open build/DriodShadow.app
 ```
 
-双击 `DriodShadow.app` 后会自动在后台启动服务端并弹出浏览器；首次打开即可在网页里创建或解锁保险库（默认路径 `~/DriodShadowVault`，也支持外接移动硬盘），插上手机后网页会自动识别并亮起绿灯。
+双击 `DriodShadow.app` 后会在 macOS 顶部**菜单栏**常驻图标（不占 Dock 栏），自动拉起本地服务端并弹出浏览器；点开菜单栏图标可随时查看保险库与手机 USB 状态、**打开管理界面**、**在 Finder 中打开备份目录**、**查看日志**或**安全退出**（网页右上角同样提供跨平台「退出」按钮）。
 
 ### 方式 B：单二进制零参数启动（macOS / Linux / Windows）
 
@@ -51,7 +53,7 @@ go build -o ./bin/driodshadow ./cmd/driodshadow
 ./bin/driodshadow
 ```
 
-直接运行 `./bin/driodshadow`（无需 `--repo` 和密码）会自动打开默认浏览器，在网页引导页完成创建、解锁或切换仓库。
+直接运行 `./bin/driodshadow`（无需 `--repo` 和密码）会自动打开默认浏览器，在网页引导页完成创建、解锁或切换仓库，用完点击网页右上角 **退出** 即可优雅停止服务。
 
 ---
 
