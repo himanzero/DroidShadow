@@ -19,8 +19,9 @@ import {
   buildContactsVCard,
   downloadTextFile,
 } from '../lib/contactsExport';
-import { formatDateTime } from '../lib/format';
-import { SearchIcon, SmartphoneIcon } from './Icons';
+import { formatDateTime, shortHash } from '../lib/format';
+import { CloseIcon, SearchIcon, SmartphoneIcon } from './Icons';
+import { LiquidDot } from './LiquidDot';
 
 interface StructuredViewerProps {
   snapshot: Snapshot | null;
@@ -83,7 +84,9 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
   const [companionBusy, setCompanionBusy] = useState(false);
   const [companionBanner, setCompanionBanner] = useState<string | null>(null);
   const [companionError, setCompanionError] = useState<string | null>(null);
+  const [pendingRestoreKinds, setPendingRestoreKinds] = useState<string[] | null>(null);
   const contactDialogRef = useRef<HTMLDialogElement | null>(null);
+  const restoreConfirmDialogRef = useRef<HTMLDialogElement | null>(null);
 
   useEffect(() => {
     setVisibleLimit(200);
@@ -93,6 +96,7 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
   useEffect(() => {
     setCompanionBanner(null);
     setCompanionError(null);
+    setPendingRestoreKinds(null);
   }, [snapshot?.id]);
 
   useEffect(() => {
@@ -104,6 +108,16 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
       dlg.close();
     }
   }, [selectedContact]);
+
+  useEffect(() => {
+    const dlg = restoreConfirmDialogRef.current;
+    if (!dlg) return;
+    if (pendingRestoreKinds && pendingRestoreKinds.length > 0) {
+      if (!dlg.open) dlg.showModal();
+    } else if (dlg.open) {
+      dlg.close();
+    }
+  }, [pendingRestoreKinds]);
 
   const handleListScroll = (totalCount: number) => (e: React.UIEvent<HTMLDivElement>) => {
     if (visibleLimit >= totalCount) {
@@ -306,6 +320,7 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
           kinds: kindLabels,
         }),
       );
+      setPendingRestoreKinds(null);
     } catch (err) {
       if (err instanceof UnauthorizedError) {
         onUnauthorized();
@@ -316,6 +331,7 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
       } else {
         setCompanionError(err instanceof Error ? err.message : String(err));
       }
+      setPendingRestoreKinds(null);
     } finally {
       setCompanionBusy(false);
     }
@@ -347,74 +363,95 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
           ))}
         </div>
 
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          {(apps || contacts || smsList || callLogs || calendarEvents) && (
-            <div className="search-box">
-              <SearchIcon size={15} className="search-icon" />
-              <input
-                type="search"
-                className="input-field"
-                value={appSearch}
-                onChange={(e) => setAppSearch(e.target.value)}
-                placeholder={
-                  contacts
-                    ? t('structured.contactsSearchPlaceholder')
-                    : smsList
-                      ? t('structured.smsSearchPlaceholder')
-                      : callLogs
-                        ? t('structured.callsSearchPlaceholder')
-                        : calendarEvents
-                          ? t('structured.calendarSearchPlaceholder')
-                          : t('structured.appsSearchPlaceholder')
-                }
-                aria-label={t('structured.appsSearchPlaceholder')}
-              />
-            </div>
-          )}
-
-          {restorableKinds.length > 0 && (
-            <>
-              {activeIsPersonal && (
-                <button
-                  type="button"
-                  className="editorial-btn"
-                  disabled={companionBusy || !readyDevice}
-                  title={!readyDevice ? t('structured.restoreNoDevice') : undefined}
-                  onClick={() => void handleCompanionRestore([selectedKind])}
-                >
-                  <SmartphoneIcon size={14} />
-                  <span>
-                    {companionBusy
-                      ? t('structured.restoreLaunching')
-                      : readyDevice
-                        ? t('structured.restoreCurrentBtn')
-                        : t('structured.restoreNoDevice')}
-                  </span>
-                </button>
-              )}
-
-              {(!activeIsPersonal || restorableKinds.length > 1) && (
-                <button
-                  type="button"
-                  className="editorial-btn editorial-btn-primary"
-                  disabled={companionBusy || !readyDevice}
-                  title={!readyDevice ? t('structured.restoreNoDevice') : undefined}
-                  onClick={() => void handleCompanionRestore(restorableKinds)}
-                >
-                  <SmartphoneIcon size={14} />
-                  <span>
-                    {companionBusy
-                      ? t('structured.restoreLaunching')
-                      : readyDevice
-                        ? t('structured.restoreAllBtn')
-                        : t('structured.restoreNoDevice')}
-                  </span>
-                </button>
-              )}
-            </>
-          )}
-        </div>
+        {(apps || contacts || smsList || callLogs || calendarEvents) && (
+          <div className="search-box">
+            <SearchIcon size={15} className="search-icon" />
+            <input
+              type="search"
+              className="input-field"
+              value={appSearch}
+              onChange={(e) => setAppSearch(e.target.value)}
+              placeholder={
+                contacts
+                  ? t('structured.contactsSearchPlaceholder')
+                  : smsList
+                    ? t('structured.smsSearchPlaceholder')
+                    : callLogs
+                      ? t('structured.callsSearchPlaceholder')
+                      : calendarEvents
+                        ? t('structured.calendarSearchPlaceholder')
+                        : t('structured.appsSearchPlaceholder')
+              }
+              aria-label={t('structured.appsSearchPlaceholder')}
+            />
+          </div>
+        )}
       </div>
+
+      {restorableKinds.length > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px 14px',
+            flexWrap: 'wrap',
+            padding: '10px 14px',
+            marginBottom: 14,
+            borderRadius: 12,
+            border: '1px solid var(--hairline)',
+            background: 'var(--surface-elevated)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+            <LiquidDot tone={readyDevice ? 'protected' : 'idle'} />
+            <span style={{ color: readyDevice ? 'var(--fg)' : 'var(--fg-muted)' }}>
+              {readyDevice
+                ? `${readyDevice.market_name || readyDevice.model || readyDevice.serial} (${readyDevice.serial})`
+                : t('structured.restoreNoDevice')}
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            {activeIsPersonal && (
+              <button
+                type="button"
+                className="editorial-btn"
+                disabled={companionBusy || !readyDevice}
+                onClick={() => setPendingRestoreKinds([selectedKind])}
+              >
+                <SmartphoneIcon size={14} />
+                <span>
+                  {companionBusy
+                    ? t('structured.restoreLaunching')
+                    : t('structured.restoreCurrentBtn')}
+                </span>
+              </button>
+            )}
+
+            {(!activeIsPersonal || restorableKinds.length > 1) && (
+              <button
+                type="button"
+                className="editorial-btn"
+                style={
+                  readyDevice
+                    ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' }
+                    : undefined
+                }
+                disabled={companionBusy || !readyDevice}
+                onClick={() => setPendingRestoreKinds(restorableKinds)}
+              >
+                <SmartphoneIcon size={14} />
+                <span>
+                  {companionBusy
+                    ? t('structured.restoreLaunching')
+                    : t('structured.restoreAllBtn')}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {companionBanner && (
         <div className="alert-banner alert-ok" style={{ marginBottom: 12 }}>
@@ -898,6 +935,109 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
               )}
             </div>
           </div>
+        )}
+      </dialog>
+
+      <dialog
+        ref={restoreConfirmDialogRef}
+        className="ds-dialog"
+        aria-modal="true"
+        aria-labelledby="companion-restore-confirm-title"
+        onClose={() => {
+          if (!companionBusy) setPendingRestoreKinds(null);
+        }}
+        style={{ width: 'min(520px, calc(100vw - 32px))' }}
+      >
+        {pendingRestoreKinds && pendingRestoreKinds.length > 0 && snapshot && (
+          <>
+            <div className="dialog-head">
+              <div
+                id="companion-restore-confirm-title"
+                style={{ fontWeight: 600, fontSize: 15, color: 'var(--fg)' }}
+              >
+                {t('structured.restoreConfirmTitle')}
+              </div>
+              <button
+                type="button"
+                className="editorial-btn editorial-btn-icon"
+                disabled={companionBusy}
+                onClick={() => setPendingRestoreKinds(null)}
+                aria-label={t('structured.restoreConfirmClose')}
+              >
+                <CloseIcon size={15} />
+              </button>
+            </div>
+
+            <div className="dialog-body">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div className="kv-list" style={{ marginTop: 0 }}>
+                  {readyDevice && (
+                    <div className="kv-row">
+                      <span style={{ color: 'var(--fg-muted)' }}>
+                        {t('structured.restoreConfirmDevice')}
+                      </span>
+                      <span className="font-mono-num">
+                        {(readyDevice.market_name || readyDevice.model || readyDevice.serial) +
+                          ` (${readyDevice.serial})`}
+                      </span>
+                    </div>
+                  )}
+                  <div className="kv-row">
+                    <span style={{ color: 'var(--fg-muted)' }}>
+                      {t('structured.restoreConfirmSnapshot')}
+                    </span>
+                    <span className="font-mono-num">{shortHash(snapshot.id)}</span>
+                  </div>
+                  <div className="kv-row" style={{ alignItems: 'flex-start' }}>
+                    <span style={{ color: 'var(--fg-muted)' }}>
+                      {t('structured.restoreConfirmDatasets')}
+                    </span>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                      {pendingRestoreKinds.map((k) => (
+                        <span key={k} className="tag-chip tag-chip-accent">
+                          {labelForKind(k)}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="alert-banner alert-ok">
+                  <span>{t('structured.restoreConfirmDedupNote')}</span>
+                </div>
+
+                {pendingRestoreKinds.includes('sms') && (
+                  <div className="alert-banner alert-warn">
+                    <span>{t('structured.restoreConfirmSmsNote')}</span>
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 4 }}>
+                  <button
+                    type="button"
+                    className="editorial-btn"
+                    disabled={companionBusy}
+                    onClick={() => setPendingRestoreKinds(null)}
+                  >
+                    {t('structured.restoreConfirmCancel')}
+                  </button>
+                  <button
+                    type="button"
+                    className="editorial-btn editorial-btn-primary"
+                    disabled={companionBusy || !readyDevice}
+                    onClick={() => void handleCompanionRestore(pendingRestoreKinds)}
+                  >
+                    <SmartphoneIcon size={14} />
+                    <span>
+                      {companionBusy
+                        ? t('structured.restoreLaunching')
+                        : t('structured.restoreConfirmProceed')}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </>
         )}
       </dialog>
     </div>

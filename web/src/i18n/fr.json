@@ -334,5 +334,14 @@
   "structured.restoreLaunching": "Ouverture de Companion…",
   "structured.restoreNoDevice": "Connectez d’abord un téléphone via ADB",
   "structured.restoreLaunched": "DriodShadow Companion ouvert sur {serial} pour : {kinds}. Confirmez les permissions d’écriture sur le téléphone (les SMS exigent le rôle temporaire d’app SMS par défaut).",
-  "structured.restoreCompanionMissing": "DriodShadow Companion n’est pas encore installé sur ce téléphone. Installez-le d’abord depuis le panneau principal."
+  "structured.restoreCompanionMissing": "DriodShadow Companion n’est pas encore installé sur ce téléphone. Installez-le d’abord depuis le panneau principal.",
+  "structured.restoreConfirmTitle": "Restaurer les données sur le téléphone ?",
+  "structured.restoreConfirmClose": "Fermer",
+  "structured.restoreConfirmDevice": "Appareil Android cible",
+  "structured.restoreConfirmSnapshot": "Instantané source",
+  "structured.restoreConfirmDatasets": "Jeux de données présélectionnés",
+  "structured.restoreConfirmDedupNote": "Déduplication sûre : les entrées déjà présentes sont ignorées sans effacer vos données. Rien n’est écrit tant que vous n’avez pas validé les permissions et lancé la restauration sur le téléphone.",
+  "structured.restoreConfirmSmsNote": "La restauration des SMS nécessite de définir temporairement DriodShadow comme application SMS par défaut sur le téléphone ; pensez à rétablir l’app d’origine ensuite.",
+  "structured.restoreConfirmCancel": "Annuler",
+  "structured.restoreConfirmProceed": "Ouvrir Companion sur le téléphone"
 }

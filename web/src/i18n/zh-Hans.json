@@ -334,5 +334,14 @@
   "structured.restoreLaunching": "正在拉起 Companion…",
   "structured.restoreNoDevice": "请先通过 ADB 连接手机",
   "structured.restoreLaunched": "已在手机 {serial} 打开 DriodShadow Companion（目标：{kinds}），请在手机端确认写入权限与恢复操作（短信需临时设为默认短信应用）。",
-  "structured.restoreCompanionMissing": "目标手机尚未安装 DriodShadow Companion，请先在顶部主舞台点击安装 Companion。"
+  "structured.restoreCompanionMissing": "目标手机尚未安装 DriodShadow Companion，请先在顶部主舞台点击安装 Companion。",
+  "structured.restoreConfirmTitle": "确认恢复个人数据到手机？",
+  "structured.restoreConfirmClose": "关闭",
+  "structured.restoreConfirmDevice": "目标 Android 设备",
+  "structured.restoreConfirmSnapshot": "源快照",
+  "structured.restoreConfirmDatasets": "将预选的数据集",
+  "structured.restoreConfirmDedupNote": "安全去重保障：恢复过程只做去重追加，不会清空或覆盖手机现有数据；且在手机上打开 Companion 后，仍需由您再次授权并点击“恢复所选数据到本机”才会正式写入。",
+  "structured.restoreConfirmSmsNote": "恢复短信需要您在手机端将 DriodShadow 临时设为“默认短信应用”，恢复完成后请记得在系统设置中切回原短信应用。",
+  "structured.restoreConfirmCancel": "取消",
+  "structured.restoreConfirmProceed": "在手机上打开 Companion"
 }

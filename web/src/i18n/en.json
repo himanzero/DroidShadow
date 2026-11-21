@@ -334,5 +334,14 @@
   "structured.restoreLaunching": "Opening Companion…",
   "structured.restoreNoDevice": "Connect phone via ADB first",
   "structured.restoreLaunched": "Opened DriodShadow Companion on {serial} for: {kinds}. Confirm write permissions on the phone screen (SMS requires temporary Default SMS App role).",
-  "structured.restoreCompanionMissing": "DriodShadow Companion is not installed on this phone yet. Install it from the top Backup Stage panel first."
+  "structured.restoreCompanionMissing": "DriodShadow Companion is not installed on this phone yet. Install it from the top Backup Stage panel first.",
+  "structured.restoreConfirmTitle": "Restore Personal Data to Phone?",
+  "structured.restoreConfirmClose": "Close",
+  "structured.restoreConfirmDevice": "Target Android device",
+  "structured.restoreConfirmSnapshot": "Source snapshot",
+  "structured.restoreConfirmDatasets": "Datasets to pre-select",
+  "structured.restoreConfirmDedupNote": "Safe & idempotent: Companion deduplicates existing entries and will not wipe data on your phone. Nothing is written until you review permissions and tap Restore on the phone screen.",
+  "structured.restoreConfirmSmsNote": "SMS restoration requires temporarily setting DriodShadow Companion as your Default SMS App on the phone; remember to switch back afterward.",
+  "structured.restoreConfirmCancel": "Cancel",
+  "structured.restoreConfirmProceed": "Open Companion on Phone"
 }

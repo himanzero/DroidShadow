@@ -334,5 +334,14 @@
   "structured.restoreLaunching": "正在開啟 Companion…",
   "structured.restoreNoDevice": "請先透過 ADB 連接手機",
   "structured.restoreLaunched": "已在手機 {serial} 開啟 DriodShadow Companion（項目：{kinds}），請在手機畫面確認寫入權限與還原操作（簡訊需暫時設為預設簡訊應用程式）。",
-  "structured.restoreCompanionMissing": "目標手機尚未安裝 DriodShadow Companion，請先在上方主控台安裝 Companion。"
+  "structured.restoreCompanionMissing": "目標手機尚未安裝 DriodShadow Companion，請先在上方主控台安裝 Companion。",
+  "structured.restoreConfirmTitle": "確認還原個人資料回手機？",
+  "structured.restoreConfirmClose": "關閉",
+  "structured.restoreConfirmDevice": "目標 Android 裝置",
+  "structured.restoreConfirmSnapshot": "來源快照",
+  "structured.restoreConfirmDatasets": "將預選的資料集",
+  "structured.restoreConfirmDedupNote": "安全去重保障：還原只會略過重複項目並新增缺失資料，不會刪除手機現有內容；開啟手機 Companion 後，仍需由您在手機端確認權限並點擊開始還原才會寫入。",
+  "structured.restoreConfirmSmsNote": "還原簡訊需要於手機暫時將 DriodShadow 設為「預設簡訊應用程式」，完成後請記得切回原本的簡訊應用。",
+  "structured.restoreConfirmCancel": "取消",
+  "structured.restoreConfirmProceed": "在手機開啟 Companion"
 }
