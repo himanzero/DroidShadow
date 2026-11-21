@@ -50,7 +50,7 @@
 - **Core Views**:
   - **Vault Gate & Stage**: Create/unlock vaults, manage/remove Recent Vaults shortcuts without deleting disk files, live SSE-driven USB/Wi-Fi ADB status & backup progress, one-click Companion App install & personal-data sync trigger, clickable scan warnings modal, and interactive **Developer Mode / USB Debugging & Wi-Fi ADB Pairing Modal** (with mDNS auto-discovery).
   - **Time Machine & File Explorer**: Snapshot ribbon, directory tree browsing, search/type filters, and `<dialog>` inline decrypted preview (images, video, audio, PDF, text).
-  - **Apps & Device / Personal Datasets Viewer**: Searchable views for `installed_apps`, `device_info`, `contacts`, `sms`, `call_logs`, and `calendar`.
+  - **Apps & Device / Personal Datasets Viewer**: Searchable views for `installed_apps`, `device_info`, `contacts` (with full contact card modal and `.vcf` vCard 3.0 / UTF-8 `.csv` export), `sms`, `call_logs`, and `calendar`.
 
 ### 3.3 Native macOS Menu Bar Host (`macos/`) — `[Implemented]`
 

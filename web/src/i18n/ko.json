@@ -192,6 +192,8 @@
   "structured.contactWebsites": "웹사이트",
   "structured.contactEvents": "기념일 / 일정",
   "structured.contactNote": "메모",
+  "structured.exportVcf": ".vcf 내보내기",
+  "structured.exportCsv": ".csv 내보내기",
   "structured.callDurationSec": "{sec}초",
   "structured.allDay": "종일",
   "diag.vaultTitle": "암호화 볼트",

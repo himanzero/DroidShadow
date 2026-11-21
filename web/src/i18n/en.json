@@ -192,6 +192,8 @@
   "structured.contactWebsites": "Websites",
   "structured.contactEvents": "Dates & Events",
   "structured.contactNote": "Notes",
+  "structured.exportVcf": "Export .vcf",
+  "structured.exportCsv": "Export .csv",
   "structured.callDurationSec": "{sec}s",
   "structured.allDay": "All day",
   "diag.vaultTitle": "Cryptographic Vault",

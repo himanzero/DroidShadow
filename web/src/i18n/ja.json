@@ -192,6 +192,8 @@
   "structured.contactWebsites": "ウェブサイト",
   "structured.contactEvents": "記念日・イベント",
   "structured.contactNote": "メモ",
+  "structured.exportVcf": ".vcf 書き出し",
+  "structured.exportCsv": ".csv 書き出し",
   "structured.callDurationSec": "{sec}秒",
   "structured.allDay": "終日",
   "diag.vaultTitle": "暗号化ボールト",

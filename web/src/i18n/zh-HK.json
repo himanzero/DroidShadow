@@ -192,6 +192,8 @@
   "structured.contactWebsites": "網站",
   "structured.contactEvents": "重要日期",
   "structured.contactNote": "備註",
+  "structured.exportVcf": "匯出 .vcf",
+  "structured.exportCsv": "匯出 .csv",
   "structured.callDurationSec": "{sec} 秒",
   "structured.allDay": "全天",
   "diag.vaultTitle": "加密保險庫",

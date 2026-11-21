@@ -192,6 +192,8 @@
   "structured.contactWebsites": "网站",
   "structured.contactEvents": "重要日期",
   "structured.contactNote": "备注",
+  "structured.exportVcf": "导出 .vcf",
+  "structured.exportCsv": "导出 .csv",
   "structured.callDurationSec": "{sec} 秒",
   "structured.allDay": "全天",
   "diag.vaultTitle": "加密仓库内核",

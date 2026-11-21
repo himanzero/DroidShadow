@@ -192,6 +192,8 @@
   "structured.contactWebsites": "Sites web",
   "structured.contactEvents": "Dates importantes",
   "structured.contactNote": "Notes",
+  "structured.exportVcf": "Exporter .vcf",
+  "structured.exportCsv": "Exporter .csv",
   "structured.callDurationSec": "{sec}s",
   "structured.allDay": "Toute la journée",
   "diag.vaultTitle": "Coffre chiffré",

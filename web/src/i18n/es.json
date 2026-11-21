@@ -192,6 +192,8 @@
   "structured.contactWebsites": "Sitios web",
   "structured.contactEvents": "Fechas y eventos",
   "structured.contactNote": "Notas",
+  "structured.exportVcf": "Exportar .vcf",
+  "structured.exportCsv": "Exportar .csv",
   "structured.callDurationSec": "{sec}s",
   "structured.allDay": "Todo el día",
   "diag.vaultTitle": "Bóveda cifrada",

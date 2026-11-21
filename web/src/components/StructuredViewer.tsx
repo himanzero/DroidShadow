@@ -10,6 +10,11 @@ import {
   type SmsRecord,
   type Snapshot,
 } from '../lib/api';
+import {
+  buildContactsCSV,
+  buildContactsVCard,
+  downloadTextFile,
+} from '../lib/contactsExport';
 import { formatDateTime } from '../lib/format';
 import { SearchIcon } from './Icons';
 
@@ -433,13 +438,47 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
 
       {!loading && !error && contacts && (
         <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 10, flexWrap: 'wrap' }}>
             <h4 className="font-serif-display" style={{ margin: 0, fontSize: 18 }}>
               {t('structured.datasetTabContacts')}
             </h4>
-            <span className="font-mono-num" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
-              {t('structured.recordsCount', { shown: filteredContacts.length, total: contacts.length })}
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span className="font-mono-num" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+                {t('structured.recordsCount', { shown: filteredContacts.length, total: contacts.length })}
+              </span>
+              {filteredContacts.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    className="file-action-btn"
+                    onClick={() => {
+                      const vcf = buildContactsVCard(filteredContacts);
+                      downloadTextFile(
+                        `contacts-${snapshot.id}.vcf`,
+                        vcf,
+                        'text/vcard;charset=utf-8',
+                      );
+                    }}
+                  >
+                    {t('structured.exportVcf')}
+                  </button>
+                  <button
+                    type="button"
+                    className="file-action-btn"
+                    onClick={() => {
+                      const csv = buildContactsCSV(filteredContacts);
+                      downloadTextFile(
+                        `contacts-${snapshot.id}.csv`,
+                        csv,
+                        'text/csv;charset=utf-8',
+                      );
+                    }}
+                  >
+                    {t('structured.exportCsv')}
+                  </button>
+                </>
+              )}
+            </div>
           </div>
           <div
             className="apps-grid"
@@ -639,13 +678,32 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
                   {selectedContact.display_name || t('structured.unnamedContact')}
                 </h3>
               </div>
-              <button
-                type="button"
-                className="editorial-btn"
-                onClick={() => setSelectedContact(null)}
-              >
-                {t('files.closePreview')}
-              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className="editorial-btn"
+                  onClick={() => {
+                    const safeName =
+                      (selectedContact.display_name || 'contact')
+                        .replace(/[^a-zA-Z0-9\u4e00-\u9fff._-]+/g, '_')
+                        .slice(0, 48) || 'contact';
+                    downloadTextFile(
+                      `${safeName}.vcf`,
+                      buildContactsVCard([selectedContact]),
+                      'text/vcard;charset=utf-8',
+                    );
+                  }}
+                >
+                  {t('structured.exportVcf')}
+                </button>
+                <button
+                  type="button"
+                  className="editorial-btn"
+                  onClick={() => setSelectedContact(null)}
+                >
+                  {t('files.closePreview')}
+                </button>
+              </div>
             </div>
 
             <div className="kv-list">
