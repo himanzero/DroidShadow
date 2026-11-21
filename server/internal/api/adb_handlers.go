@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -201,6 +202,16 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 			s.adbState.Snapshot = res.Snapshot
 			s.adbState.Warnings = append([]string(nil), res.Warnings...)
 			s.adbState.SkippedFiles = res.SkippedFiles
+			if len(res.Warnings) > 0 {
+				snapID := ""
+				if res.Snapshot != nil {
+					snapID = res.Snapshot.ID
+				}
+				log.Printf("adb backup %s completed with %d warning(s) (skipped_files=%d)", snapID, len(res.Warnings), res.SkippedFiles)
+				for i, w := range res.Warnings {
+					log.Printf("adb backup %s warning[%d]: %s", snapID, i+1, w)
+				}
+			}
 		}
 		s.adbCancel = nil
 		s.adbMu.Unlock()

@@ -6,6 +6,7 @@ import { EditorialCard } from './EditorialCard';
 import { ShieldVaultIcon, UsbIcon } from './Icons';
 import { LiquidDot, type DotTone } from './LiquidDot';
 import { SetupGuideModal } from './SetupGuideModal';
+import { WarningsModal } from './WarningsModal';
 
 interface VaultStageProps {
   latestSnapshot: Snapshot | null;
@@ -23,6 +24,7 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   const { t, locale } = useI18n();
   const [sparkling, setSparkling] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [warningsOpen, setWarningsOpen] = useState(false);
 
   const isRunning = adbBackup.state === 'running';
   const readyDevice = adbDevices?.devices.find((d) => d.state === 'device') ?? null;
@@ -217,9 +219,14 @@ export const VaultStage: React.FC<VaultStageProps> = ({
               })}
             </span>
             {adbBackup.warnings && adbBackup.warnings.length > 0 && (
-              <span className="tag-chip">
+              <button
+                type="button"
+                className="tag-chip tag-chip-btn"
+                onClick={() => setWarningsOpen(true)}
+                title={t('stage.warningsViewAria')}
+              >
                 {t('stage.warningsSummary', { count: adbBackup.warnings.length })}
-              </span>
+              </button>
             )}
           </div>
         )}
@@ -251,6 +258,12 @@ export const VaultStage: React.FC<VaultStageProps> = ({
         adbAvailable={Boolean(adbDevices?.available)}
         hasReadyDevice={Boolean(readyDevice)}
         hasUnauthDevice={Boolean(unauthDevice)}
+      />
+
+      <WarningsModal
+        open={warningsOpen}
+        warnings={adbBackup.warnings ?? []}
+        onClose={() => setWarningsOpen(false)}
       />
     </>
   );

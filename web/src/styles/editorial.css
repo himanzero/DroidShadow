@@ -878,6 +878,27 @@ body {
   background: var(--emerald-soft);
 }
 
+.tag-chip-btn {
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+  transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
+}
+
+.tag-chip-btn:hover {
+  border-color: var(--hairline-strong);
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+
+.tag-chip-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /* Native Top-Layer <dialog> */
 dialog.ds-dialog {
   width: min(860px, calc(100vw - 32px));
@@ -1139,4 +1160,38 @@ dialog.ds-dialog-guide {
   display: flex;
   justify-content: flex-end;
   padding-top: 2px;
+}
+
+.warnings-list {
+  max-height: 52vh;
+  overflow-y: auto;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface-elevated);
+}
+
+.warning-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.warning-row:last-child {
+  border-bottom: none;
+}
+
+.warning-idx {
+  flex-shrink: 0;
+  min-width: 24px;
+  color: var(--fg-subtle);
+  text-align: right;
+}
+
+.warning-text {
+  color: var(--fg);
+  word-break: break-all;
 }

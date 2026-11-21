@@ -34,6 +34,7 @@
   "stage.backupSucceeded": "快照 {id} 封存完成！本次去重节省 {saved}。",
   "stage.backupFailed": "备份失败：{error}",
   "stage.warningsSummary": "扫描期间有 {count} 条跳过告警",
+  "stage.warningsViewAria": "点击查看扫描告警明细",
   "stage.emblemGuideAria": "查看开发者模式与 USB 调试开启指南",
   "stage.emblemGuideHint": "连接指南",
   "guide.kicker": "CONNECTION GUIDE",
@@ -193,5 +194,14 @@
   "quit.stoppedDesc": "加密保险库已关闭，后台进程已退出。你现在可以关闭此标签页。",
   "quit.errBackupRunning": "当前有 USB 增量备份正在进行，请等待完成后再退出。",
   "footer.version": "DriodShadow v{version}",
-  "footer.encryptionNote": "FastCDC · BLAKE3 · Zstd · AES-256-GCM"
+  "footer.encryptionNote": "FastCDC · BLAKE3 · Zstd · AES-256-GCM",
+  "warnings.kicker": "SCAN & TRANSFER LOG",
+  "warnings.title": "扫描与备份告警明细",
+  "warnings.close": "关闭告警列表",
+  "warnings.done": "关闭",
+  "warnings.summary": "共 {total} 条告警，当前显示 {shown} 条。免 Root 模式下，Android/data 或 Android/obb 等系统受限目录触发 Permission denied 属于正常跳过现象。",
+  "warnings.searchPlaceholder": "搜索告警关键词（如 Android/data、Permission denied）…",
+  "warnings.emptyFilter": "没有匹配当前关键词的告警。",
+  "warnings.copyAll": "复制全部",
+  "warnings.copied": "已复制"
 }
