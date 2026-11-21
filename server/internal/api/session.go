@@ -102,6 +102,44 @@ func (s *Session) Commit(r *repo.Repo, tags []string) (*repo.Snapshot, error) {
 		return nil, ErrSessionCommitted
 	}
 
+	// If this session only uploaded structured personal datasets (e.g. Android Companion
+	// Contacts/SMS/Call Logs/Calendar) without file entries, attach them to the latest
+	// existing snapshot instead of creating a separate 0-file snapshot in the timeline.
+	if len(s.Files) == 0 && len(s.Structured) > 0 {
+		if snaps, listErr := r.ListSnapshots(); listErr == nil && len(snaps) > 0 {
+			var target *repo.Snapshot
+			for _, candidate := range snaps {
+				if candidate.Source == "adb" {
+					target = candidate
+					break
+				}
+			}
+			if target == nil {
+				target = snaps[0]
+			}
+			if target.Structured == nil {
+				target.Structured = make(map[string]repo.BlobRef, len(s.Structured))
+			}
+			for k, ref := range s.Structured {
+				if k == "device_info" {
+					if _, hasADBDeviceInfo := target.Structured["device_info"]; hasADBDeviceInfo && target.Source == "adb" {
+						continue
+					}
+				}
+				if prev, exists := target.Structured[k]; exists {
+					target.Stats.TotalBytes -= prev.Size
+				}
+				target.Structured[k] = ref
+				target.Stats.TotalBytes += ref.Size
+			}
+			if err := r.WriteSnapshot(target); err != nil {
+				return nil, err
+			}
+			s.Committed = true
+			return target, nil
+		}
+	}
+
 	paths := make([]string, 0, len(s.Files))
 	for p := range s.Files {
 		paths = append(paths, p)

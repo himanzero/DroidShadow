@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useI18n } from '../i18n';
+import { type Locale, useI18n } from '../i18n';
 import {
   fetchStructured,
   type CalendarEventRecord,
@@ -18,6 +18,28 @@ interface StructuredViewerProps {
   onUnauthorized: () => void;
 }
 
+interface LoadedPayload {
+  snapshotId: string;
+  kind: string;
+  contentHash: string;
+  data: unknown;
+}
+
+function formatEpochMs(ms: number | undefined | null, locale: Locale): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) {
+    return '—';
+  }
+  try {
+    const d = new Date(ms);
+    if (Number.isNaN(d.getTime())) {
+      return '—';
+    }
+    return formatDateTime(d.toISOString(), locale);
+  } catch {
+    return '—';
+  }
+}
+
 export const StructuredViewer: React.FC<StructuredViewerProps> = ({
   snapshot,
   onUnauthorized,
@@ -29,7 +51,7 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
   );
 
   const [selectedKind, setSelectedKind] = useState<string>('');
-  const [payload, setPayload] = useState<unknown>(null);
+  const [loaded, setLoaded] = useState<LoadedPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [appSearch, setAppSearch] = useState('');
@@ -38,7 +60,7 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
   useEffect(() => {
     if (datasetKeys.length === 0) {
       setSelectedKind('');
-      setPayload(null);
+      setLoaded(null);
       return;
     }
     if (!selectedKind || !datasetKeys.includes(selectedKind)) {
@@ -49,17 +71,23 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
     }
   }, [datasetKeys, selectedKind]);
 
+  const currentHash =
+    snapshot && selectedKind ? (snapshot.structured?.[selectedKind]?.content_hash ?? '') : '';
+
   useEffect(() => {
     if (!snapshot || !selectedKind) {
       return;
     }
+    const snapId = snapshot.id;
+    const kind = selectedKind;
+    const hash = currentHash;
     let cancelled = false;
     setLoading(true);
     setError(null);
-    fetchStructured(snapshot.id, selectedKind)
+    fetchStructured(snapId, kind)
       .then((data) => {
         if (!cancelled) {
-          setPayload(data);
+          setLoaded({ snapshotId: snapId, kind, contentHash: hash, data });
         }
       })
       .catch((err: unknown) => {
@@ -78,7 +106,102 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [snapshot, selectedKind, onUnauthorized]);
+  }, [snapshot?.id, selectedKind, currentHash, onUnauthorized]);
+
+  const payload =
+    snapshot &&
+    loaded &&
+    loaded.snapshotId === snapshot.id &&
+    loaded.kind === selectedKind
+      ? loaded.data
+      : null;
+
+  const contacts =
+    selectedKind === 'contacts' && Array.isArray(payload)
+      ? (payload as ContactRecord[])
+      : null;
+  const smsList =
+    selectedKind === 'sms' && Array.isArray(payload)
+      ? (payload as SmsRecord[])
+      : null;
+  const callLogs =
+    selectedKind === 'call_logs' && Array.isArray(payload)
+      ? (payload as CallLogRecord[])
+      : null;
+  const calendarEvents =
+    selectedKind === 'calendar' && Array.isArray(payload)
+      ? (payload as CalendarEventRecord[])
+      : null;
+  const apps =
+    selectedKind === 'installed_apps' && Array.isArray(payload)
+      ? (payload as InstalledApp[])
+      : null;
+  const devInfo =
+    selectedKind === 'device_info' && payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? (payload as DeviceInfo)
+      : null;
+
+  const filteredContacts = useMemo(() => {
+    if (!contacts) return [];
+    const q = appSearch.trim().toLowerCase();
+    if (!q) return contacts;
+    return contacts.filter(
+      (c) =>
+        (c.display_name ?? '').toLowerCase().includes(q) ||
+        (c.organization ?? '').toLowerCase().includes(q) ||
+        (c.phones ?? []).some((p) => String(p).toLowerCase().includes(q)) ||
+        (c.emails ?? []).some((e) => String(e).toLowerCase().includes(q)),
+    );
+  }, [contacts, appSearch]);
+
+  const filteredSms = useMemo(() => {
+    if (!smsList) return [];
+    const q = appSearch.trim().toLowerCase();
+    if (!q) return smsList;
+    return smsList.filter(
+      (m) =>
+        (m.address ?? '').toLowerCase().includes(q) ||
+        (m.body ?? '').toLowerCase().includes(q),
+    );
+  }, [smsList, appSearch]);
+
+  const filteredCalls = useMemo(() => {
+    if (!callLogs) return [];
+    const q = appSearch.trim().toLowerCase();
+    if (!q) return callLogs;
+    return callLogs.filter(
+      (c) =>
+        (c.number ?? '').toLowerCase().includes(q) ||
+        (c.cached_name ?? '').toLowerCase().includes(q),
+    );
+  }, [callLogs, appSearch]);
+
+  const filteredEvents = useMemo(() => {
+    if (!calendarEvents) return [];
+    const q = appSearch.trim().toLowerCase();
+    if (!q) return calendarEvents;
+    return calendarEvents.filter(
+      (ev) =>
+        (ev.title ?? '').toLowerCase().includes(q) ||
+        (ev.location ?? '').toLowerCase().includes(q) ||
+        (ev.calendar_name ?? '').toLowerCase().includes(q),
+    );
+  }, [calendarEvents, appSearch]);
+
+  const filteredApps = useMemo(() => {
+    if (!apps) {
+      return [];
+    }
+    const q = appSearch.trim().toLowerCase();
+    if (!q) {
+      return apps;
+    }
+    return apps.filter(
+      (a) =>
+        (a.package_name ?? '').toLowerCase().includes(q) ||
+        (a.installer ?? '').toLowerCase().includes(q),
+    );
+  }, [apps, appSearch]);
 
   if (!snapshot || datasetKeys.length === 0) {
     return <p className="vault-subtitle">{t('structured.empty')}</p>;
@@ -103,95 +226,6 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
     }
   };
 
-  const contacts =
-    selectedKind === 'contacts' && Array.isArray(payload)
-      ? (payload as ContactRecord[])
-      : null;
-  const smsList =
-    selectedKind === 'sms' && Array.isArray(payload)
-      ? (payload as SmsRecord[])
-      : null;
-  const callLogs =
-    selectedKind === 'call_logs' && Array.isArray(payload)
-      ? (payload as CallLogRecord[])
-      : null;
-  const calendarEvents =
-    selectedKind === 'calendar' && Array.isArray(payload)
-      ? (payload as CalendarEventRecord[])
-      : null;
-
-  const filteredContacts = useMemo(() => {
-    if (!contacts) return [];
-    const q = appSearch.trim().toLowerCase();
-    if (!q) return contacts;
-    return contacts.filter(
-      (c) =>
-        c.display_name.toLowerCase().includes(q) ||
-        (c.organization ?? '').toLowerCase().includes(q) ||
-        c.phones.some((p) => p.toLowerCase().includes(q)) ||
-        c.emails.some((e) => e.toLowerCase().includes(q)),
-    );
-  }, [contacts, appSearch]);
-
-  const filteredSms = useMemo(() => {
-    if (!smsList) return [];
-    const q = appSearch.trim().toLowerCase();
-    if (!q) return smsList;
-    return smsList.filter(
-      (m) =>
-        m.address.toLowerCase().includes(q) ||
-        m.body.toLowerCase().includes(q),
-    );
-  }, [smsList, appSearch]);
-
-  const filteredCalls = useMemo(() => {
-    if (!callLogs) return [];
-    const q = appSearch.trim().toLowerCase();
-    if (!q) return callLogs;
-    return callLogs.filter(
-      (c) =>
-        c.number.toLowerCase().includes(q) ||
-        (c.cached_name ?? '').toLowerCase().includes(q),
-    );
-  }, [callLogs, appSearch]);
-
-  const filteredEvents = useMemo(() => {
-    if (!calendarEvents) return [];
-    const q = appSearch.trim().toLowerCase();
-    if (!q) return calendarEvents;
-    return calendarEvents.filter(
-      (ev) =>
-        ev.title.toLowerCase().includes(q) ||
-        (ev.location ?? '').toLowerCase().includes(q) ||
-        (ev.calendar_name ?? '').toLowerCase().includes(q),
-    );
-  }, [calendarEvents, appSearch]);
-
-  const apps =
-    selectedKind === 'installed_apps' && Array.isArray(payload)
-      ? (payload as InstalledApp[])
-      : null;
-
-  const filteredApps = useMemo(() => {
-    if (!apps) {
-      return [];
-    }
-    const q = appSearch.trim().toLowerCase();
-    if (!q) {
-      return apps;
-    }
-    return apps.filter(
-      (a) =>
-        a.package_name.toLowerCase().includes(q) ||
-        (a.installer ?? '').toLowerCase().includes(q),
-    );
-  }, [apps, appSearch]);
-
-  const devInfo =
-    selectedKind === 'device_info' && payload && typeof payload === 'object' && !Array.isArray(payload)
-      ? (payload as DeviceInfo)
-      : null;
-
   return (
     <div>
       <div className="toolbar">
@@ -206,7 +240,10 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
                   ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' }
                   : undefined
               }
-              onClick={() => setSelectedKind(k)}
+              onClick={() => {
+                setSelectedKind(k);
+                setAppSearch('');
+              }}
             >
               {labelForKind(k)}
             </button>
@@ -267,8 +304,8 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
           </div>
 
           <div className="apps-grid">
-            {filteredApps.map((app) => (
-              <div key={app.package_name} className="app-item">
+            {filteredApps.map((app, idx) => (
+              <div key={`${app.package_name}-${idx}`} className="app-item">
                 <div
                   style={{
                     display: 'flex',
@@ -371,8 +408,8 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
             </span>
           </div>
           <div className="apps-grid">
-            {filteredContacts.slice(0, 200).map((c) => (
-              <div key={c.id} className="app-item">
+            {filteredContacts.slice(0, 200).map((c, idx) => (
+              <div key={`${c.id}-${idx}`} className="app-item">
                 <div style={{ fontWeight: 600, fontSize: 13.5 }}>
                   {c.display_name || t('structured.unnamedContact')}
                 </div>
@@ -380,11 +417,11 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
                   <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{c.organization}</div>
                 )}
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  {c.phones.map((ph) => (
-                    <span key={ph} className="tag-chip font-mono-num">{ph}</span>
+                  {(c.phones ?? []).map((ph, pIdx) => (
+                    <span key={`${ph}-${pIdx}`} className="tag-chip font-mono-num">{ph}</span>
                   ))}
-                  {c.emails.map((em) => (
-                    <span key={em} className="tag-chip">{em}</span>
+                  {(c.emails ?? []).map((em, eIdx) => (
+                    <span key={`${em}-${eIdx}`} className="tag-chip">{em}</span>
                   ))}
                 </div>
               </div>
@@ -404,14 +441,14 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
             </span>
           </div>
           <div className="kv-list">
-            {filteredSms.slice(0, 200).map((m) => (
-              <div key={m.id} className="app-item">
+            {filteredSms.slice(0, 200).map((m, idx) => (
+              <div key={`${m.id}-${idx}`} className="app-item">
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                   <span className="font-mono-num" style={{ fontWeight: 600, fontSize: 13 }}>{m.address}</span>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                     <span className="tag-chip">{m.type}</span>
                     <span className="font-mono-num" style={{ fontSize: 11.5, color: 'var(--fg-subtle)' }}>
-                      {formatDateTime(new Date(m.date_ms).toISOString(), locale)}
+                      {formatEpochMs(m.date_ms, locale)}
                     </span>
                   </div>
                 </div>
@@ -435,8 +472,8 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
             </span>
           </div>
           <div className="apps-grid">
-            {filteredCalls.slice(0, 200).map((c) => (
-              <div key={c.id} className="app-item">
+            {filteredCalls.slice(0, 200).map((c, idx) => (
+              <div key={`${c.id}-${idx}`} className="app-item">
                 <div style={{ fontWeight: 600, fontSize: 13 }}>
                   {c.cached_name || c.number}
                 </div>
@@ -446,10 +483,10 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                   <span className="tag-chip">{c.type}</span>
                   <span className="tag-chip font-mono-num">
-                    {t('structured.callDurationSec', { sec: c.duration_sec })}
+                    {t('structured.callDurationSec', { sec: c.duration_sec ?? 0 })}
                   </span>
                   <span className="font-mono-num" style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>
-                    {formatDateTime(new Date(c.date_ms).toISOString(), locale)}
+                    {formatEpochMs(c.date_ms, locale)}
                   </span>
                 </div>
               </div>
@@ -469,8 +506,8 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
             </span>
           </div>
           <div className="apps-grid">
-            {filteredEvents.slice(0, 200).map((ev) => (
-              <div key={ev.id} className="app-item">
+            {filteredEvents.slice(0, 200).map((ev, idx) => (
+              <div key={`${ev.id}-${idx}`} className="app-item">
                 <div style={{ fontWeight: 600, fontSize: 13.5 }}>{ev.title || '—'}</div>
                 {ev.location && (
                   <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{ev.location}</div>
@@ -479,7 +516,7 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
                   {ev.calendar_name && <span className="tag-chip">{ev.calendar_name}</span>}
                   {ev.all_day && <span className="tag-chip tag-chip-ok">{t('structured.allDay')}</span>}
                   <span className="font-mono-num" style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>
-                    {formatDateTime(new Date(ev.start_ms).toISOString(), locale)}
+                    {formatEpochMs(ev.start_ms, locale)}
                   </span>
                 </div>
               </div>

@@ -466,3 +466,68 @@ func TestInlinePreviewAndADBEndpoints(t *testing.T) {
 		t.Fatalf("expected attachment disposition, got %q", txtResp.Header.Get("Content-Disposition"))
 	}
 }
+
+func TestStructuredOnlySessionMergesIntoLatestSnapshot(t *testing.T) {
+	r := openTestRepo(t)
+	srv := NewServer(r, "")
+	defer srv.Close()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	client := ts.Client()
+
+	// Create an existing ADB snapshot with 1 file.
+	baseSnap := &repo.Snapshot{
+		DeviceID:    "X6SERIAL",
+		DeviceModel: "OPPO Find X6 Pro",
+		Source:      "adb",
+		Files: []repo.FileEntry{
+			{Path: "DCIM/a.jpg", Size: 123, MtimeNs: 1000},
+		},
+		Structured: map[string]repo.BlobRef{
+			"device_info": {Name: "device_info", Size: 10},
+		},
+		Stats: repo.SnapshotStats{TotalFiles: 1, TotalBytes: 133},
+	}
+	if err := r.WriteSnapshot(baseSnap); err != nil {
+		t.Fatalf("WriteSnapshot failed: %v", err)
+	}
+
+	// Start a structured-only companion session (0 files).
+	var startResp startSessionResp
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/start", "", map[string]any{
+		"device_id":       "oppo-pgem10",
+		"device_model":    "OPPO PGEM10",
+		"android_version": "15",
+	}, http.StatusOK, &startResp)
+
+	contactsJSON := []byte(`[{"id":"1","display_name":"Alice","phones":["13800138000"]}]`)
+	smsJSON := []byte(`[{"id":"1","thread_id":1,"address":"10086","body":"hi","date_ms":1700000000000,"type":"inbox","read":true}]`)
+	doRawReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/"+startResp.SessionID+"/structured/contacts", "", "application/json", contactsJSON, http.StatusOK)
+	doRawReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/"+startResp.SessionID+"/structured/sms", "", "application/json", smsJSON, http.StatusOK)
+
+	var committed repo.Snapshot
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/"+startResp.SessionID+"/commit", "", map[string]any{
+		"tags": []string{"android-companion"},
+	}, http.StatusOK, &committed)
+
+	if committed.ID != baseSnap.ID {
+		t.Fatalf("expected structured-only session to merge into %s, got new snapshot %s", baseSnap.ID, committed.ID)
+	}
+
+	var listResp struct {
+		Snapshots []*repo.Snapshot `json:"snapshots"`
+	}
+	doJSONReq(t, client, http.MethodGet, ts.URL+"/api/v1/snapshots", "", nil, http.StatusOK, &listResp)
+	if len(listResp.Snapshots) != 1 {
+		t.Fatalf("expected 1 merged snapshot in timeline, got %d", len(listResp.Snapshots))
+	}
+
+	gotContacts := doGetRaw(t, client, ts.URL+"/api/v1/snapshots/"+baseSnap.ID+"/structured/contacts", "", http.StatusOK)
+	if !bytes.Equal(gotContacts, contactsJSON) {
+		t.Fatalf("contacts mismatch: %q", string(gotContacts))
+	}
+	gotSms := doGetRaw(t, client, ts.URL+"/api/v1/snapshots/"+baseSnap.ID+"/structured/sms", "", http.StatusOK)
+	if !bytes.Equal(gotSms, smsJSON) {
+		t.Fatalf("sms mismatch: %q", string(gotSms))
+	}
+}
