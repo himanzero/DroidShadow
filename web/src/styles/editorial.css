@@ -944,6 +944,8 @@ body {
 }
 
 .app-item {
+  min-width: 0;
+  overflow-wrap: anywhere;
   border: 1px solid var(--hairline);
   border-radius: 12px;
   padding: 12px 14px;
@@ -957,11 +959,13 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  max-width: 100%;
   padding: 3px 9px;
   border-radius: 999px;
   font-size: 11px;
   line-height: 1.35;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   border: 1px solid var(--hairline);
   color: var(--fg-muted);
   background: var(--surface);
@@ -1090,9 +1094,20 @@ dialog.ds-dialog::backdrop {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  min-width: 0;
   font-size: 12.5px;
   padding-bottom: 6px;
   border-bottom: 1px solid var(--hairline);
+}
+
+.kv-row > :first-child {
+  flex-shrink: 0;
+}
+
+.kv-row > :last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .kv-row:last-child {

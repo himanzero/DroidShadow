@@ -1038,8 +1038,10 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
 
       <dialog
         ref={contactDialogRef}
-        className="preview-dialog"
-        style={{ maxWidth: 560 }}
+        className="ds-dialog"
+        aria-modal="true"
+        aria-labelledby="contact-detail-dialog-title"
+        style={{ width: 'min(580px, calc(100vw - 32px))' }}
         onClose={() => setSelectedContact(null)}
         onClick={(e) => {
           if (e.target === contactDialogRef.current) {
@@ -1048,15 +1050,24 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
         }}
       >
         {selectedContact && (
-          <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-              <div>
+          <>
+            <div className="dialog-head">
+              <div style={{ minWidth: 0 }}>
                 <span className="kicker">{t('structured.contactDetailKicker')}</span>
-                <h3 className="font-serif-display" style={{ margin: '4px 0 0', fontSize: 22 }}>
+                <h3
+                  id="contact-detail-dialog-title"
+                  className="font-serif-display"
+                  style={{ margin: '4px 0 0', fontSize: 21, lineHeight: 1.2, wordBreak: 'break-word' }}
+                >
                   {selectedContact.display_name || t('structured.unnamedContact')}
                 </h3>
+                {(selectedContact.organization || selectedContact.title) && (
+                  <div style={{ fontSize: 12.5, color: 'var(--fg-muted)', marginTop: 3 }}>
+                    {[selectedContact.organization, selectedContact.title].filter(Boolean).join(' · ')}
+                  </div>
+                )}
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                 <button
                   type="button"
                   className="editorial-btn"
@@ -1076,115 +1087,141 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
                 </button>
                 <button
                   type="button"
-                  className="editorial-btn"
+                  className="editorial-btn editorial-btn-icon"
                   onClick={() => setSelectedContact(null)}
+                  aria-label={t('files.closePreview')}
                 >
-                  {t('files.closePreview')}
+                  <CloseIcon size={15} />
                 </button>
               </div>
             </div>
 
-            <div className="kv-list">
-              {selectedContact.nickname && (
-                <div className="kv-row">
-                  <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactNickname')}</span>
-                  <span>{selectedContact.nickname}</span>
-                </div>
-              )}
-              {selectedContact.organization && (
-                <div className="kv-row">
-                  <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactOrg')}</span>
-                  <span>{selectedContact.organization}</span>
-                </div>
-              )}
-              {selectedContact.title && (
-                <div className="kv-row">
-                  <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactJobTitle')}</span>
-                  <span>{selectedContact.title}</span>
-                </div>
-              )}
-              {(selectedContact.phones?.length ?? 0) > 0 && (
-                <div className="kv-row">
-                  <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactPhones')}</span>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                    {selectedContact.phones.map((ph, i) => (
-                      <span key={`${ph}-${i}`} className="tag-chip font-mono-num">{ph}</span>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {(selectedContact.emails?.length ?? 0) > 0 && (
-                <div className="kv-row">
-                  <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactEmails')}</span>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                    {selectedContact.emails.map((em, i) => (
-                      <span key={`${em}-${i}`} className="tag-chip">{em}</span>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {(selectedContact.addresses?.length ?? 0) > 0 && (
-                <div className="kv-row">
-                  <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactAddresses')}</span>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, textAlign: 'right' }}>
-                    {selectedContact.addresses!.map((addr, i) => (
-                      <span key={`${addr}-${i}`}>{addr}</span>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {(selectedContact.websites?.length ?? 0) > 0 && (
-                <div className="kv-row">
-                  <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactWebsites')}</span>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, textAlign: 'right' }}>
-                    {selectedContact.websites!.map((site, i) => (
-                      <span key={`${site}-${i}`} className="font-mono-num">{site}</span>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {(selectedContact.events?.length ?? 0) > 0 && (
-                <div className="kv-row">
-                  <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactEvents')}</span>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                    {selectedContact.events!.map((ev, i) => (
-                      <span key={`${ev}-${i}`} className="tag-chip font-mono-num">{ev}</span>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {selectedContact.note && (
-                <div className="kv-row" style={{ alignItems: 'flex-start' }}>
-                  <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactNote')}</span>
-                  <span style={{ whiteSpace: 'pre-wrap', textAlign: 'right', maxWidth: '72%' }}>
-                    {selectedContact.note}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            {selectedContact.id && (
-              <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 4 }}>
-                <button
-                  type="button"
-                  className="editorial-btn"
-                  disabled={!readyDevice || companionBusy}
-                  title={!readyDevice ? t('structured.restoreNoDevice') : undefined}
-                  onClick={() => {
-                    const targetId = selectedContact.id;
-                    setSelectedContact(null);
-                    setPendingRestoreReq({
-                      kinds: ['contacts'],
-                      recordIds: { contacts: [targetId] },
-                    });
+            <div className="dialog-body">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <div
+                  className="kv-list"
+                  style={{
+                    marginTop: 0,
+                    padding: '14px 16px',
+                    borderRadius: 12,
+                    border: '1px solid var(--hairline)',
+                    background: 'var(--surface-elevated)',
                   }}
                 >
-                  <SmartphoneIcon size={14} />
-                  <span>{t('structured.restoreThisContactBtn')}</span>
-                </button>
+                  {selectedContact.nickname && (
+                    <div className="kv-row">
+                      <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactNickname')}</span>
+                      <span style={{ textAlign: 'right' }}>{selectedContact.nickname}</span>
+                    </div>
+                  )}
+                  {selectedContact.organization && (
+                    <div className="kv-row">
+                      <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactOrg')}</span>
+                      <span style={{ textAlign: 'right' }}>{selectedContact.organization}</span>
+                    </div>
+                  )}
+                  {selectedContact.title && (
+                    <div className="kv-row">
+                      <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactJobTitle')}</span>
+                      <span style={{ textAlign: 'right' }}>{selectedContact.title}</span>
+                    </div>
+                  )}
+                  {(selectedContact.phones?.length ?? 0) > 0 && (
+                    <div className="kv-row" style={{ alignItems: 'flex-start' }}>
+                      <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactPhones')}</span>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end', flex: 1, minWidth: 0 }}>
+                        {selectedContact.phones.map((ph, i) => (
+                          <span key={`${ph}-${i}`} className="tag-chip font-mono-num">{ph}</span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {(selectedContact.emails?.length ?? 0) > 0 && (
+                    <div className="kv-row" style={{ alignItems: 'flex-start' }}>
+                      <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactEmails')}</span>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end', flex: 1, minWidth: 0 }}>
+                        {selectedContact.emails.map((em, i) => (
+                          <span key={`${em}-${i}`} className="tag-chip">{em}</span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {(selectedContact.addresses?.length ?? 0) > 0 && (
+                    <div className="kv-row" style={{ alignItems: 'flex-start' }}>
+                      <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactAddresses')}</span>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, textAlign: 'right', flex: 1, minWidth: 0 }}>
+                        {selectedContact.addresses!.map((addr, i) => (
+                          <span key={`${addr}-${i}`}>{addr}</span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {(selectedContact.websites?.length ?? 0) > 0 && (
+                    <div className="kv-row" style={{ alignItems: 'flex-start' }}>
+                      <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactWebsites')}</span>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, textAlign: 'right', flex: 1, minWidth: 0 }}>
+                        {selectedContact.websites!.map((site, i) => (
+                          <span key={`${site}-${i}`} className="font-mono-num">{site}</span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {(selectedContact.events?.length ?? 0) > 0 && (
+                    <div className="kv-row" style={{ alignItems: 'flex-start' }}>
+                      <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactEvents')}</span>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end', flex: 1, minWidth: 0 }}>
+                        {selectedContact.events!.map((ev, i) => (
+                          <span key={`${ev}-${i}`} className="tag-chip font-mono-num">{ev}</span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {selectedContact.note && (
+                    <div className="kv-row" style={{ alignItems: 'flex-start' }}>
+                      <span style={{ color: 'var(--fg-muted)' }}>{t('structured.contactNote')}</span>
+                      <span style={{ whiteSpace: 'pre-wrap', textAlign: 'right', flex: 1, minWidth: 0 }}>
+                        {selectedContact.note}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+                  <button
+                    type="button"
+                    className="editorial-btn"
+                    onClick={() => setSelectedContact(null)}
+                  >
+                    {t('files.closePreview')}
+                  </button>
+                  {selectedContact.id && (
+                    <button
+                      type="button"
+                      className="editorial-btn"
+                      style={
+                        readyDevice
+                          ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' }
+                          : undefined
+                      }
+                      disabled={!readyDevice || companionBusy}
+                      title={!readyDevice ? t('structured.restoreNoDevice') : undefined}
+                      onClick={() => {
+                        const targetId = selectedContact.id;
+                        setSelectedContact(null);
+                        setPendingRestoreReq({
+                          kinds: ['contacts'],
+                          recordIds: { contacts: [targetId] },
+                        });
+                      }}
+                    >
+                      <SmartphoneIcon size={14} />
+                      <span>{t('structured.restoreThisContactBtn')}</span>
+                    </button>
+                  )}
+                </div>
               </div>
-            )}
-          </div>
+            </div>
+          </>
         )}
       </dialog>
 
