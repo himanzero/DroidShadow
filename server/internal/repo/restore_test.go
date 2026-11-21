@@ -181,3 +181,54 @@ func TestWriteZipArchive(t *testing.T) {
 		}
 	}
 }
+
+func TestRestoreWithOptionsHashDedup(t *testing.T) {
+	r, snap, contents := setupRestoreTestRepo(t)
+	dest := t.TempDir()
+
+	// Pre-create img1.jpg with IDENTICAL bytes, and img2.jpg with DIFFERENT bytes of the EXACT SAME SIZE.
+	img1Path := filepath.Join(dest, "DCIM", "Camera", "img1.jpg")
+	img2Path := filepath.Join(dest, "DCIM", "Camera", "img2.jpg")
+	if err := os.MkdirAll(filepath.Dir(img1Path), 0o755); err != nil {
+		t.Fatalf("mkdir failed: %v", err)
+	}
+	if err := os.WriteFile(img1Path, contents["DCIM/Camera/img1.jpg"], 0o644); err != nil {
+		t.Fatalf("write img1 failed: %v", err)
+	}
+	sameLenModified := bytes.Repeat([]byte("X"), len(contents["DCIM/Camera/img2.jpg"]))
+	if err := os.WriteFile(img2Path, sameLenModified, 0o644); err != nil {
+		t.Fatalf("write img2 failed: %v", err)
+	}
+
+	// 1. Skip mode silently skips identical img1.jpg and records a warning for content-different img2.jpg.
+	resSkip, err := RestoreWithOptions(context.Background(), r, RestoreOptions{
+		SnapshotID: snap.ID,
+		DestDir:    dest,
+		Paths:      []string{"DCIM"},
+		Conflict:   "skip",
+	})
+	if err != nil {
+		t.Fatalf("RestoreWithOptions skip failed: %v", err)
+	}
+	if resSkip.RestoredFiles != 0 || resSkip.SkippedFiles != 2 || len(resSkip.Warnings) != 1 {
+		t.Fatalf("unexpected skip hash dedup result: %+v", resSkip)
+	}
+
+	// 2. Overwrite mode skips identical img1.jpg without re-writing, and overwrites same-size modified img2.jpg.
+	resOver, err := RestoreWithOptions(context.Background(), r, RestoreOptions{
+		SnapshotID: snap.ID,
+		DestDir:    dest,
+		Paths:      []string{"DCIM"},
+		Conflict:   "overwrite",
+	})
+	if err != nil {
+		t.Fatalf("RestoreWithOptions overwrite failed: %v", err)
+	}
+	if resOver.RestoredFiles != 1 || resOver.SkippedFiles != 1 || len(resOver.Warnings) != 0 {
+		t.Fatalf("unexpected overwrite hash dedup result: %+v", resOver)
+	}
+	got2, _ := os.ReadFile(img2Path)
+	if !bytes.Equal(got2, contents["DCIM/Camera/img2.jpg"]) {
+		t.Fatalf("expected img2.jpg to be overwritten, got %q", string(got2))
+	}
+}

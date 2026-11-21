@@ -5,6 +5,7 @@ package adb
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"driodshadow/server/internal/repo"
+	"lukechampine.com/blake3"
 )
 
 const propSeparator = "__DS_SEP__"
@@ -995,4 +997,29 @@ func (c *Client) SetRemoteMtime(ctx context.Context, serial, remotePath string, 
 		return fmt.Errorf("adb touch %s: %w", cleanRemote, runErr)
 	}
 	return nil
+}
+
+// HashRemoteFile streams remotePath over `adb exec-out` and returns its lowercase BLAKE3 hex digest.
+func (c *Client) HashRemoteFile(ctx context.Context, serial, remotePath string) (string, error) {
+	rc, waitFn, err := c.OpenRemoteFile(ctx, serial, remotePath)
+	if err != nil {
+		return "", err
+	}
+	hasher := blake3.New(32, nil)
+	_, copyErr := io.Copy(hasher, rc)
+	closeErr := rc.Close()
+	stderrBytes, waitErr := waitFn()
+	if copyErr != nil {
+		return "", copyErr
+	}
+	if closeErr != nil {
+		return "", closeErr
+	}
+	if waitErr != nil {
+		if msg := strings.TrimSpace(string(stderrBytes)); msg != "" {
+			return "", fmt.Errorf("%s (%w)", msg, waitErr)
+		}
+		return "", waitErr
+	}
+	return hex.EncodeToString(hasher.Sum(nil)), nil
 }

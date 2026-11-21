@@ -95,7 +95,7 @@
 | `DELETE /api/v1/snapshots/{id}` | Delete a snapshot manifest by ID | Implemented |
 | `GET /api/v1/snapshots/{id}/file` | Decrypt & stream file (`?inline=1` or `?download=1`) | Implemented |
 | `POST /api/v1/snapshots/{id}/zip` | Decrypt & stream full snapshot or selected paths/folders as an `application/zip` archive | Implemented |
-| `POST /api/v1/snapshots/{id}/restore` | Start async full or selective restore to a loopback local PC folder (`local`) or attached phone (`adb`, `/sdcard` confined), with `skip`/`overwrite` conflict policy | Implemented |
+| `POST /api/v1/snapshots/{id}/restore` | Start async full or selective restore to a loopback local PC folder (`local`) or attached phone (`adb`, `/sdcard` confined), with size pre-filtered BLAKE3 hash deduplication and `skip`/`overwrite` conflict policy | Implemented |
 | `GET /api/v1/restore/status` & `POST .../cancel` | Poll or cancel the active background restore job (also pushed over SSE `restore_state`) | Implemented |
 | `GET /api/v1/snapshots/{id}/structured/{kind}` | Decrypt & stream structured JSON dataset | Implemented |
 | `GET /api/v1/adb/devices` | List attached USB / Wireless ADB devices with model info | Implemented |

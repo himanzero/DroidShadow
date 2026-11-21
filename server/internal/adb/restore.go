@@ -97,12 +97,10 @@ func RestoreToDevice(ctx context.Context, client *Client, r *repo.Repo, opts Res
 		RemoteRoot: cleanRoot,
 	}
 
-	existing := make(map[string]struct{})
-	if conflict == "skip" {
-		if remoteFiles, _, scanErr := client.ScanRemoteFiles(ctx, dev.Serial, cleanRoot, nil); scanErr == nil {
-			for _, rf := range remoteFiles {
-				existing[rf.RelPath] = struct{}{}
-			}
+	existing := make(map[string]RemoteFile)
+	if remoteFiles, _, scanErr := client.ScanRemoteFiles(ctx, dev.Serial, cleanRoot, nil); scanErr == nil {
+		for _, rf := range remoteFiles {
+			existing[rf.RelPath] = rf
 		}
 	}
 
@@ -114,8 +112,18 @@ func RestoreToDevice(ctx context.Context, client *Client, r *repo.Repo, opts Res
 			return res, err
 		}
 
-		if conflict == "skip" {
-			if _, exists := existing[entry.Path]; exists {
+		remotePath := path.Join(cleanRoot, entry.Path)
+		remoteDir := path.Dir(remotePath)
+
+		if rf, exists := existing[entry.Path]; exists {
+			identical := false
+			expectedHash := strings.TrimSpace(entry.ContentHash)
+			if rf.Size == entry.Size && expectedHash != "" {
+				if remoteHash, hashErr := client.HashRemoteFile(ctx, dev.Serial, remotePath); hashErr == nil {
+					identical = strings.EqualFold(remoteHash, expectedHash)
+				}
+			}
+			if identical {
 				res.SkippedFiles++
 				if opts.Progress != nil {
 					opts.Progress(repo.RestoreProgress{
@@ -128,10 +136,21 @@ func RestoreToDevice(ctx context.Context, client *Client, r *repo.Repo, opts Res
 				}
 				continue
 			}
+			if conflict == "skip" {
+				res.SkippedFiles++
+				res.Warnings = append(res.Warnings, fmt.Sprintf("skipped modified remote file %s (content differs)", entry.Path))
+				if opts.Progress != nil {
+					opts.Progress(repo.RestoreProgress{
+						Current: i + 1,
+						Total:   total,
+						Path:    entry.Path,
+						Bytes:   entry.Size,
+						Skipped: true,
+					})
+				}
+				continue
+			}
 		}
-
-		remotePath := path.Join(cleanRoot, entry.Path)
-		remoteDir := path.Dir(remotePath)
 
 		err := pushSingleEntry(ctx, client, r, dev.Serial, entry, remoteDir, remotePath, createdDirs)
 		if err != nil {

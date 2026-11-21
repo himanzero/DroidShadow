@@ -792,3 +792,90 @@ func TestTriggerCompanionRestore(t *testing.T) {
 		t.Fatal("expected unsupported kind to fail")
 	}
 }
+
+func TestRestoreToDeviceHashDedup(t *testing.T) {
+	ctx := context.Background()
+	repoDir := filepath.Join(t.TempDir(), "vault.shadowrepo")
+	kdf := crypto.KDFParams{
+		Algorithm: "argon2id",
+		Salt:      []byte("adb-hashdedup16!"),
+		Time:      1,
+		MemoryKiB: 8 * 1024,
+		Threads:   1,
+		KeyLen:    crypto.MasterKeySize,
+	}
+	r, err := repo.Init(repoDir, "pass", &repo.InitOptions{
+		Chunker:     chunker.Config{MinSize: 4096, AvgSize: 8192, MaxSize: 32768},
+		MaxPackSize: 1024 * 1024,
+		KDFParams:   &kdf,
+	})
+	if err != nil {
+		t.Fatalf("repo.Init failed: %v", err)
+	}
+	defer r.Close()
+
+	imgBytes := []byte("same-photo-bytes")
+	docBytes := []byte("original-txt-123")
+	resImg, err := r.PutStream(bytes.NewReader(imgBytes))
+	if err != nil {
+		t.Fatalf("PutStream img failed: %v", err)
+	}
+	resDoc, err := r.PutStream(bytes.NewReader(docBytes))
+	if err != nil {
+		t.Fatalf("PutStream doc failed: %v", err)
+	}
+
+	snap := &repo.Snapshot{
+		ID:        "snap-adb-hash-01",
+		CreatedAt: time.Now().UTC(),
+		DeviceID:  "X6SERIAL",
+		Source:    "adb",
+		Files: []repo.FileEntry{
+			{Path: "DCIM/same.jpg", Size: resImg.TotalBytes, Chunks: resImg.Chunks, ContentHash: resImg.ContentHash},
+			{Path: "Documents/mod.txt", Size: resDoc.TotalBytes, Chunks: resDoc.Chunks, ContentHash: resDoc.ContentHash},
+		},
+	}
+	if err := r.WriteSnapshot(snap); err != nil {
+		t.Fatalf("WriteSnapshot failed: %v", err)
+	}
+
+	// mod.txt on phone has the EXACT same byte length as docBytes, but different content.
+	sameLenDifferent := bytes.Repeat([]byte("Z"), len(docBytes))
+	m := &mockRunner{
+		devicesOut: "List of devices attached\nX6SERIAL\tdevice product:PGEM10 model:PGEM10\n",
+		files: map[string]*virtualFile{
+			"/sdcard/Restored/DCIM/same.jpg":     {data: append([]byte(nil), imgBytes...), mtimeSec: 1700001000, mode: "660"},
+			"/sdcard/Restored/Documents/mod.txt": {data: sameLenDifferent, mtimeSec: 1700001000, mode: "660"},
+		},
+	}
+	client := NewClientWithRunner(m)
+
+	// 1. Skip mode: identical same.jpg is silently skipped; same-size different mod.txt is skipped with a warning.
+	resSkip, err := RestoreToDevice(ctx, client, r, RestoreOptions{
+		SnapshotID: snap.ID,
+		RemoteRoot: "/sdcard/Restored",
+		Conflict:   "skip",
+	})
+	if err != nil {
+		t.Fatalf("RestoreToDevice skip failed: %v", err)
+	}
+	if resSkip.RestoredFiles != 0 || resSkip.SkippedFiles != 2 || len(resSkip.Warnings) != 1 {
+		t.Fatalf("unexpected skip hash dedup result: %+v", resSkip)
+	}
+
+	// 2. Overwrite mode: identical same.jpg is STILL skipped without pushing; modified mod.txt IS overwritten.
+	resOver, err := RestoreToDevice(ctx, client, r, RestoreOptions{
+		SnapshotID: snap.ID,
+		RemoteRoot: "/sdcard/Restored",
+		Conflict:   "overwrite",
+	})
+	if err != nil {
+		t.Fatalf("RestoreToDevice overwrite failed: %v", err)
+	}
+	if resOver.RestoredFiles != 1 || resOver.SkippedFiles != 1 || len(resOver.Warnings) != 0 {
+		t.Fatalf("unexpected overwrite hash dedup result: %+v", resOver)
+	}
+	if !bytes.Equal(m.files["/sdcard/Restored/Documents/mod.txt"].data, docBytes) {
+		t.Fatalf("expected mod.txt to be overwritten with restored bytes")
+	}
+}

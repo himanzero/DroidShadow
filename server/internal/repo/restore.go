@@ -3,6 +3,7 @@ package repo
 import (
 	"archive/zip"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"lukechampine.com/blake3"
 )
 
 // RestoreProgress reports per-file progress during local or ADB snapshot restoration.
@@ -148,9 +151,24 @@ func RestoreWithOptions(ctx context.Context, r *Repo, opts RestoreOptions) (*Res
 			return res, err
 		}
 
-		if conflict == "skip" {
-			if _, statErr := os.Stat(target); statErr == nil {
+		if fi, statErr := os.Stat(target); statErr == nil && !fi.IsDir() {
+			identical := fileMatchesContentHash(target, entry.Size, entry.ContentHash)
+			if identical {
 				res.SkippedFiles++
+				if opts.Progress != nil {
+					opts.Progress(RestoreProgress{
+						Current: i + 1,
+						Total:   total,
+						Path:    entry.Path,
+						Bytes:   entry.Size,
+						Skipped: true,
+					})
+				}
+				continue
+			}
+			if conflict == "skip" {
+				res.SkippedFiles++
+				res.Warnings = append(res.Warnings, fmt.Sprintf("skipped modified local file %s (content differs)", entry.Path))
 				if opts.Progress != nil {
 					opts.Progress(RestoreProgress{
 						Current: i + 1,
@@ -271,4 +289,26 @@ func WriteZipArchive(ctx context.Context, r *Repo, snapshotID string, paths []st
 		}
 	}
 	return zw.Close()
+}
+
+func fileMatchesContentHash(filePath string, expectedSize int64, expectedHash string) bool {
+	trimmed := strings.TrimSpace(expectedHash)
+	if trimmed == "" {
+		return false
+	}
+	fi, err := os.Stat(filePath)
+	if err != nil || fi.IsDir() || fi.Size() != expectedSize {
+		return false
+	}
+	f, err := os.Open(filePath)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+
+	hasher := blake3.New(32, nil)
+	if _, err := io.Copy(hasher, f); err != nil {
+		return false
+	}
+	return strings.EqualFold(hex.EncodeToString(hasher.Sum(nil)), trimmed)
 }
