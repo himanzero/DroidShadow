@@ -208,6 +208,7 @@
   "vault.repoPathLabel": "备份存放目录",
   "vault.repoPathHint": "支持 ~ 主目录或外接移动硬盘路径（如 /Volumes/SSD/FindX6Pro.shadowrepo）。",
   "vault.recentRepos": "最近使用的保险库",
+  "vault.removeRecent": "从最近列表中移除",
   "vault.pathStatusNew": "全新目录（将新建保险库）",
   "vault.pathStatusExisting": "检测到已有保险库",
   "vault.passphraseLabel": "保险库密码",

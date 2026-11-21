@@ -20,7 +20,7 @@ import { StructuredViewer } from './components/StructuredViewer';
 import { TokenModal } from './components/TokenModal';
 import { VaultGate } from './components/VaultGate';
 import { VaultStage } from './components/VaultStage';
-import { useI18n } from './i18n';
+import { LOCALE_OPTIONS, type Locale, useI18n } from './i18n';
 import {
   APIError,
   fetchADBBackupStatus,
@@ -52,7 +52,7 @@ const INITIAL_ADB_STATE: ADBBackupState = {
 };
 
 export const App: React.FC = () => {
-  const { t, toggleLocale } = useI18n();
+  const { t, locale, setLocale } = useI18n();
 
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const [health, setHealth] = useState<HealthResponse | null>(null);
@@ -321,17 +321,24 @@ export const App: React.FC = () => {
               </button>
             )}
 
-            <button
-              type="button"
-              className="editorial-btn editorial-btn-icon"
-              onClick={toggleLocale}
+            <select
+              className="editorial-btn"
+              value={locale}
+              onChange={(e) => setLocale(e.target.value as Locale)}
               title={t('header.switchLang')}
               aria-label={t('header.switchLang')}
+              style={{
+                paddingInline: 10,
+                fontSize: 12,
+                cursor: 'pointer',
+              }}
             >
-              <span className="font-mono-num" style={{ fontSize: 12 }}>
-                {t('header.langBadge')}
-              </span>
-            </button>
+              {LOCALE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
 
             <button
               type="button"
@@ -407,6 +414,7 @@ export const App: React.FC = () => {
             <VaultGate
               vaultStatus={vaultStatus}
               onUnlocked={() => void refreshAll()}
+              onStatusUpdated={setVaultStatus}
               onUnauthorized={handleUnauthorized}
             />
           </main>

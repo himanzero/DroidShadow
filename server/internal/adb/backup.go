@@ -83,7 +83,7 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 
 	deviceID := strings.TrimSpace(opts.DeviceID)
 	if deviceID == "" {
-		deviceID = dev.Serial
+		deviceID = stableDeviceID(dev.Serial, devInfo)
 	}
 	displayModel := devInfo.MarketName
 	if displayModel == "" {
@@ -93,7 +93,7 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 		displayModel = dev.Model
 	}
 
-	baselineID, baselineFiles, err := resolveBaseline(r, deviceID, opts.ParentID)
+	baselineID, baselineFiles, err := resolveBaseline(r, deviceID, dev.Serial, opts.ParentID)
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +263,33 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 	}, nil
 }
 
-func resolveBaseline(r *repo.Repo, deviceID, parentID string) (string, map[string]repo.FileEntry, error) {
+func stableDeviceID(transportSerial string, info DeviceInfo) string {
+	if hw := strings.TrimSpace(info.HardwareSerial); hw != "" {
+		return hw
+	}
+	if mdnsSerial := extractMDNSSerial(transportSerial); mdnsSerial != "" {
+		return mdnsSerial
+	}
+	return transportSerial
+}
+
+// extractMDNSSerial parses the hardware serial from an ADB mDNS transport ID such as
+// "adb-ABC12345-xyz._adb-tls-connect._tcp".
+func extractMDNSSerial(serial string) string {
+	if !strings.HasPrefix(serial, "adb-") || !strings.Contains(serial, "._adb") {
+		return ""
+	}
+	rest := strings.TrimPrefix(serial, "adb-")
+	if idx := strings.Index(rest, "._"); idx > 0 {
+		rest = rest[:idx]
+	}
+	if dash := strings.LastIndex(rest, "-"); dash > 0 {
+		return rest[:dash]
+	}
+	return ""
+}
+
+func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID string) (string, map[string]repo.FileEntry, error) {
 	baseline := make(map[string]repo.FileEntry)
 	if parentID != "" && parentID != "latest" {
 		snap, err := r.GetSnapshot(parentID)
@@ -280,13 +306,26 @@ func resolveBaseline(r *repo.Repo, deviceID, parentID string) (string, map[strin
 	if err != nil {
 		return "", nil, err
 	}
+	var fallback *repo.Snapshot
 	for _, s := range snaps {
-		if s.DeviceID == deviceID && s.Source == "adb" {
+		if s.Source != "adb" {
+			continue
+		}
+		if s.DeviceID == deviceID {
 			for _, f := range s.Files {
 				baseline[f.Path] = f
 			}
 			return s.ID, baseline, nil
 		}
+		if fallback == nil && ((transportSerial != "" && s.DeviceID == transportSerial) || (deviceID != "" && extractMDNSSerial(s.DeviceID) == deviceID)) {
+			fallback = s
+		}
+	}
+	if fallback != nil {
+		for _, f := range fallback.Files {
+			baseline[f.Path] = f
+		}
+		return fallback.ID, baseline, nil
 	}
 	return "", baseline, nil
 }

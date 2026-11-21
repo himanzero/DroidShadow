@@ -208,6 +208,7 @@
   "vault.repoPathLabel": "Vault Directory",
   "vault.repoPathHint": "Supports ~ or an external SSD path (e.g. /Volumes/Backup/FindX6Pro.shadowrepo).",
   "vault.recentRepos": "Recent Vaults",
+  "vault.removeRecent": "Remove from recent vaults",
   "vault.pathStatusNew": "New Vault Location",
   "vault.pathStatusExisting": "Existing Vault Detected",
   "vault.passphraseLabel": "Vault Passphrase",

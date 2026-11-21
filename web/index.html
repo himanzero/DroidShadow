@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hans">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -20,10 +20,41 @@
               ? 'obsidian'
               : 'alabaster';
           document.documentElement.dataset.theme = theme;
+          var supported = {
+            en: 1,
+            'zh-Hans': 1,
+            'zh-HK': 1,
+            'zh-TW': 1,
+            ja: 1,
+            fr: 1,
+            es: 1,
+            ko: 1,
+          };
           var lang = localStorage.getItem('driodshadow.locale');
-          if (lang === 'en' || lang === 'zh-Hans') {
-            document.documentElement.lang = lang;
+          if (!lang || !supported[lang]) {
+            var nav =
+              typeof navigator !== 'undefined' && navigator.language
+                ? navigator.language.toLowerCase()
+                : '';
+            if (nav.indexOf('zh-hk') === 0 || nav.indexOf('zh-mo') === 0 || nav.indexOf('zh-hant-hk') === 0) {
+              lang = 'zh-HK';
+            } else if (nav.indexOf('zh-tw') === 0 || nav.indexOf('zh-hant') === 0) {
+              lang = 'zh-TW';
+            } else if (nav.indexOf('zh') === 0) {
+              lang = 'zh-Hans';
+            } else if (nav.indexOf('ja') === 0) {
+              lang = 'ja';
+            } else if (nav.indexOf('fr') === 0) {
+              lang = 'fr';
+            } else if (nav.indexOf('es') === 0) {
+              lang = 'es';
+            } else if (nav.indexOf('ko') === 0) {
+              lang = 'ko';
+            } else {
+              lang = 'en';
+            }
           }
+          document.documentElement.lang = lang;
         } catch (e) {}
       })();
     </script>

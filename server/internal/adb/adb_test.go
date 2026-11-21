@@ -519,3 +519,92 @@ adb-findx6-conn	_adb-tls-connect._tcp.	192.168.1.42:37099
 		t.Fatal("expected error for missing APK")
 	}
 }
+
+func TestIncrementalAcrossUSBAndWifiADB(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "vault.shadowrepo")
+
+	kdf := crypto.KDFParams{
+		Algorithm: "argon2id",
+		Salt:      []byte("adb-test-salt-16"),
+		Time:      1,
+		MemoryKiB: 8 * 1024,
+		Threads:   1,
+		KeyLen:    crypto.MasterKeySize,
+	}
+	r, err := repo.Init(repoDir, "pw", &repo.InitOptions{
+		Chunker:     chunker.Config{MinSize: 4096, AvgSize: 8192, MaxSize: 32768},
+		MaxPackSize: 1024 * 1024,
+		KDFParams:   &kdf,
+	})
+	if err != nil {
+		t.Fatalf("repo.Init failed: %v", err)
+	}
+	defer r.Close()
+
+	m := &mockRunner{
+		devicesOut: "List of devices attached\nX6SERIAL\tdevice product:PGEM10 model:PGEM10 device:OP5929L1\n",
+		propsOut: strings.Join([]string{
+			"OPPO",
+			"PGEM10",
+			"Find X6 Pro",
+			"OPPO Find X6 Pro",
+			"15",
+			"35",
+			"OPPO/PGEM10/OP5929L1",
+			"X6SERIAL",
+			"X6SERIAL",
+		}, "\n"+propSeparator+"\n"),
+		files: map[string]*virtualFile{
+			"/sdcard/DCIM/Camera/IMG_001.jpg": {data: []byte("photo-bytes-1"), mtimeSec: 1700002000, mode: "660"},
+			"/sdcard/Documents/readme.txt":    {data: []byte("doc-bytes-1"), mtimeSec: 1700002001, mode: "644"},
+		},
+	}
+	client := NewClientWithRunner(m)
+
+	// 1. Initial backup over USB transport.
+	res1, err := BackupDevice(ctx, client, r, BackupOptions{
+		Excludes:    DefaultExcludes(),
+		Concurrency: 2,
+		SkipErrors:  true,
+	})
+	if err != nil {
+		t.Fatalf("USB BackupDevice failed: %v", err)
+	}
+	if res1.Snapshot.DeviceID != "X6SERIAL" || res1.Snapshot.Stats.ChangedFiles != 2 {
+		t.Fatalf("unexpected USB snapshot: %+v", res1.Snapshot)
+	}
+
+	// 2. Switch to Wi-Fi ADB (IP:port transport serial) with the same ro.serialno -> 0 files streamed.
+	m.mu.Lock()
+	m.devicesOut = "List of devices attached\n192.168.1.50:37891\tdevice product:PGEM10 model:PGEM10 device:OP5929L1\n"
+	m.streamCount = 0
+	m.mu.Unlock()
+
+	res2, err := BackupDevice(ctx, client, r, BackupOptions{
+		Excludes:    DefaultExcludes(),
+		Concurrency: 2,
+		SkipErrors:  true,
+	})
+	if err != nil {
+		t.Fatalf("Wi-Fi BackupDevice failed: %v", err)
+	}
+	m.mu.Lock()
+	streams := m.streamCount
+	m.mu.Unlock()
+	if streams != 0 {
+		t.Fatalf("expected 0 exec-out streams when switching from USB to Wi-Fi ADB, got %d", streams)
+	}
+	if res2.Snapshot.DeviceID != "X6SERIAL" || res2.Snapshot.ParentID != res1.Snapshot.ID {
+		t.Fatalf("expected stable DeviceID and ParentID=%s, got DeviceID=%s ParentID=%s", res1.Snapshot.ID, res2.Snapshot.DeviceID, res2.Snapshot.ParentID)
+	}
+	if res2.Snapshot.Stats.UnchangedFiles != 2 || res2.Snapshot.Stats.ChangedFiles != 0 {
+		t.Fatalf("unexpected Wi-Fi incremental stats: %+v", res2.Snapshot.Stats)
+	}
+
+	// 3. Verify legacy mDNS snapshot IDs ("adb-<hw>-<suffix>._adb-tls-connect._tcp") also resolve as baseline.
+	if extractMDNSSerial("adb-X6SERIAL-abc123._adb-tls-connect._tcp") != "X6SERIAL" {
+		t.Fatalf("extractMDNSSerial failed to parse mDNS transport serial")
+	}
+}

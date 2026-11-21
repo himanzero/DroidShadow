@@ -321,6 +321,43 @@ func (vm *VaultManager) LockVault() (VaultStatus, error) {
 	return vm.statusLocked(), closeErr
 }
 
+// RemoveRecentRepo removes a path from the persisted recent_repos list without touching disk files.
+func (vm *VaultManager) RemoveRecentRepo(rawPath string) (VaultStatus, error) {
+	trimmed := strings.TrimSpace(rawPath)
+	if trimmed == "" {
+		return VaultStatus{}, fmt.Errorf("repo_path is required")
+	}
+	expanded, err := ExpandHomePath(trimmed)
+	if err != nil {
+		expanded = trimmed
+	}
+
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+
+	filtered := make([]string, 0, len(vm.recentRepos))
+	for _, rp := range vm.recentRepos {
+		if rp == expanded || rp == trimmed {
+			continue
+		}
+		filtered = append(filtered, rp)
+	}
+	vm.recentRepos = filtered
+
+	if vm.repo == nil && (vm.currentRepoPath == expanded || vm.currentRepoPath == trimmed) {
+		if len(vm.recentRepos) > 0 {
+			vm.currentRepoPath = vm.recentRepos[0]
+		} else {
+			vm.currentRepoPath = ""
+		}
+	}
+
+	if err := vm.saveConfigLocked(); err != nil {
+		return VaultStatus{}, err
+	}
+	return vm.statusLocked(), nil
+}
+
 // Close releases any repository opened by VaultManager.
 func (vm *VaultManager) Close() error {
 	vm.mu.Lock()

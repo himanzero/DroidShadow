@@ -190,3 +190,51 @@ func TestSystemShutdownEndpoint(t *testing.T) {
 		t.Fatalf("expected shutdown callback to be invoked within 1s")
 	}
 }
+
+func TestVaultRemoveRecent(t *testing.T) {
+	tmpRoot := t.TempDir()
+	cfgPath := filepath.Join(tmpRoot, "app.json")
+	repo1 := filepath.Join(tmpRoot, "v1.shadowrepo")
+	repo2 := filepath.Join(tmpRoot, "v2.shadowrepo")
+
+	vm, err := NewVaultManager(cfgPath)
+	if err != nil {
+		t.Fatalf("NewVaultManager failed: %v", err)
+	}
+	srv := NewServerWithOptions(nil, "", WithVaultManager(vm))
+	defer srv.Close()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	var st VaultStatus
+	doJSONReq(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/vault/init", "", map[string]string{
+		"repo_path": repo1,
+		"password":  "pw1",
+	}, http.StatusOK, &st)
+	doJSONReq(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/vault/init", "", map[string]string{
+		"repo_path": repo2,
+		"password":  "pw2",
+	}, http.StatusOK, &st)
+	doJSONReq(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/vault/lock", "", nil, http.StatusOK, &st)
+
+	if len(st.RecentRepos) != 2 {
+		t.Fatalf("expected 2 recent repos, got %+v", st.RecentRepos)
+	}
+
+	// Remove repo2 from recent_repos via DELETE /api/v1/vault/recent.
+	doJSONReq(t, ts.Client(), http.MethodDelete, ts.URL+"/api/v1/vault/recent", "", map[string]string{
+		"repo_path": repo2,
+	}, http.StatusOK, &st)
+
+	if len(st.RecentRepos) != 1 || st.RecentRepos[0] != repo1 {
+		t.Fatalf("expected only %s in recent_repos, got %+v", repo1, st.RecentRepos)
+	}
+	if st.CurrentRepoPath != repo1 {
+		t.Fatalf("expected current_repo_path to fall back to %s, got %s", repo1, st.CurrentRepoPath)
+	}
+
+	// Ensure disk files of repo2 were NOT deleted.
+	if _, err := os.Stat(filepath.Join(repo2, "config.json")); err != nil {
+		t.Fatalf("expected repo2 config.json on disk to remain untouched: %v", err)
+	}
+}

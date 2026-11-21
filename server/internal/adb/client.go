@@ -75,6 +75,7 @@ type Device struct {
 // DeviceInfo holds Android build properties queried via `getprop`.
 type DeviceInfo struct {
 	Serial         string `json:"serial"`
+	HardwareSerial string `json:"hardware_serial,omitempty"`
 	Manufacturer   string `json:"manufacturer,omitempty"`
 	Model          string `json:"model,omitempty"`
 	MarketName     string `json:"market_name,omitempty"`
@@ -238,6 +239,8 @@ func (c *Client) GetDeviceInfo(ctx context.Context, serial string) (DeviceInfo, 
 		"ro.build.version.release",
 		"ro.build.version.sdk",
 		"ro.build.fingerprint",
+		"ro.serialno",
+		"ro.boot.serialno",
 	}
 	parts := make([]string, len(props))
 	for i, p := range props {
@@ -259,8 +262,17 @@ func (c *Client) GetDeviceInfo(ctx context.Context, serial string) (DeviceInfo, 
 		return strings.TrimSpace(vals[idx])
 	}
 
+	hwSerial := get(7)
+	if hwSerial == "" || strings.EqualFold(hwSerial, "unknown") {
+		hwSerial = get(8)
+	}
+	if strings.EqualFold(hwSerial, "unknown") {
+		hwSerial = ""
+	}
+
 	info := DeviceInfo{
 		Serial:         serial,
+		HardwareSerial: hwSerial,
 		Manufacturer:   get(0),
 		Model:          get(1),
 		MarketName:     get(3), // Prefer ColorOS/Oplus market name when present.

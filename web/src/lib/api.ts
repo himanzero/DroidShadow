@@ -270,6 +270,14 @@ export async function lockVault(): Promise<VaultStatus> {
   });
 }
 
+export async function removeRecentVault(repoPath: string): Promise<VaultStatus> {
+  return requestJSON<VaultStatus>('/api/v1/vault/recent', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repo_path: repoPath }),
+  });
+}
+
 export async function shutdownServer(): Promise<{ status: string }> {
   return requestJSON<{ status: string }>('/api/v1/system/shutdown', {
     method: 'POST',

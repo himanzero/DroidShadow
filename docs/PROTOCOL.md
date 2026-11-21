@@ -85,12 +85,14 @@
 | `GET /api/v1/health` | Server version, vault state, `can_shutdown`, cipher/chunker config | Implemented |
 | `GET /api/v1/vault/status` & `inspect` | Desktop vault state, recent vaults, path inspection | Implemented |
 | `POST /api/v1/vault/{init,unlock,lock}` | Initialize, unlock, or lock the encrypted vault | Implemented |
+| `DELETE /api/v1/vault/recent` | Remove a path from the `recent_repos` list without deleting disk files | Implemented |
 | `GET /api/v1/snapshots` & `/{id}` | List snapshots or fetch snapshot manifest | Implemented |
 | `GET /api/v1/snapshots/{id}/file` | Decrypt & stream file (`?inline=1` or `?download=1`) | Implemented |
 | `GET /api/v1/snapshots/{id}/structured/{kind}` | Decrypt & stream structured JSON dataset | Implemented |
 | `GET /api/v1/adb/devices` | List attached USB / Wireless ADB devices with model info | Implemented |
 | `GET /api/v1/adb/mdns` | Discover LAN Wireless Debugging endpoints via `adb mdns services` | Implemented |
 | `POST /api/v1/adb/{pair,connect,disconnect}` | Pair (`IP:Port` + code), connect, or disconnect Wireless ADB | Implemented |
+| `POST /api/v1/adb/install-companion` | Install bundled companion APK and configure `adb reverse` tunnel | Implemented |
 | `POST /api/v1/adb/backup` & `GET .../status` | Start async ADB incremental backup and poll live progress/warnings | Implemented |
 | `POST /api/v1/system/shutdown` | Opt-in graceful server shutdown (enabled in desktop / `--allow-shutdown`) | Implemented |
 

@@ -4,6 +4,7 @@ import {
   APIError,
   initVault,
   inspectVaultPath,
+  removeRecentVault,
   unlockVault,
   type VaultStatus,
   UnauthorizedError,
@@ -15,12 +16,14 @@ import { LiquidDot } from './LiquidDot';
 interface VaultGateProps {
   vaultStatus: VaultStatus;
   onUnlocked: (next: VaultStatus) => void;
+  onStatusUpdated: (next: VaultStatus) => void;
   onUnauthorized: () => void;
 }
 
 export const VaultGate: React.FC<VaultGateProps> = ({
   vaultStatus,
   onUnlocked,
+  onStatusUpdated,
   onUnauthorized,
 }) => {
   const { t } = useI18n();
@@ -174,25 +177,73 @@ export const VaultGate: React.FC<VaultGateProps> = ({
                 {t('vault.recentRepos')}
               </div>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {vaultStatus.recent_repos.map((rp) => (
-                  <button
-                    key={rp}
-                    type="button"
-                    className="file-action-btn font-mono-num"
-                    style={
-                      repoPath === rp
-                        ? { borderColor: 'var(--accent)', color: 'var(--fg)' }
-                        : undefined
-                    }
-                    onClick={() => {
-                      setRepoPath(rp);
-                      setMode('unlock');
-                      setErrorMsg(null);
-                    }}
-                  >
-                    {rp}
-                  </button>
-                ))}
+                {vaultStatus.recent_repos.map((rp) => {
+                  const selected = repoPath === rp;
+                  return (
+                    <div
+                      key={rp}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        borderRadius: 'var(--radius-sm, 8px)',
+                        border: `1px solid ${selected ? 'var(--accent)' : 'var(--border)'}`,
+                        background: 'var(--surface-2, var(--surface))',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="file-action-btn font-mono-num"
+                        style={{
+                          border: 'none',
+                          borderRadius: 0,
+                          color: selected ? 'var(--fg)' : undefined,
+                        }}
+                        onClick={() => {
+                          setRepoPath(rp);
+                          setMode('unlock');
+                          setErrorMsg(null);
+                        }}
+                      >
+                        {rp}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`${t('vault.removeRecent')}: ${rp}`}
+                        title={t('vault.removeRecent')}
+                        className="file-action-btn"
+                        style={{
+                          border: 'none',
+                          borderLeft: '1px solid var(--border)',
+                          borderRadius: 0,
+                          paddingInline: 7,
+                          fontSize: 13,
+                          lineHeight: 1,
+                          opacity: 0.7,
+                        }}
+                        onClick={async () => {
+                          try {
+                            const next = await removeRecentVault(rp);
+                            onStatusUpdated(next);
+                            if (repoPath === rp) {
+                              setRepoPath(next.current_repo_path || next.default_repo_path);
+                              setMode(next.repo_exists ? 'unlock' : 'create');
+                              setErrorMsg(null);
+                            }
+                          } catch (err) {
+                            if (err instanceof UnauthorizedError) {
+                              onUnauthorized();
+                            } else if (err instanceof APIError) {
+                              setErrorMsg(err.message);
+                            }
+                          }
+                        }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

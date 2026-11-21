@@ -103,6 +103,7 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 	mux.HandleFunc("POST /api/v1/vault/init", s.handleVaultInit)
 	mux.HandleFunc("POST /api/v1/vault/unlock", s.handleVaultUnlock)
 	mux.HandleFunc("POST /api/v1/vault/lock", s.handleVaultLock)
+	mux.HandleFunc("DELETE /api/v1/vault/recent", s.handleVaultRecentRemove)
 	mux.HandleFunc("POST /api/v1/sessions/start", s.handleSessionStart)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/manifest", s.handleSessionManifest)
 	mux.HandleFunc("POST /api/v1/chunks/exists", s.handleChunksExists)
@@ -354,6 +355,30 @@ func (s *Server) handleVaultLock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.resetADBState()
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) handleVaultRecentRemove(w http.ResponseWriter, r *http.Request) {
+	target := strings.TrimSpace(r.URL.Query().Get("path"))
+	if target == "" && r.Body != nil {
+		var req struct {
+			RepoPath string `json:"repo_path"`
+		}
+		if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+			writeDecodeError(w, err)
+			return
+		}
+		target = strings.TrimSpace(req.RepoPath)
+	}
+	if target == "" {
+		writeError(w, http.StatusBadRequest, "repo_path is required")
+		return
+	}
+	st, err := s.vault.RemoveRecentRepo(target)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, st)
 }
 
