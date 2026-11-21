@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sync"
 )
 
@@ -165,6 +166,87 @@ func (idx *ChunkIndex) Count() int {
 	n := len(idx.entries)
 	idx.mu.RUnlock()
 	return n
+}
+
+// All returns a snapshot slice of all indexed chunk locations.
+func (idx *ChunkIndex) All() []ChunkLoc {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+
+	out := make([]ChunkLoc, 0, len(idx.entries))
+	for _, loc := range idx.entries {
+		out = append(out, loc)
+	}
+	return out
+}
+
+// ReplaceAll atomically replaces the NDJSON index file with locs and refreshes in-memory maps.
+func (idx *ChunkIndex) ReplaceAll(locs []ChunkLoc) error {
+	var buf bytes.Buffer
+	entries := make(map[string]ChunkLoc, len(locs))
+	seqByID := make(map[string]uint64, len(locs))
+	var seq uint64
+
+	for _, loc := range locs {
+		line, err := json.Marshal(loc)
+		if err != nil {
+			return fmt.Errorf("repo: marshal chunk loc: %w", err)
+		}
+		buf.Write(line)
+		buf.WriteByte('\n')
+		if _, exists := entries[loc.ID]; !exists {
+			seq++
+			seqByID[loc.ID] = seq
+		}
+		entries[loc.ID] = loc
+	}
+
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+
+	if idx.file != nil {
+		_ = idx.file.Close()
+		idx.file = nil
+	}
+
+	dir := filepath.Dir(idx.path)
+	tmp, err := os.CreateTemp(dir, ".idx-*")
+	if err != nil {
+		return fmt.Errorf("repo: create temp index: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmp.Write(buf.Bytes()); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("repo: write temp index: %w", err)
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, idx.path); err != nil {
+		return fmt.Errorf("repo: rename index: %w", err)
+	}
+	cleanup = false
+
+	f, err := os.OpenFile(idx.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return fmt.Errorf("repo: reopen index: %w", err)
+	}
+	idx.file = f
+	idx.entries = entries
+	idx.seqByID = seqByID
+	idx.seq = seq
+	return nil
 }
 
 // Close closes the backing index file.

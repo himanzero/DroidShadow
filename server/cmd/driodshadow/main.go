@@ -51,6 +51,8 @@ func run(args []string) error {
 		return cmdExportStructured(args[1:])
 	case "restore":
 		return cmdRestore(args[1:])
+	case "gc":
+		return cmdGC(args[1:])
 	case "serve":
 		return cmdServe(args[1:])
 	case "-h", "--help", "help":
@@ -78,7 +80,8 @@ Commands:
   backup-dir         Back up a local directory into an incremental snapshot
   snapshots          List snapshots stored in the repository
   export-structured  Decrypt and export a structured dataset (e.g. installed_apps)
-  restore            Restore a snapshot (ID or "latest") to a target directory`)
+  restore            Restore a snapshot (ID or "latest") to a target directory
+  gc                 Prune older snapshots and compact unreferenced pack chunks`)
 }
 
 func cmdInit(args []string) error {
@@ -559,4 +562,40 @@ func cmdExportStructured(args []string) error {
 	}
 
 	return r.ReadChunksTo(ref.Chunks, ref.ContentHash, dst)
+}
+
+func cmdGC(args []string) error {
+	fs := flag.NewFlagSet("gc", flag.ContinueOnError)
+	repoPath := fs.String("repo", "", "path to repository directory")
+	password := fs.String("password", "", "repository passphrase (or DRIODSHADOW_PASSWORD)")
+	keepLast := fs.Int("keep-last", 0, "keep at most N newest snapshots (0 keeps all)")
+	dryRun := fs.Bool("dry-run", false, "preview reclaimable chunks/packs without modifying disk")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *repoPath == "" {
+		return errors.New("--repo is required")
+	}
+
+	pw, err := resolvePassword(*password)
+	if err != nil {
+		return err
+	}
+	r, err := repo.Open(*repoPath, pw)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+
+	report, err := r.GC(repo.GCOptions{
+		KeepLast: *keepLast,
+		DryRun:   *dryRun,
+	})
+	if err != nil {
+		return err
+	}
+
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(report)
 }

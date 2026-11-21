@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useI18n } from '../i18n';
 import type { Snapshot } from '../lib/api';
 import { formatBytes, formatDateTime } from '../lib/format';
@@ -8,14 +8,19 @@ interface SnapshotTimelineProps {
   snapshots: Snapshot[];
   selectedId: string | null;
   onSelect: (id: string) => void;
+  onDelete?: (id: string) => void;
+  disabled?: boolean;
 }
 
 export const SnapshotTimeline: React.FC<SnapshotTimelineProps> = ({
   snapshots,
   selectedId,
   onSelect,
+  onDelete,
+  disabled = false,
 }) => {
   const { t, locale } = useI18n();
+  const [confirmId, setConfirmId] = useState<string | null>(null);
 
   const sourceLabel = (src: string) => {
     if (src === 'adb') {
@@ -56,15 +61,22 @@ export const SnapshotTimeline: React.FC<SnapshotTimelineProps> = ({
         <div className="timeline-strip" role="listbox" aria-label={t('timeline.title')}>
           {snapshots.map((snap, idx) => {
             const isSelected = snap.id === selectedId;
+            const isConfirming = confirmId === snap.id;
             return (
-              <button
+              <div
                 key={snap.id}
-                type="button"
                 role="option"
+                tabIndex={0}
                 aria-selected={isSelected}
                 data-selected={isSelected ? 'true' : 'false'}
                 className="timeline-card"
                 onClick={() => onSelect(snap.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelect(snap.id);
+                  }
+                }}
               >
                 <div
                   style={{
@@ -76,9 +88,41 @@ export const SnapshotTimeline: React.FC<SnapshotTimelineProps> = ({
                   }}
                 >
                   <span className="tag-chip">{sourceLabel(snap.source)}</span>
-                  {idx === 0 && (
-                    <span className="tag-chip tag-chip-accent">{t('timeline.latestBadge')}</span>
-                  )}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    {idx === 0 && (
+                      <span className="tag-chip tag-chip-accent">{t('timeline.latestBadge')}</span>
+                    )}
+                    {onDelete && (
+                      <button
+                        type="button"
+                        className="file-action-btn"
+                        disabled={disabled}
+                        title={t('timeline.deleteBtn')}
+                        aria-label={t('timeline.deleteBtn')}
+                        style={{
+                          padding: '2px 6px',
+                          fontSize: 11,
+                          color: isConfirming ? 'var(--danger, #e11d48)' : 'var(--fg-subtle)',
+                          borderColor: isConfirming ? 'var(--danger, #e11d48)' : undefined,
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (isConfirming) {
+                            setConfirmId(null);
+                            onDelete(snap.id);
+                          } else {
+                            setConfirmId(snap.id);
+                            window.setTimeout(
+                              () => setConfirmId((prev) => (prev === snap.id ? null : prev)),
+                              3000,
+                            );
+                          }
+                        }}
+                      >
+                        {isConfirming ? t('timeline.deleteConfirm') : '×'}
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>
                   {formatDateTime(snap.created_at, locale)}
@@ -90,7 +134,7 @@ export const SnapshotTimeline: React.FC<SnapshotTimelineProps> = ({
                   {t('timeline.filesCount', { count: snap.stats.total_files })} ·{' '}
                   {formatBytes(snap.stats.total_bytes)}
                 </div>
-              </button>
+              </div>
             );
           })}
         </div>

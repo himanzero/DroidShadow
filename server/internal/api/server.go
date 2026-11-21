@@ -111,6 +111,7 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 	mux.HandleFunc("POST /api/v1/vault/unlock", s.handleVaultUnlock)
 	mux.HandleFunc("POST /api/v1/vault/lock", s.handleVaultLock)
 	mux.HandleFunc("DELETE /api/v1/vault/recent", s.handleVaultRecentRemove)
+	mux.HandleFunc("POST /api/v1/vault/gc", s.handleVaultGC)
 	mux.HandleFunc("POST /api/v1/sessions/start", s.handleSessionStart)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/manifest", s.handleSessionManifest)
 	mux.HandleFunc("POST /api/v1/chunks/exists", s.handleChunksExists)
@@ -120,6 +121,7 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 	mux.HandleFunc("POST /api/v1/sessions/{id}/commit", s.handleSessionCommit)
 	mux.HandleFunc("GET /api/v1/snapshots", s.handleSnapshotsList)
 	mux.HandleFunc("GET /api/v1/snapshots/{id}", s.handleSnapshotGet)
+	mux.HandleFunc("DELETE /api/v1/snapshots/{id}", s.handleSnapshotDelete)
 	mux.HandleFunc("GET /api/v1/snapshots/{id}/file", s.handleSnapshotFileGet)
 	mux.HandleFunc("GET /api/v1/snapshots/{id}/structured/{kind}", s.handleSnapshotStructuredGet)
 	mux.HandleFunc("GET /api/v1/adb/devices", s.handleADBDevices)
@@ -797,6 +799,58 @@ func (s *Server) handleSnapshotGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) handleSnapshotDelete(w http.ResponseWriter, r *http.Request) {
+	if s.isADBBackupRunning() {
+		writeCodeError(w, http.StatusConflict, "cannot delete snapshot while an ADB backup is running", "backup_running")
+		return
+	}
+	active := s.requireRepo(w)
+	if active == nil {
+		return
+	}
+
+	id := r.PathValue("id")
+	if err := active.DeleteSnapshot(id); err != nil {
+		if errors.Is(err, repo.ErrSnapshotNotFound) {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.publishEvent("snapshot_committed", map[string]any{"deleted": id})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": id})
+}
+
+func (s *Server) handleVaultGC(w http.ResponseWriter, r *http.Request) {
+	if s.isADBBackupRunning() {
+		writeCodeError(w, http.StatusConflict, "cannot run garbage collection while an ADB backup is running", "backup_running")
+		return
+	}
+	active := s.requireRepo(w)
+	if active == nil {
+		return
+	}
+
+	var req repo.GCOptions
+	if r.Body != nil {
+		if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+			writeDecodeError(w, err)
+			return
+		}
+	}
+
+	report, err := active.GC(req)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !req.DryRun {
+		s.publishEvent("snapshot_committed", map[string]any{"gc": true})
+	}
+	writeJSON(w, http.StatusOK, report)
 }
 
 func (s *Server) handleSnapshotFileGet(w http.ResponseWriter, r *http.Request) {

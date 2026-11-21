@@ -87,7 +87,9 @@
 | `GET /api/v1/vault/status` & `inspect` | Desktop vault state, recent vaults, path inspection | Implemented |
 | `POST /api/v1/vault/{init,unlock,lock}` | Initialize, unlock, or lock the encrypted vault | Implemented |
 | `DELETE /api/v1/vault/recent` | Remove a path from the `recent_repos` list without deleting disk files | Implemented |
+| `POST /api/v1/vault/gc` | Prune snapshots (`keep_last`) and compact unreferenced pack chunks (`dry_run` optional) | Implemented |
 | `GET /api/v1/snapshots` & `/{id}` | List snapshots or fetch snapshot manifest | Implemented |
+| `DELETE /api/v1/snapshots/{id}` | Delete a snapshot manifest by ID | Implemented |
 | `GET /api/v1/snapshots/{id}/file` | Decrypt & stream file (`?inline=1` or `?download=1`) | Implemented |
 | `GET /api/v1/snapshots/{id}/structured/{kind}` | Decrypt & stream structured JSON dataset | Implemented |
 | `GET /api/v1/adb/devices` | List attached USB / Wireless ADB devices with model info | Implemented |

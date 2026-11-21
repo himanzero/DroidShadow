@@ -23,6 +23,7 @@ import { VaultStage } from './components/VaultStage';
 import { LOCALE_OPTIONS, type Locale, useI18n } from './i18n';
 import {
   APIError,
+  deleteSnapshot,
   fetchADBBackupStatus,
   fetchADBDevices,
   fetchHealth,
@@ -425,6 +426,16 @@ export const App: React.FC = () => {
               snapshots={snapshots}
               selectedId={selectedSnapshot?.id ?? null}
               onSelect={setSelectedSnapshotId}
+              disabled={adbBackup.state === 'running'}
+              onDelete={(id) => {
+                void deleteSnapshot(id)
+                  .then(() => refreshAll())
+                  .catch((err: unknown) => {
+                    if (err instanceof UnauthorizedError) {
+                      setAuthNeeded(true);
+                    }
+                  });
+              }}
             />
 
             <EditorialCard stagger={3} tilt={false}>
@@ -484,6 +495,8 @@ export const App: React.FC = () => {
                     health={health}
                     adbDevices={adbDevices}
                     snapshot={selectedSnapshot}
+                    backupRunning={adbBackup.state === 'running'}
+                    onGCComplete={() => void refreshAll()}
                   />
                 )}
               </div>

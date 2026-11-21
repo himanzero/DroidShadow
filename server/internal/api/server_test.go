@@ -531,3 +531,43 @@ func TestStructuredOnlySessionMergesIntoLatestSnapshot(t *testing.T) {
 		t.Fatalf("sms mismatch: %q", string(gotSms))
 	}
 }
+
+func TestSnapshotDeleteAndVaultGC(t *testing.T) {
+	r := openTestRepo(t)
+	srv := NewServer(r, "")
+	defer srv.Close()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	client := ts.Client()
+
+	payload1 := bytes.Repeat([]byte("snap1-only-"), 600)
+	res1, err := r.PutStream(bytes.NewReader(payload1))
+	if err != nil {
+		t.Fatalf("PutStream 1 failed: %v", err)
+	}
+	snap1 := &repo.Snapshot{
+		ID:       "20261121T090000Z-1111aaaa",
+		DeviceID: "dev1",
+		Source:   "adb",
+		Files:    []repo.FileEntry{{Path: "a.bin", Size: res1.TotalBytes, Chunks: res1.Chunks, ContentHash: res1.ContentHash}},
+	}
+	if err := r.WriteSnapshot(snap1); err != nil {
+		t.Fatalf("WriteSnapshot 1 failed: %v", err)
+	}
+
+	// DELETE /api/v1/snapshots/{id}
+	var delResp map[string]any
+	doJSONReq(t, client, http.MethodDelete, ts.URL+"/api/v1/snapshots/"+snap1.ID, "", nil, http.StatusOK, &delResp)
+	if ok, _ := delResp["ok"].(bool); !ok {
+		t.Fatalf("expected ok=true on delete, got %+v", delResp)
+	}
+
+	// POST /api/v1/vault/gc
+	var gcRep repo.GCReport
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/vault/gc", "", map[string]any{
+		"keep_last": 0,
+	}, http.StatusOK, &gcRep)
+	if gcRep.RemovedChunks == 0 || gcRep.RemovedPacks == 0 {
+		t.Fatalf("expected unreferenced chunks and packs removed, got %+v", gcRep)
+	}
+}

@@ -155,6 +155,9 @@ export DRIODSHADOW_PASSWORD="your-strong-passphrase"
 
 # 8. Restore the latest snapshot to a target directory
 ./bin/driodshadow restore --repo ~/Backups/FindX6Pro.shadowrepo --snapshot latest --dest ~/RestoredPhone
+
+# 9. Prune older snapshots and compact unreferenced pack chunks
+./bin/driodshadow gc --repo ~/Backups/FindX6Pro.shadowrepo --keep-last 5
 ```
 
 **Windows (PowerShell):**

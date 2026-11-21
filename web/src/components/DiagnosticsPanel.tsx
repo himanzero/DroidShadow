@@ -1,6 +1,12 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useI18n } from '../i18n';
-import type { ADBDevicesResponse, HealthResponse, Snapshot } from '../lib/api';
+import {
+  runVaultGC,
+  type ADBDevicesResponse,
+  type GCReport,
+  type HealthResponse,
+  type Snapshot,
+} from '../lib/api';
 import { formatBytes, shortHash } from '../lib/format';
 import { EditorialCard } from './EditorialCard';
 import { LiquidDot } from './LiquidDot';
@@ -9,14 +15,36 @@ interface DiagnosticsPanelProps {
   health: HealthResponse | null;
   adbDevices: ADBDevicesResponse | null;
   snapshot: Snapshot | null;
+  backupRunning?: boolean;
+  onGCComplete?: () => void;
 }
 
 export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
   health,
   adbDevices,
   snapshot,
+  backupRunning = false,
+  onGCComplete,
 }) => {
   const { t } = useI18n();
+  const [keepLast, setKeepLast] = useState<number>(0);
+  const [runningGC, setRunningGC] = useState(false);
+  const [gcReport, setGcReport] = useState<GCReport | null>(null);
+  const [gcError, setGcError] = useState<string | null>(null);
+
+  const handleRunGC = async () => {
+    setRunningGC(true);
+    setGcError(null);
+    try {
+      const rep = await runVaultGC({ keep_last: keepLast });
+      setGcReport(rep);
+      onGCComplete?.();
+    } catch (err) {
+      setGcError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRunningGC(false);
+    }
+  };
 
   return (
     <div className="diag-grid">
@@ -121,6 +149,54 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
           </div>
         </EditorialCard>
       )}
+
+      <EditorialCard stagger={4} tilt={false}>
+        <div className="kicker">{t('diag.gcTitle')}</div>
+        <div className="kv-list">
+          <div className="kv-row">
+            <span style={{ color: 'var(--fg-muted)' }}>{t('diag.gcKeepLabel')}</span>
+            <select
+              className="editorial-btn"
+              value={keepLast}
+              disabled={runningGC || backupRunning}
+              onChange={(e) => setKeepLast(Number(e.target.value))}
+              style={{ fontSize: 12, paddingInline: 8 }}
+            >
+              <option value={0}>{t('diag.gcKeepAll')}</option>
+              <option value={3}>{t('diag.gcKeepN', { n: 3 })}</option>
+              <option value={5}>{t('diag.gcKeepN', { n: 5 })}</option>
+              <option value={10}>{t('diag.gcKeepN', { n: 10 })}</option>
+            </select>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
+            <button
+              type="button"
+              className="editorial-btn editorial-btn-primary"
+              disabled={runningGC || backupRunning}
+              onClick={() => void handleRunGC()}
+            >
+              {runningGC ? t('diag.gcRunningBtn') : t('diag.gcRunBtn')}
+            </button>
+          </div>
+          {gcReport && (
+            <div className="alert-banner alert-ok" style={{ marginTop: 6, fontSize: 12 }}>
+              <span>
+                {t('diag.gcResult', {
+                  bytes: formatBytes(gcReport.reclaimed_bytes),
+                  chunks: gcReport.removed_chunks,
+                  packs: gcReport.removed_packs,
+                  compacted: gcReport.compacted_packs,
+                })}
+              </span>
+            </div>
+          )}
+          {gcError && (
+            <div className="alert-banner alert-err" style={{ marginTop: 6, fontSize: 12 }}>
+              <span>{gcError}</span>
+            </div>
+          )}
+        </div>
+      </EditorialCard>
     </div>
   );
 };

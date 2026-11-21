@@ -34,7 +34,7 @@
   - **Chunking**: Deterministic Gear-table **FastCDC** (Min `512 KiB`, Avg `1 MiB`, Max `4 MiB`) with **BLAKE3** content hashing.
   - **Compression & Encryption**: Conditional **Zstd** compression followed by **AES-256-GCM** authenticated encryption with AAD binding. The master key is wrapped with **Argon2id** derived from the user's passphrase (never persisted to disk).
   - **Pack Layout**: Appends encrypted chunks into self-describing 64 MiB `"DSCK"` pack files indexed via an append-only NDJSON index.
-  - **Snapshots & Restore**: Writes immutable encrypted snapshot manifests (`Snapshot`) and supports full traversal-safe restoration (`repo.RestoreSnapshot` / `driodshadow restore`).
+  - **Snapshots, Restore & GC**: Writes immutable encrypted snapshot manifests (`Snapshot`), supports full traversal-safe restoration (`repo.RestoreSnapshot` / `driodshadow restore`), snapshot deletion/pruning (`DeleteSnapshot` / `PruneSnapshots`), and mark-and-sweep pack compaction (`repo.GC` / `driodshadow gc`) with atomic NDJSON index rewriting.
 - **USB & Wireless ADB Transport (`internal/adb`)**:
   - **Zero-Temp-Disk Pull**: Scans `/sdcard/.` (symlink-safe Toybox `find -exec stat`) and streams changed files directly via `adb exec-out cat` into the FastCDC/crypto pipeline.
   - **Stable Hardware-Serial Baseline**: Resolves `ro.serialno` / `ro.boot.serialno` (with mDNS serial fallback) as the snapshot `DeviceID`, ensuring incremental baselines remain intact when switching between USB and Wi-Fi ADB or across dynamic wireless ports.
@@ -96,4 +96,4 @@ Desktop UI preferences (last & recent vault paths — **never** passphrases) are
 - [ ] **Android Companion Background Sync & mTLS**: Add `WorkManager` periodic sync (Wi-Fi SSID + charging constraints), QR-code mDNS server discovery, and mutual TLS (mTLS) certificate pinning.
 - [ ] **Optional Shizuku Extension**: Support privileged non-root access to `Android/data` and `Android/obb` via Shizuku.
 - [ ] **Cross-Platform Tray Wrappers**: Native system tray wrappers for Windows and Linux (matching the macOS Menu Bar experience).
-- [ ] **Vault Garbage Collection / Pruning**: Snapshot retention policies and unreferenced chunk compaction inside `internal/repo`.
+- [x] **Vault Garbage Collection / Pruning**: Snapshot deletion/retention pruning (`keep_last`), mark-and-sweep unreferenced chunk removal, and pack compaction inside `internal/repo`, HTTP API, CLI `gc`, and Web UI Diagnostics.

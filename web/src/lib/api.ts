@@ -294,6 +294,35 @@ export async function fetchSnapshots(): Promise<Snapshot[]> {
   return data.snapshots ?? [];
 }
 
+export async function deleteSnapshot(id: string): Promise<{ ok: boolean; deleted: string }> {
+  return requestJSON<{ ok: boolean; deleted: string }>(
+    `/api/v1/snapshots/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export interface GCReport {
+  pruned_snapshots?: string[];
+  total_snapshots: number;
+  live_chunks: number;
+  removed_chunks: number;
+  removed_packs: number;
+  compacted_packs: number;
+  reclaimed_bytes: number;
+  dry_run: boolean;
+}
+
+export async function runVaultGC(opts?: {
+  keep_last?: number;
+  dry_run?: boolean;
+}): Promise<GCReport> {
+  return requestJSON<GCReport>('/api/v1/vault/gc', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(opts ?? {}),
+  });
+}
+
 export async function fetchSnapshot(id: string): Promise<Snapshot> {
   return requestJSON<Snapshot>(`/api/v1/snapshots/${encodeURIComponent(id)}`);
 }
