@@ -378,6 +378,122 @@ export async function fetchADBBackupStatus(): Promise<ADBBackupState> {
   return requestJSON<ADBBackupState>('/api/v1/adb/backup/status');
 }
 
+export async function syncCompanion(
+  serial?: string,
+): Promise<{ ok: boolean; serial: string; reversed_port: number; reverse_ok: boolean }> {
+  return requestJSON('/api/v1/adb/sync-companion', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(serial ? { serial } : {}),
+  });
+}
+
+export interface SSEHandlers {
+  onADBBackup?: (state: ADBBackupState) => void;
+  onADBDevices?: (devices: ADBDevicesResponse) => void;
+  onSnapshotCommitted?: (snapshot: Snapshot) => void;
+  onUnauthorized?: () => void;
+}
+
+export function subscribeEvents(handlers: SSEHandlers): () => void {
+  let stopped = false;
+  let controller: AbortController | null = null;
+  let retryDelay = 1000;
+
+  const dispatchFrame = (eventName: string, dataLines: string[]) => {
+    if (!dataLines.length) {
+      return;
+    }
+    const raw = dataLines.join('\n');
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (eventName === 'adb_backup') {
+        handlers.onADBBackup?.(parsed as ADBBackupState);
+      } else if (eventName === 'adb_devices') {
+        handlers.onADBDevices?.(parsed as ADBDevicesResponse);
+      } else if (eventName === 'snapshot_committed') {
+        handlers.onSnapshotCommitted?.(parsed as Snapshot);
+      }
+    } catch {
+      // Ignore malformed SSE JSON frames.
+    }
+  };
+
+  const connect = async () => {
+    while (!stopped) {
+      controller = new AbortController();
+      try {
+        const headers = new Headers({ Accept: 'text/event-stream' });
+        const token = getStoredToken();
+        if (token) {
+          headers.set('Authorization', `Bearer ${token}`);
+        }
+        const resp = await fetch('/api/v1/events', {
+          headers,
+          signal: controller.signal,
+        });
+        if (resp.status === 401) {
+          handlers.onUnauthorized?.();
+          return;
+        }
+        if (!resp.ok || !resp.body) {
+          throw new Error(`SSE HTTP ${resp.status}`);
+        }
+
+        retryDelay = 1000;
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let eventName = 'message';
+        let dataLines: string[] = [];
+
+        while (!stopped) {
+          const { value, done } = await reader.read();
+          if (done) {
+            break;
+          }
+          buffer += decoder.decode(value, { stream: true });
+          let nlIdx = buffer.indexOf('\n');
+          while (nlIdx !== -1) {
+            const line = buffer.slice(0, nlIdx).replace(/\r$/, '');
+            buffer = buffer.slice(nlIdx + 1);
+            if (line === '') {
+              dispatchFrame(eventName, dataLines);
+              eventName = 'message';
+              dataLines = [];
+            } else if (!line.startsWith(':')) {
+              if (line.startsWith('event:')) {
+                eventName = line.slice(6).trim() || 'message';
+              } else if (line.startsWith('data:')) {
+                dataLines.push(line.slice(5).trimStart());
+              }
+            }
+            nlIdx = buffer.indexOf('\n');
+          }
+        }
+      } catch {
+        if (stopped) {
+          return;
+        }
+      }
+      if (stopped) {
+        return;
+      }
+      await new Promise<void>((resolve) => {
+        window.setTimeout(resolve, retryDelay);
+      });
+      retryDelay = Math.min(retryDelay * 2, 10000);
+    }
+  };
+
+  void connect();
+
+  return () => {
+    stopped = true;
+    controller?.abort();
+  };
+}
+
 export function buildFileURL(
   snapshotId: string,
   filePath: string,

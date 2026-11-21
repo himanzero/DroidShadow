@@ -39,16 +39,16 @@
   - **Zero-Temp-Disk Pull**: Scans `/sdcard/.` (symlink-safe Toybox `find -exec stat`) and streams changed files directly via `adb exec-out cat` into the FastCDC/crypto pipeline.
   - **Stable Hardware-Serial Baseline**: Resolves `ro.serialno` / `ro.boot.serialno` (with mDNS serial fallback) as the snapshot `DeviceID`, ensuring incremental baselines remain intact when switching between USB and Wi-Fi ADB or across dynamic wireless ports.
   - **Device & App Metadata**: Captures hardware properties (including ColorOS `ro.vendor.oplus.market.name`) and installed package metadata without storing redundant APK binaries.
-  - **Wireless Debugging & Companion Provisioning**: Built-in `adb mdns services` discovery, `adb pair`, `adb connect`, `adb disconnect`, and one-click companion APK install + `adb reverse` tunnel provisioning with strict host/port and flag-injection validation.
+  - **Wireless Debugging & Companion Provisioning**: Built-in `adb mdns services` discovery, `adb pair`, `adb connect`, `adb disconnect`, one-click companion APK install + `adb reverse` tunnel provisioning, and `ACTION_SYNC_NOW` companion sync triggering with strict host/port and flag-injection validation.
 - **HTTP v1 API & Desktop Launcher (`internal/api`, `internal/launcher`, `cmd/driodshadow`)**:
-  - Zero-argument desktop launch with single-instance detection, port fallback (`+1..+20`), auto-browser opening, dynamic vault lifecycle (`/api/v1/vault/{init,unlock,lock,recent}`), and opt-in graceful shutdown (`POST /api/v1/system/shutdown`).
+  - Zero-argument desktop launch with single-instance detection, port fallback (`+1..+20`), auto-browser opening, dynamic vault lifecycle (`/api/v1/vault/{init,unlock,lock,recent}`), Server-Sent Events (`GET /api/v1/events`), and opt-in graceful shutdown (`POST /api/v1/system/shutdown`).
 
 ### 3.2 Embedded Web UI (`web/`) — `[Implemented]`
 
 - Built with **React 19 + TypeScript 5 + Vite 6**, embedded into `server/internal/webui/dist` via `go:embed`.
 - **Prism Dopamine Design System**: **Prism Pearl** (light) and **Prism Twilight** (dark) themes with Circular Iris `startViewTransition` switching, staggered Bento cards, and 8-locale internationalization (`en`, `zh-Hans`, `zh-HK`, `zh-TW`, `ja`, `ko`, `fr`, `es`) with browser-language auto-detection defaulting to English (`en`).
 - **Core Views**:
-  - **Vault Gate & Stage**: Create/unlock vaults, manage/remove Recent Vaults shortcuts without deleting disk files, live USB/Wi-Fi ADB status polling, one-click Companion App install, real-time backup progress bar, clickable scan warnings modal, and interactive **Developer Mode / USB Debugging & Wi-Fi ADB Pairing Modal** (with mDNS auto-discovery).
+  - **Vault Gate & Stage**: Create/unlock vaults, manage/remove Recent Vaults shortcuts without deleting disk files, live SSE-driven USB/Wi-Fi ADB status & backup progress, one-click Companion App install & personal-data sync trigger, clickable scan warnings modal, and interactive **Developer Mode / USB Debugging & Wi-Fi ADB Pairing Modal** (with mDNS auto-discovery).
   - **Time Machine & File Explorer**: Snapshot ribbon, directory tree browsing, search/type filters, and `<dialog>` inline decrypted preview (images, video, audio, PDF, text).
   - **Apps & Device / Personal Datasets Viewer**: Searchable views for `installed_apps`, `device_info`, `contacts`, `sms`, `call_logs`, and `calendar`.
 

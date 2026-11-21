@@ -32,6 +32,7 @@ import {
   setStoredToken,
   shutdownServer,
   startADBBackup,
+  subscribeEvents,
   type ADBBackupState,
   type ADBDevicesResponse,
   type HealthResponse,
@@ -130,49 +131,30 @@ export const App: React.FC = () => {
     void refreshAll();
   }, [refreshAll]);
 
-  // Poll live ADB backup progress while a job is running.
+  // Subscribe to Server-Sent Events for live backup progress, device hotplug, and new snapshots.
   useEffect(() => {
-    if (serverStopped || adbBackup.state !== 'running') {
+    if (serverStopped || authNeeded) {
       return;
     }
-    const timer = window.setInterval(async () => {
-      try {
-        const next = await fetchADBBackupStatus();
+    return subscribeEvents({
+      onADBBackup: (next) => {
         setAdbBackup(next);
-        if (next.state === 'succeeded') {
-          await refreshAll();
-          if (next.snapshot?.id) {
-            setSelectedSnapshotId(next.snapshot.id);
-          }
-        }
-      } catch (err) {
-        if (err instanceof UnauthorizedError) {
-          setAuthNeeded(true);
-        }
-      }
-    }, 450);
-    return () => window.clearInterval(timer);
-  }, [serverStopped, adbBackup.state, refreshAll]);
-
-  // Gently detect USB ADB plug-in / disconnect while vault is unlocked and tab is visible.
-  useEffect(() => {
-    if (serverStopped || vaultStatus?.state !== 'unlocked' || adbBackup.state === 'running') {
-      return;
-    }
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') {
-        return;
-      }
-      fetchADBDevices()
-        .then((devs) => setAdbDevices(devs))
-        .catch((err: unknown) => {
-          if (err instanceof UnauthorizedError) {
-            setAuthNeeded(true);
+      },
+      onADBDevices: (devs) => {
+        setAdbDevices(devs);
+      },
+      onSnapshotCommitted: (snap) => {
+        void refreshAll().then(() => {
+          if (snap?.id) {
+            setSelectedSnapshotId(snap.id);
           }
         });
-    }, 4000);
-    return () => window.clearInterval(timer);
-  }, [serverStopped, vaultStatus?.state, adbBackup.state]);
+      },
+      onUnauthorized: () => {
+        setAuthNeeded(true);
+      },
+    });
+  }, [serverStopped, authNeeded, refreshAll]);
 
   // Sync native top-layer <dialog> for graceful quit confirmation.
   useEffect(() => {

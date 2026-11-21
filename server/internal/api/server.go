@@ -72,6 +72,10 @@ type Server struct {
 	adbState  ADBBackupState
 	adbCancel context.CancelFunc
 	adbWG     sync.WaitGroup
+
+	hub     *sseHub
+	sseStop chan struct{}
+	sseWG   sync.WaitGroup
 }
 
 // NewServer constructs an API Server backed by r. If authToken is non-empty,
@@ -86,6 +90,8 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 		sessions:  NewSessionManager(),
 		authToken: authToken,
 		adbState:  ADBBackupState{State: "idle"},
+		hub:       newSSEHub(),
+		sseStop:   make(chan struct{}),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -98,6 +104,7 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
+	mux.HandleFunc("GET /api/v1/events", s.handleEventsSSE)
 	mux.HandleFunc("GET /api/v1/vault/status", s.handleVaultStatus)
 	mux.HandleFunc("GET /api/v1/vault/inspect", s.handleVaultInspect)
 	mux.HandleFunc("POST /api/v1/vault/init", s.handleVaultInit)
@@ -121,16 +128,30 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 	mux.HandleFunc("POST /api/v1/adb/connect", s.handleADBConnect)
 	mux.HandleFunc("POST /api/v1/adb/disconnect", s.handleADBDisconnect)
 	mux.HandleFunc("POST /api/v1/adb/install-companion", s.handleADBInstallCompanion)
+	mux.HandleFunc("POST /api/v1/adb/sync-companion", s.handleADBSyncCompanion)
 	mux.HandleFunc("POST /api/v1/adb/backup", s.handleADBBackupStart)
 	mux.HandleFunc("GET /api/v1/adb/backup/status", s.handleADBBackupStatus)
 	mux.HandleFunc("POST /api/v1/system/shutdown", s.handleSystemShutdown)
 
 	s.handler = s.withAuth(mux)
+	s.startADBDeviceWatcher()
 	return s
 }
 
 // Close cancels any active background ADB job, waits for completion, and closes owned repositories.
 func (s *Server) Close() {
+	if s.sseStop != nil {
+		select {
+		case <-s.sseStop:
+		default:
+			close(s.sseStop)
+		}
+	}
+	if s.hub != nil {
+		s.hub.closeAll()
+	}
+	s.sseWG.Wait()
+
 	s.adbMu.Lock()
 	cancel := s.adbCancel
 	s.adbMu.Unlock()
@@ -283,7 +304,9 @@ func (s *Server) isADBBackupRunning() bool {
 func (s *Server) resetADBState() {
 	s.adbMu.Lock()
 	s.adbState = ADBBackupState{State: "idle"}
+	cp := copyADBState(s.adbState)
 	s.adbMu.Unlock()
+	s.publishEvent("adb_backup", cp)
 }
 
 func (s *Server) handleVaultInit(w http.ResponseWriter, r *http.Request) {
@@ -738,6 +761,7 @@ func (s *Server) handleSessionCommit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.publishEvent("snapshot_committed", snap)
 	writeJSON(w, http.StatusOK, snap)
 }
 

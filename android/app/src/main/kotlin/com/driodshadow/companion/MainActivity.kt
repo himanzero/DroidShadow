@@ -1,11 +1,15 @@
 package com.driodshadow.companion
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,22 +65,58 @@ import com.driodshadow.companion.ui.theme.PrismEmerald
 import com.driodshadow.companion.ui.theme.PrismViolet
 
 class MainActivity : ComponentActivity() {
+    data class RemoteSyncRequest(val seq: Int, val port: Int, val token: String?)
+
+    private val remoteSyncReq = mutableStateOf<RemoteSyncRequest?>(null)
+    private var syncSeq = 0
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        captureSyncIntent(intent)
         setContent {
             DriodShadowTheme {
-                DriodShadowCompanionScreen()
+                DriodShadowCompanionScreen(remoteSyncRequest = remoteSyncReq.value)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureSyncIntent(intent)
+    }
+
+    private fun captureSyncIntent(intent: Intent?) {
+        if (intent == null) return
+        val isSyncAction = intent.action == "com.driodshadow.companion.ACTION_SYNC_NOW"
+        val autoSync = intent.getBooleanExtra("auto_sync", false)
+        if (!isSyncAction && !autoSync) return
+
+        val port = intent.getIntExtra("server_port", 0)
+        val token = intent.getStringExtra("token")
+        syncSeq += 1
+        remoteSyncReq.value = RemoteSyncRequest(seq = syncSeq, port = port, token = token)
     }
 }
 
 @Composable
-fun DriodShadowCompanionScreen(vm: MainViewModel = viewModel()) {
+fun DriodShadowCompanionScreen(
+    vm: MainViewModel = viewModel(),
+    remoteSyncRequest: Any? = null,
+) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val view = LocalView.current
     val haptics = remember(view) { HapticEngine(view) }
+    val lastHandledSeq = remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(remoteSyncRequest) {
+        val req = remoteSyncRequest as? MainActivity.RemoteSyncRequest ?: return@LaunchedEffect
+        if (req.seq > lastHandledSeq.intValue) {
+            lastHandledSeq.intValue = req.seq
+            vm.handleRemoteSyncIntent(req.port, req.token)
+        }
+    }
 
     val permLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),

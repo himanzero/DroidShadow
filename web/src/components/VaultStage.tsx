@@ -1,10 +1,10 @@
 import React, { useCallback, useState } from 'react';
-import { useI18n } from '../i18n';
+import { type TranslationKey, useI18n } from '../i18n';
 import type { ADBBackupState, ADBDevicesResponse, Snapshot } from '../lib/api';
-import { installCompanionAPK } from '../lib/api';
+import { APIError, installCompanionAPK, syncCompanion } from '../lib/api';
 import { formatBytes, formatRelativeTime } from '../lib/format';
 import { EditorialCard } from './EditorialCard';
-import { ShieldVaultIcon, SmartphoneIcon, UsbIcon, WifiIcon } from './Icons';
+import { RefreshIcon, ShieldVaultIcon, SmartphoneIcon, UsbIcon, WifiIcon } from './Icons';
 import { LiquidDot, type DotTone } from './LiquidDot';
 import { SetupGuideModal, type GuideTab } from './SetupGuideModal';
 import { WarningsModal } from './WarningsModal';
@@ -30,7 +30,12 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   const [guideTab, setGuideTab] = useState<GuideTab>('coloros');
   const [warningsOpen, setWarningsOpen] = useState(false);
   const [installingApk, setInstallingApk] = useState(false);
-  const [apkBanner, setApkBanner] = useState<{ ok: boolean; text: string } | null>(null);
+  const [syncingCompanion, setSyncingCompanion] = useState(false);
+  const [apkBanner, setApkBanner] = useState<{
+    ok: boolean;
+    key: TranslationKey;
+    vars?: Record<string, string | number>;
+  } | null>(null);
 
   const isRunning = adbBackup.state === 'running';
   const readyDevice = adbDevices?.devices.find((d) => d.state === 'device') ?? null;
@@ -64,27 +69,59 @@ export const VaultStage: React.FC<VaultStageProps> = ({
       const resp = await installCompanionAPK(readyDevice.serial);
       setApkBanner({
         ok: true,
-        text: resp.reverse_ok
-          ? t('stage.installCompanionSuccess', {
-              serial: resp.serial,
-              port: resp.reversed_port,
-            })
-          : t('stage.installCompanionSuccessNoRev', {
-              serial: resp.serial,
-              port: resp.reversed_port,
-            }),
+        key: resp.reverse_ok ? 'stage.installCompanionSuccess' : 'stage.installCompanionSuccessNoRev',
+        vars: {
+          serial: resp.serial,
+          port: resp.reversed_port,
+        },
       });
     } catch (err) {
       setApkBanner({
         ok: false,
-        text: t('stage.installCompanionFailed', {
+        key: 'stage.installCompanionFailed',
+        vars: {
           error: err instanceof Error ? err.message : String(err),
-        }),
+        },
       });
     } finally {
       setInstallingApk(false);
     }
-  }, [readyDevice, t]);
+  }, [readyDevice]);
+
+  const handleSyncCompanion = useCallback(async () => {
+    if (!readyDevice) {
+      return;
+    }
+    setSyncingCompanion(true);
+    setApkBanner(null);
+    try {
+      const resp = await syncCompanion(readyDevice.serial);
+      setApkBanner({
+        ok: true,
+        key: 'stage.syncCompanionSuccess',
+        vars: {
+          serial: resp.serial,
+        },
+      });
+    } catch (err) {
+      if (err instanceof APIError && err.code === 'companion_not_installed') {
+        setApkBanner({
+          ok: false,
+          key: 'stage.syncCompanionNotInstalled',
+        });
+      } else {
+        setApkBanner({
+          ok: false,
+          key: 'stage.syncCompanionFailed',
+          vars: {
+            error: err instanceof Error ? err.message : String(err),
+          },
+        });
+      }
+    } finally {
+      setSyncingCompanion(false);
+    }
+  }, [readyDevice]);
 
   let dotTone: DotTone = 'idle';
   let statusBadge = t('stage.stateEmpty');
@@ -288,7 +325,7 @@ export const VaultStage: React.FC<VaultStageProps> = ({
             className={`alert-banner ${apkBanner.ok ? 'alert-ok' : 'alert-err'}`}
             style={{ marginTop: 12 }}
           >
-            <span>{apkBanner.text}</span>
+            <span>{t(apkBanner.key, apkBanner.vars)}</span>
           </div>
         )}
       </div>
@@ -306,19 +343,34 @@ export const VaultStage: React.FC<VaultStageProps> = ({
               <span>{t('stage.wifiConnectBtn')}</span>
             </button>
             {readyDevice && (
-              <button
-                type="button"
-                className="editorial-btn"
-                disabled={isRunning || installingApk}
-                onClick={() => void handleInstallCompanion()}
-              >
-                <SmartphoneIcon size={14} />
-                <span>
-                  {installingApk
-                    ? t('stage.installingCompanionBtn')
-                    : t('stage.installCompanionBtn')}
-                </span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="editorial-btn"
+                  disabled={isRunning || installingApk || syncingCompanion}
+                  onClick={() => void handleInstallCompanion()}
+                >
+                  <SmartphoneIcon size={14} />
+                  <span>
+                    {installingApk
+                      ? t('stage.installingCompanionBtn')
+                      : t('stage.installCompanionBtn')}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="editorial-btn"
+                  disabled={isRunning || installingApk || syncingCompanion}
+                  onClick={() => void handleSyncCompanion()}
+                >
+                  <RefreshIcon size={14} />
+                  <span>
+                    {syncingCompanion
+                      ? t('stage.syncingCompanionBtn')
+                      : t('stage.syncCompanionBtn')}
+                  </span>
+                </button>
+              </>
             )}
             <button
               type="button"

@@ -765,3 +765,61 @@ func (c *Client) InstallAPK(ctx context.Context, serial, apkPath string) (string
 	}
 	return combined, nil
 }
+
+// IsPackageInstalled reports whether pkg is installed on the target Android device.
+func (c *Client) IsPackageInstalled(ctx context.Context, serial, pkg string) (bool, error) {
+	cleanSerial := strings.TrimSpace(serial)
+	if cleanSerial == "" || strings.HasPrefix(cleanSerial, "-") {
+		return false, errors.New("invalid device serial")
+	}
+	cleanPkg := strings.TrimSpace(pkg)
+	if cleanPkg == "" || strings.HasPrefix(cleanPkg, "-") {
+		return false, errors.New("invalid package name")
+	}
+	stdout, stderr, err := c.runner.Run(ctx, "-s", cleanSerial, "shell", "pm path "+ShellQuote(cleanPkg))
+	out := strings.TrimSpace(string(stdout))
+	if strings.Contains(out, "package:") {
+		return true, nil
+	}
+	if err != nil {
+		// pm path exits non-zero when the package is absent.
+		if out == "" && strings.TrimSpace(string(stderr)) == "" {
+			return false, nil
+		}
+		return false, nil
+	}
+	return false, nil
+}
+
+// TriggerCompanionSync launches the DriodShadow Companion activity with ACTION_SYNC_NOW
+// so it automatically syncs Contacts, SMS, Call Logs, and Calendar over adb reverse.
+func (c *Client) TriggerCompanionSync(ctx context.Context, serial string, port int, token string) error {
+	cleanSerial := strings.TrimSpace(serial)
+	if cleanSerial == "" || strings.HasPrefix(cleanSerial, "-") {
+		return errors.New("invalid device serial")
+	}
+	if port <= 0 || port > 65535 {
+		port = 8765
+	}
+
+	cmd := fmt.Sprintf(
+		"am start -n com.driodshadow.companion/.MainActivity -a com.driodshadow.companion.ACTION_SYNC_NOW --ez auto_sync true --ei server_port %d",
+		port,
+	)
+	if token != "" {
+		cmd += " --es token " + ShellQuote(token)
+	}
+
+	stdout, stderr, err := c.runner.Run(ctx, "-s", cleanSerial, "shell", cmd)
+	combined := combineADBOutput(stdout, stderr)
+	if err != nil {
+		if combined != "" {
+			return fmt.Errorf("adb am start: %s (%w)", combined, err)
+		}
+		return fmt.Errorf("adb am start: %w", err)
+	}
+	if strings.Contains(strings.ToLower(combined), "error:") {
+		return fmt.Errorf("adb am start: %s", combined)
+	}
+	return nil
+}

@@ -46,10 +46,12 @@ type ADBBackupState struct {
 }
 
 type adbBackupStartReq struct {
-	Serial      string `json:"serial"`
-	RemoteRoot  string `json:"remote_root"`
-	IncludeApps *bool  `json:"include_apps"`
-	AllApps     bool   `json:"all_apps"`
+	Serial           string `json:"serial"`
+	RemoteRoot       string `json:"remote_root"`
+	IncludeApps      *bool  `json:"include_apps"`
+	AllApps          bool   `json:"all_apps"`
+	IncludeCompanion *bool  `json:"include_companion"`
+	ReversePort      int    `json:"reverse_port"`
 }
 
 func (s *Server) resolveADBClient() (*adb.Client, error) {
@@ -59,28 +61,23 @@ func (s *Server) resolveADBClient() (*adb.Client, error) {
 	return adb.NewClient("")
 }
 
-func (s *Server) handleADBDevices(w http.ResponseWriter, r *http.Request) {
+func (s *Server) currentADBDevicesPayload(ctx context.Context) map[string]any {
 	client, err := s.resolveADBClient()
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{
+		return map[string]any{
 			"available": false,
 			"error":     err.Error(),
 			"devices":   []ADBDeviceView{},
-		})
-		return
+		}
 	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-	defer cancel()
 
 	rawDevices, err := client.ListDevices(ctx)
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{
+		return map[string]any{
 			"available": true,
 			"error":     err.Error(),
 			"devices":   []ADBDeviceView{},
-		})
-		return
+		}
 	}
 
 	views := make([]ADBDeviceView, 0, len(rawDevices))
@@ -108,10 +105,16 @@ func (s *Server) handleADBDevices(w http.ResponseWriter, r *http.Request) {
 		views = append(views, view)
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	return map[string]any{
 		"available": true,
 		"devices":   views,
-	})
+	}
+}
+
+func (s *Server) handleADBDevices(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	writeJSON(w, http.StatusOK, s.currentADBDevicesPayload(ctx))
 }
 
 func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
@@ -138,6 +141,11 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 	if req.IncludeApps != nil {
 		includeApps = *req.IncludeApps
 	}
+	includeCompanion := true
+	if req.IncludeCompanion != nil {
+		includeCompanion = *req.IncludeCompanion
+	}
+	reversePort := resolveListenPortFromRequest(r, req.ReversePort)
 	remoteRoot := strings.TrimSpace(req.RemoteRoot)
 	if remoteRoot == "" {
 		remoteRoot = "/sdcard"
@@ -163,6 +171,7 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 	initialCopy := copyADBState(s.adbState)
 	s.adbWG.Add(1)
 	s.adbMu.Unlock()
+	s.publishEvent("adb_backup", initialCopy)
 
 	go func() {
 		defer s.adbWG.Done()
@@ -178,6 +187,7 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 			SkipErrors:        true,
 			Progress: func(ev adb.ProgressEvent) {
 				s.adbMu.Lock()
+				var snapshot *ADBBackupState
 				if s.adbState.State == "running" {
 					s.adbState.Phase = ev.Phase
 					s.adbState.Current = ev.Current
@@ -185,10 +195,26 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 					if ev.Path != "" {
 						s.adbState.Path = ev.Path
 					}
+					cp := copyADBState(s.adbState)
+					snapshot = &cp
 				}
 				s.adbMu.Unlock()
+				if snapshot != nil {
+					s.publishEvent("adb_backup", *snapshot)
+				}
 			},
 		})
+
+		if runErr == nil && includeCompanion && res != nil && res.Device.Serial != "" {
+			if installed, instErr := client.IsPackageInstalled(ctx, res.Device.Serial, "com.driodshadow.companion"); instErr == nil && installed {
+				if reversePort > 0 {
+					_ = client.ReversePort(ctx, res.Device.Serial, reversePort, reversePort)
+				}
+				if trigErr := client.TriggerCompanionSync(ctx, res.Device.Serial, reversePort, s.authToken); trigErr != nil {
+					res.Warnings = append(res.Warnings, "companion sync trigger: "+trigErr.Error())
+				}
+			}
+		}
 
 		doneAt := time.Now().UTC()
 		s.adbMu.Lock()
@@ -217,8 +243,14 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		finalCopy := copyADBState(s.adbState)
 		s.adbCancel = nil
 		s.adbMu.Unlock()
+
+		s.publishEvent("adb_backup", finalCopy)
+		if runErr == nil && res != nil && res.Snapshot != nil {
+			s.publishEvent("snapshot_committed", res.Snapshot)
+		}
 	}()
 
 	writeJSON(w, http.StatusAccepted, initialCopy)
@@ -433,6 +465,68 @@ func (s *Server) handleADBInstallCompanion(w http.ResponseWriter, r *http.Reques
 		"reversed_port": reversePort,
 		"reverse_ok":    reverseOK,
 		"output":        out,
+	})
+}
+
+func (s *Server) handleADBSyncCompanion(w http.ResponseWriter, r *http.Request) {
+	if s.requireRepo(w) == nil {
+		return
+	}
+
+	client, err := s.resolveADBClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	var req struct {
+		Serial      string `json:"serial"`
+		ReversePort int    `json:"reverse_port"`
+	}
+	if r.Body != nil {
+		if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+			writeDecodeError(w, err)
+			return
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	dev, err := client.ResolveDevice(ctx, strings.TrimSpace(req.Serial))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	installed, err := client.IsPackageInstalled(ctx, dev.Serial, "com.driodshadow.companion")
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if !installed {
+		writeCodeError(w, http.StatusNotFound, "DriodShadow Companion app is not installed on this device", "companion_not_installed")
+		return
+	}
+
+	reversePort := resolveListenPortFromRequest(r, req.ReversePort)
+	reverseOK := false
+	if reversePort > 0 {
+		if revErr := client.ReversePort(ctx, dev.Serial, reversePort, reversePort); revErr == nil {
+			reverseOK = true
+		}
+	}
+
+	if err := client.TriggerCompanionSync(ctx, dev.Serial, reversePort, s.authToken); err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"ok":            true,
+		"serial":        dev.Serial,
+		"reversed_port": reversePort,
+		"reverse_ok":    reverseOK,
 	})
 }
 

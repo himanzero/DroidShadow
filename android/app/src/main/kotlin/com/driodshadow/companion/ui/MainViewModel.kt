@@ -97,6 +97,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(token = token) }
     }
 
+    fun handleRemoteSyncIntent(serverPort: Int, token: String?) {
+        if (serverPort in 1..65535) {
+            updateServerUrl("http://127.0.0.1:$serverPort")
+        }
+        if (!token.isNullOrEmpty()) {
+            updateToken(token)
+        }
+        val ctx = getApplication<Application>()
+        val refreshed = _uiState.value.categories.map { cat ->
+            val granted = ContextCompat.checkSelfPermission(ctx, cat.permission) == PackageManager.PERMISSION_GRANTED
+            cat.copy(granted = granted)
+        }
+        _uiState.update { it.copy(categories = refreshed) }
+        refreshPermissionsAndCounts()
+
+        val state = _uiState.value
+        if (!state.syncing && state.categories.any { it.granted && it.enabled }) {
+            syncSelected {}
+        }
+    }
+
     fun toggleCategory(kind: DatasetKind, enabled: Boolean) {
         _uiState.update { state ->
             state.copy(

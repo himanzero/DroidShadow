@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"driodshadow/server/internal/adb"
 )
@@ -22,6 +24,8 @@ type stubWiFiRunner struct {
 	disconnectOut string
 	devicesOut    string
 	installOut    string
+	pmPathOut     string
+	amStartOut    string
 }
 
 func (r *stubWiFiRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, error) {
@@ -45,6 +49,15 @@ func (r *stubWiFiRunner) Run(ctx context.Context, args ...string) ([]byte, []byt
 	}
 	if len(args) >= 4 && args[0] == "-s" && args[2] == "reverse" {
 		return []byte("8765"), nil, nil
+	}
+	if len(args) >= 4 && args[0] == "-s" && args[2] == "shell" {
+		cmd := strings.Join(args[3:], " ")
+		if strings.HasPrefix(cmd, "pm path ") {
+			return []byte(r.pmPathOut), nil, nil
+		}
+		if strings.HasPrefix(cmd, "am start ") {
+			return []byte(r.amStartOut), nil, nil
+		}
 	}
 	return nil, nil, nil
 }
@@ -139,5 +152,74 @@ adb-x6-conn	_adb-tls-connect._tcp	192.168.1.50:40222
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"reverse_ok":true`) {
 		t.Fatalf("install-companion expected 200 with reverse_ok, got %d (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+func TestSSEEventsAndCompanionSync(t *testing.T) {
+	tmpRoot := t.TempDir()
+	vm, err := NewVaultManager(filepath.Join(tmpRoot, "app.json"))
+	if err != nil {
+		t.Fatalf("NewVaultManager failed: %v", err)
+	}
+	runner := &stubWiFiRunner{
+		devicesOut: "List of devices attached\nX6SERIAL\tdevice product:x6 model:PGEM10\n",
+		pmPathOut:  "package:/data/app/com.driodshadow.companion/base.apk\n",
+		amStartOut: "Starting: Intent { act=com.driodshadow.companion.ACTION_SYNC_NOW }\n",
+	}
+	srv := NewServerWithOptions(nil, "", WithVaultManager(vm), WithADBClient(adb.NewClientWithRunner(runner)))
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// Unlock a vault first.
+	var st VaultStatus
+	doJSONReq(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/vault/init", "", map[string]string{
+		"repo_path": filepath.Join(tmpRoot, "v.shadowrepo"),
+		"password":  "pw",
+	}, http.StatusOK, &st)
+
+	// Subscribe to SSE /api/v1/events.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/v1/events", nil)
+	if err != nil {
+		t.Fatalf("NewRequest failed: %v", err)
+	}
+	resp, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatalf("SSE GET failed: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
+		t.Fatalf("expected text/event-stream, got %q", ct)
+	}
+
+	scanner := bufio.NewScanner(resp.Body)
+	var seenBackup, seenDevices bool
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "event: adb_backup" {
+			seenBackup = true
+		}
+		if line == "event: adb_devices" {
+			seenDevices = true
+		}
+		if seenBackup && seenDevices {
+			break
+		}
+	}
+	if !seenBackup || !seenDevices {
+		t.Fatalf("expected initial adb_backup and adb_devices SSE events, got backup=%v devices=%v", seenBackup, seenDevices)
+	}
+
+	// Trigger POST /api/v1/adb/sync-companion.
+	var syncResp map[string]any
+	doJSONReq(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/adb/sync-companion", "", map[string]any{
+		"reverse_port": 8765,
+	}, http.StatusAccepted, &syncResp)
+	if ok, _ := syncResp["ok"].(bool); !ok {
+		t.Fatalf("expected sync-companion ok=true, got %+v", syncResp)
 	}
 }

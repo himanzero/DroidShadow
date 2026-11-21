@@ -83,6 +83,7 @@
 | Method & Path | Purpose | Status |
 | :--- | :--- | :--- |
 | `GET /api/v1/health` | Server version, vault state, `can_shutdown`, cipher/chunker config | Implemented |
+| `GET /api/v1/events` | Server-Sent Events (SSE) stream for `adb_backup`, `adb_devices`, and `snapshot_committed` | Implemented |
 | `GET /api/v1/vault/status` & `inspect` | Desktop vault state, recent vaults, path inspection | Implemented |
 | `POST /api/v1/vault/{init,unlock,lock}` | Initialize, unlock, or lock the encrypted vault | Implemented |
 | `DELETE /api/v1/vault/recent` | Remove a path from the `recent_repos` list without deleting disk files | Implemented |
@@ -93,7 +94,8 @@
 | `GET /api/v1/adb/mdns` | Discover LAN Wireless Debugging endpoints via `adb mdns services` | Implemented |
 | `POST /api/v1/adb/{pair,connect,disconnect}` | Pair (`IP:Port` + code), connect, or disconnect Wireless ADB | Implemented |
 | `POST /api/v1/adb/install-companion` | Install bundled companion APK and configure `adb reverse` tunnel | Implemented |
-| `POST /api/v1/adb/backup` & `GET .../status` | Start async ADB incremental backup and poll live progress/warnings | Implemented |
+| `POST /api/v1/adb/sync-companion` | Configure `adb reverse` and launch Companion `ACTION_SYNC_NOW` over ADB | Implemented |
+| `POST /api/v1/adb/backup` & `GET .../status` | Start async ADB incremental backup (auto-triggers Companion sync if installed) | Implemented |
 | `POST /api/v1/system/shutdown` | Opt-in graceful server shutdown (enabled in desktop / `--allow-shutdown`) | Implemented |
 
 ---
@@ -101,5 +103,5 @@
 ## 4. Protocol TODOs
 
 - [ ] **mTLS & QR Pairing**: Add ephemeral pairing token exchange and client certificate issuance for zero-config Wi-Fi companion sync.
-- [ ] **WebSocket / SSE Progress Stream**: Replace 4s/1s polling with Server-Sent Events for ADB backup progress and device hotplug updates.
-- [ ] **Server-Triggered Companion Sync**: Allow the PC Web UI to trigger a companion dataset pull over `adb forward` during a USB backup run.
+- [x] **WebSocket / SSE Progress Stream**: `GET /api/v1/events` streams live `adb_backup` progress, `adb_devices` hotplug updates, and `snapshot_committed` events.
+- [x] **Server-Triggered Companion Sync**: `POST /api/v1/adb/sync-companion` (and `include_companion` on ADB backup) configures `adb reverse` and launches `ACTION_SYNC_NOW`.
