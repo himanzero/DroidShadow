@@ -1,7 +1,17 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { type TranslationKey, useI18n } from '../i18n';
-import type { ADBBackupState, ADBDevicesResponse, Snapshot } from '../lib/api';
-import { APIError, installCompanionAPK, syncCompanion } from '../lib/api';
+import type {
+  ADBBackupState,
+  ADBDevicesResponse,
+  PairedDevicesResponse,
+  Snapshot,
+} from '../lib/api';
+import {
+  APIError,
+  fetchPairedDevices,
+  installCompanionAPK,
+  syncCompanion,
+} from '../lib/api';
 import { formatBytes, formatRelativeTime } from '../lib/format';
 import { EditorialCard } from './EditorialCard';
 import { RefreshIcon, ShieldVaultIcon, SmartphoneIcon, UsbIcon, WifiIcon } from './Icons';
@@ -31,11 +41,31 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   const [warningsOpen, setWarningsOpen] = useState(false);
   const [installingApk, setInstallingApk] = useState(false);
   const [syncingCompanion, setSyncingCompanion] = useState(false);
+  const [pairedInfo, setPairedInfo] = useState<PairedDevicesResponse | null>(null);
   const [apkBanner, setApkBanner] = useState<{
     ok: boolean;
     key: TranslationKey;
     vars?: Record<string, string | number>;
   } | null>(null);
+
+  const loadPairedDevices = useCallback(async () => {
+    try {
+      const info = await fetchPairedDevices();
+      setPairedInfo(info);
+    } catch {
+      // Non-blocking: mTLS status is optional on the stage card.
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPairedDevices();
+  }, [loadPairedDevices, latestSnapshot?.id]);
+
+  useEffect(() => {
+    if (!guideOpen) {
+      void loadPairedDevices();
+    }
+  }, [guideOpen, loadPairedDevices]);
 
   const isRunning = adbBackup.state === 'running';
   const readyDevice = adbDevices?.devices.find((d) => d.state === 'device') ?? null;
@@ -342,15 +372,6 @@ export const VaultStage: React.FC<VaultStageProps> = ({
               <WifiIcon size={14} />
               <span>{t('stage.wifiConnectBtn')}</span>
             </button>
-            <button
-              type="button"
-              className="editorial-btn"
-              disabled={isRunning}
-              onClick={() => openGuideModal('mtls')}
-            >
-              <ShieldVaultIcon size={14} />
-              <span>{t('stage.mtlsPairBtn')}</span>
-            </button>
             {readyDevice && (
               <>
                 <button
@@ -391,6 +412,46 @@ export const VaultStage: React.FC<VaultStageProps> = ({
               <span>{isRunning ? t('stage.backingUp') : t('stage.backupNow')}</span>
             </button>
           </div>
+        </div>
+
+        <div className="vault-wireless-zone">
+          <div className="vault-wireless-info">
+            <div className="vault-wireless-title-row">
+              <LiquidDot
+                tone={pairedInfo && pairedInfo.enabled && pairedInfo.devices.length > 0 ? 'protected' : 'idle'}
+                pulse={Boolean(pairedInfo && pairedInfo.enabled && pairedInfo.devices.length > 0)}
+              />
+              <span>{t('stage.wirelessTitle')}</span>
+              <span className="tag-chip tag-chip-accent">{t('stage.wirelessBadge')}</span>
+              {pairedInfo?.devices.map((dev) => (
+                <span key={dev.device_id} className="tag-chip">
+                  <SmartphoneIcon size={11} />
+                  <span>{dev.device_name?.trim() || dev.device_id}</span>
+                </span>
+              ))}
+            </div>
+            <div className="vault-wireless-desc">
+              {pairedInfo && !pairedInfo.enabled
+                ? t('stage.wirelessDisabled')
+                : pairedInfo && pairedInfo.devices.length > 0
+                  ? t('stage.wirelessPairedDesc', { count: pairedInfo.devices.length })
+                  : t('stage.wirelessUnpairedDesc')}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="editorial-btn"
+            disabled={isRunning}
+            onClick={() => openGuideModal('mtls')}
+          >
+            <ShieldVaultIcon size={14} />
+            <span>
+              {pairedInfo && pairedInfo.devices.length > 0
+                ? t('stage.wirelessManageBtn')
+                : t('stage.wirelessPairBtn')}
+            </span>
+          </button>
         </div>
       </EditorialCard>
 
