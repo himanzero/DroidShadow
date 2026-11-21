@@ -10,7 +10,7 @@
   - Android 11+ **Wireless Debugging (Wi-Fi ADB)** is built directly into the Web UI (**Wi-Fi ADB** button / Connection Guide modal) with LAN mDNS auto-discovery, 6-digit pairing (`adb pair`), and one-click connect (`adb connect`).
 - **FastCDC Content-Defined Chunking & Encrypted Vault**:
   - **FastCDC + BLAKE3** content-addressed deduplication, conditional **Zstd** compression, and **Argon2id + AES-256-GCM** encryption inside self-describing 64 MiB pack files (your passphrase derives the master key in memory and is never written to disk).
-  - Immutable snapshots with timeline browsing, decrypted inline browser preview (images, video, audio, PDF, text), direct file download, snapshot deletion/retention pruning (`gc`), and full snapshot restoration via CLI `restore`.
+  - Immutable snapshots with timeline browsing, decrypted inline browser preview (images, video, audio, PDF, text), direct file download, streaming `.zip` folder/batch export, selective or full-snapshot restoration (to a local PC folder or directly back onto a phone via `adb push` into `/sdcard` with skip/overwrite policies), snapshot deletion/retention pruning (`gc`), and CLI `restore`.
 - **Non-Root Android Companion App (`android/`)**:
   - Lightweight Kotlin + Jetpack Compose app that exports **Contacts** (including title, nickname, addresses, websites, events, and notes), **SMS Messages**, **Call Logs**, and **Calendar Events** after explicit runtime permission grants, syncing them into the same encrypted PC vault over USB (`adb reverse`) or zero-trust LAN **mTLS** (`en` / `zh-Hans`, Prism Dopamine UI, semantic haptics).
   - **QR mTLS Pairing & Background Sync**: Scan the Web UI's `mTLS QR` code to pin the PC's CA SHA-256 fingerprint and issue an X.509 client certificate, then enable `WorkManager` periodic background sync (`6h` / `12h` / `24h`, unmetered Wi-Fi + optional charging constraint).
@@ -22,7 +22,6 @@
 
 ### Planned Roadmap
 
-- Web UI batch / full-snapshot restore & push-back to device (currently available via CLI `restore`)
 - Optional Shizuku integration (`Android/data`, `Android/obb`) and native Windows / Linux system tray wrappers
 
 ## Repository Structure

@@ -108,12 +108,18 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 	ch, unsub := s.hub.subscribe()
 	defer unsub()
 
-	// Send initial ADB backup state and device snapshot immediately.
+	// Send initial ADB backup state, restore state, and device snapshot immediately.
 	s.adbMu.Lock()
 	initialBackup := copyADBState(s.adbState)
 	s.adbMu.Unlock()
 	if raw, err := json.Marshal(initialBackup); err == nil {
 		_, _ = fmt.Fprintf(w, "event: adb_backup\ndata: %s\n\n", raw)
+	}
+	s.restoreMu.Lock()
+	initialRestore := copyRestoreState(s.restoreState)
+	s.restoreMu.Unlock()
+	if raw, err := json.Marshal(initialRestore); err == nil {
+		_, _ = fmt.Fprintf(w, "event: restore_state\ndata: %s\n\n", raw)
 	}
 	if raw, err := json.Marshal(s.currentADBDevicesPayload(r.Context())); err == nil {
 		_, _ = fmt.Fprintf(w, "event: adb_devices\ndata: %s\n\n", raw)

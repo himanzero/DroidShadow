@@ -2,11 +2,16 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useI18n } from '../i18n';
 import {
   buildFileURL,
+  downloadSnapshotZip,
   fetchAuthenticatedBlobURL,
   fetchAuthenticatedText,
   getStoredToken,
+  UnauthorizedError,
+  type ADBDevicesResponse,
   type FileEntry,
+  type RestoreJobState,
   type Snapshot,
+  type StartRestoreReq,
 } from '../lib/api';
 import {
   classifyFileKind,
@@ -24,9 +29,14 @@ import {
   FolderIcon,
   SearchIcon,
 } from './Icons';
+import { RestoreModal } from './RestoreModal';
 
 interface FileExplorerProps {
   snapshot: Snapshot | null;
+  adbDevices: ADBDevicesResponse | null;
+  restoreState: RestoreJobState;
+  onStartRestore: (snapshotId: string, req: StartRestoreReq) => Promise<void>;
+  onCancelRestore: () => Promise<void>;
   onUnauthorized: () => void;
 }
 
@@ -53,11 +63,23 @@ function renderFileIcon(kind: FileKind) {
   }
 }
 
-export const FileExplorer: React.FC<FileExplorerProps> = ({ snapshot, onUnauthorized }) => {
+export const FileExplorer: React.FC<FileExplorerProps> = ({
+  snapshot,
+  adbDevices,
+  restoreState,
+  onStartRestore,
+  onCancelRestore,
+  onUnauthorized,
+}) => {
   const { t, locale } = useI18n();
   const [currentDir, setCurrentDir] = useState('');
   const [search, setSearch] = useState('');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
+  const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
+  const [restoreModalOpen, setRestoreModalOpen] = useState(false);
+  const [restoreTargetPaths, setRestoreTargetPaths] = useState<string[]>([]);
+  const [zipBusy, setZipBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [previewEntry, setPreviewEntry] = useState<FileEntry | null>(null);
   const [previewText, setPreviewText] = useState<string | null>(null);
   const [previewBlobURL, setPreviewBlobURL] = useState<string | null>(null);
@@ -66,10 +88,15 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ snapshot, onUnauthor
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
 
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const selectAllRef = useRef<HTMLInputElement>(null);
 
-  // Reset directory when switching snapshots.
+  // Reset directory and selection when switching snapshots.
   useEffect(() => {
     setCurrentDir('');
+    setSelectedPaths(new Set());
+    setRestoreModalOpen(false);
+    setRestoreTargetPaths([]);
+    setActionError(null);
     setPreviewEntry(null);
   }, [snapshot?.id]);
 
@@ -247,11 +274,87 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ snapshot, onUnauthor
     return { folders: folderList, files: directFiles };
   }, [snapshot, currentDir, isFlatFilter, search, filterMode]);
 
+  const visibleKeys = useMemo(
+    () => [...folders.map((f) => f.fullPath), ...files.map((f) => f.path)],
+    [folders, files],
+  );
+
+  const selectedVisibleCount = useMemo(
+    () => visibleKeys.filter((k) => selectedPaths.has(k)).length,
+    [visibleKeys, selectedPaths],
+  );
+  const allVisibleSelected =
+    visibleKeys.length > 0 && selectedVisibleCount === visibleKeys.length;
+  const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected;
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someVisibleSelected;
+    }
+  }, [someVisibleSelected]);
+
+  const togglePathSelection = useCallback((pathKey: string) => {
+    setSelectedPaths((prev) => {
+      const next = new Set(prev);
+      if (next.has(pathKey)) {
+        next.delete(pathKey);
+      } else {
+        next.add(pathKey);
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleSelectAllVisible = useCallback(() => {
+    setSelectedPaths((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const k of visibleKeys) {
+          next.delete(k);
+        }
+      } else {
+        for (const k of visibleKeys) {
+          next.add(k);
+        }
+      }
+      return next;
+    });
+  }, [allVisibleSelected, visibleKeys]);
+
+  const openRestoreModal = useCallback((paths: string[]) => {
+    setActionError(null);
+    setRestoreTargetPaths(paths);
+    setRestoreModalOpen(true);
+  }, []);
+
+  const handleDownloadZip = useCallback(
+    async (paths: string[]) => {
+      if (!snapshot) {
+        return;
+      }
+      setActionError(null);
+      setZipBusy(true);
+      try {
+        await downloadSnapshotZip(snapshot.id, paths);
+      } catch (err) {
+        if (err instanceof UnauthorizedError) {
+          onUnauthorized();
+          return;
+        }
+        setActionError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setZipBusy(false);
+      }
+    },
+    [snapshot, onUnauthorized],
+  );
+
   if (!snapshot) {
     return <p className="vault-subtitle">{t('files.emptySnapshot')}</p>;
   }
 
   const crumbs = currentDir ? currentDir.split('/') : [];
+  const restoreRunning = restoreState.state === 'running';
 
   return (
     <div>
@@ -268,7 +371,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ snapshot, onUnauthor
           />
         </div>
 
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           {(['all', 'media', 'docs'] as FilterMode[]).map((mode) => {
             const label =
               mode === 'all'
@@ -293,8 +396,67 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ snapshot, onUnauthor
               </button>
             );
           })}
+
+          <button
+            type="button"
+            className="editorial-btn"
+            style={
+              restoreRunning
+                ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' }
+                : undefined
+            }
+            onClick={() => openRestoreModal([])}
+          >
+            {restoreRunning
+              ? t('files.restoreInProgress', {
+                  current: restoreState.current,
+                  total: restoreState.total,
+                })
+              : t('files.restoreSnapshot')}
+          </button>
         </div>
       </div>
+
+      {selectedPaths.size > 0 && (
+        <div className="alert-banner alert-warn" style={{ marginBottom: 12, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span style={{ fontWeight: 600 }}>
+              {t('files.selectedCount', { count: selectedPaths.size })}
+            </span>
+            <button
+              type="button"
+              className="file-action-btn"
+              onClick={() => setSelectedPaths(new Set())}
+            >
+              {t('files.clearSelection')}
+            </button>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="editorial-btn"
+              disabled={zipBusy}
+              onClick={() => void handleDownloadZip(Array.from(selectedPaths))}
+            >
+              <DownloadIcon size={14} />
+              <span>{zipBusy ? t('files.zipping') : t('files.downloadZip')}</span>
+            </button>
+            <button
+              type="button"
+              className="editorial-btn editorial-btn-primary"
+              onClick={() => openRestoreModal(Array.from(selectedPaths))}
+            >
+              {t('files.restoreSelected')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {actionError && (
+        <div className="alert-banner alert-err" style={{ marginBottom: 12 }}>
+          <span>{actionError}</span>
+        </div>
+      )}
 
       {!isFlatFilter && (
         <nav className="breadcrumbs" aria-label="Breadcrumb">
@@ -335,6 +497,15 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ snapshot, onUnauthor
           <table className="file-table">
             <thead>
               <tr>
+                <th style={{ width: 38, paddingRight: 4 }}>
+                  <input
+                    ref={selectAllRef}
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    onChange={toggleSelectAllVisible}
+                    aria-label={t('files.selectAll')}
+                  />
+                </th>
                 <th>{t('files.colName')}</th>
                 <th>{t('files.colSize')}</th>
                 <th>{t('files.colModified')}</th>
@@ -343,30 +514,60 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ snapshot, onUnauthor
               </tr>
             </thead>
             <tbody>
-              {folders.map((folder) => (
-                <tr key={`dir:${folder.fullPath}`}>
-                  <td>
-                    <div className="file-name-cell">
-                      <span style={{ color: 'var(--accent)', display: 'inline-flex' }}>
-                        <FolderIcon size={16} />
-                      </span>
-                      <button
-                        type="button"
-                        className="file-link-btn"
-                        onClick={() => setCurrentDir(folder.fullPath)}
-                      >
-                        {folder.name}/
-                      </button>
-                    </div>
-                  </td>
-                  <td className="font-mono-num" style={{ color: 'var(--fg-muted)' }}>
-                    {t('files.folderCount', { count: folder.count })}
-                  </td>
-                  <td style={{ color: 'var(--fg-subtle)' }}>—</td>
-                  <td style={{ color: 'var(--fg-subtle)' }}>—</td>
-                  <td />
-                </tr>
-              ))}
+              {folders.map((folder) => {
+                const checked = selectedPaths.has(folder.fullPath);
+                return (
+                  <tr key={`dir:${folder.fullPath}`}>
+                    <td style={{ width: 38, paddingRight: 4 }}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => togglePathSelection(folder.fullPath)}
+                        aria-label={folder.fullPath}
+                      />
+                    </td>
+                    <td>
+                      <div className="file-name-cell">
+                        <span style={{ color: 'var(--accent)', display: 'inline-flex' }}>
+                          <FolderIcon size={16} />
+                        </span>
+                        <button
+                          type="button"
+                          className="file-link-btn"
+                          onClick={() => setCurrentDir(folder.fullPath)}
+                        >
+                          {folder.name}/
+                        </button>
+                      </div>
+                    </td>
+                    <td className="font-mono-num" style={{ color: 'var(--fg-muted)' }}>
+                      {t('files.folderCount', { count: folder.count })}
+                    </td>
+                    <td style={{ color: 'var(--fg-subtle)' }}>—</td>
+                    <td style={{ color: 'var(--fg-subtle)' }}>—</td>
+                    <td>
+                      <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                        <button
+                          type="button"
+                          className="file-action-btn"
+                          disabled={zipBusy}
+                          onClick={() => void handleDownloadZip([folder.fullPath])}
+                        >
+                          <DownloadIcon size={13} />
+                          <span>{t('files.downloadZipShort')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="file-action-btn"
+                          onClick={() => openRestoreModal([folder.fullPath])}
+                        >
+                          {t('files.restore')}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
               {files.map((entry) => {
                 const kind = classifyFileKind(entry.path);
                 const displayName = isFlatFilter
@@ -376,8 +577,17 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ snapshot, onUnauthor
                   entry.mtime_ns > 0
                     ? new Date(Math.floor(entry.mtime_ns / 1_000_000)).toISOString()
                     : '';
+                const checked = selectedPaths.has(entry.path);
                 return (
                   <tr key={entry.path}>
+                    <td style={{ width: 38, paddingRight: 4 }}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => togglePathSelection(entry.path)}
+                        aria-label={entry.path}
+                      />
+                    </td>
                     <td>
                       <div className="file-name-cell">
                         <span style={{ color: 'var(--fg-muted)', display: 'inline-flex' }}>
@@ -415,6 +625,13 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ snapshot, onUnauthor
                         >
                           <DownloadIcon size={13} />
                           <span>{t('files.download')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="file-action-btn"
+                          onClick={() => openRestoreModal([entry.path])}
+                        >
+                          {t('files.restore')}
                         </button>
                       </div>
                     </td>
@@ -534,6 +751,17 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ snapshot, onUnauthor
           </>
         )}
       </dialog>
+
+      <RestoreModal
+        open={restoreModalOpen}
+        snapshot={snapshot}
+        paths={restoreTargetPaths}
+        adbDevices={adbDevices}
+        restoreState={restoreState}
+        onClose={() => setRestoreModalOpen(false)}
+        onStartRestore={onStartRestore}
+        onCancelRestore={onCancelRestore}
+      />
     </div>
   );
 };

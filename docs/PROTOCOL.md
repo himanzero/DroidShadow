@@ -86,7 +86,7 @@
 | Method & Path | Purpose | Status |
 | :--- | :--- | :--- |
 | `GET /api/v1/health` | Server version, vault state, `can_shutdown`, cipher/chunker config | Implemented |
-| `GET /api/v1/events` | Server-Sent Events (SSE) stream for `adb_backup`, `adb_devices`, and `snapshot_committed` | Implemented |
+| `GET /api/v1/events` | Server-Sent Events (SSE) stream for `adb_backup`, `restore_state`, `adb_devices`, and `snapshot_committed` | Implemented |
 | `GET /api/v1/vault/status` & `inspect` | Desktop vault state, recent vaults, path inspection | Implemented |
 | `POST /api/v1/vault/{init,unlock,lock}` | Initialize, unlock, or lock the encrypted vault | Implemented |
 | `DELETE /api/v1/vault/recent` | Remove a path from the `recent_repos` list without deleting disk files | Implemented |
@@ -94,6 +94,9 @@
 | `GET /api/v1/snapshots` & `/{id}` | List snapshots or fetch snapshot manifest | Implemented |
 | `DELETE /api/v1/snapshots/{id}` | Delete a snapshot manifest by ID | Implemented |
 | `GET /api/v1/snapshots/{id}/file` | Decrypt & stream file (`?inline=1` or `?download=1`) | Implemented |
+| `POST /api/v1/snapshots/{id}/zip` | Decrypt & stream full snapshot or selected paths/folders as an `application/zip` archive | Implemented |
+| `POST /api/v1/snapshots/{id}/restore` | Start async full or selective restore to a loopback local PC folder (`local`) or attached phone (`adb`, `/sdcard` confined), with `skip`/`overwrite` conflict policy | Implemented |
+| `GET /api/v1/restore/status` & `POST .../cancel` | Poll or cancel the active background restore job (also pushed over SSE `restore_state`) | Implemented |
 | `GET /api/v1/snapshots/{id}/structured/{kind}` | Decrypt & stream structured JSON dataset | Implemented |
 | `GET /api/v1/adb/devices` | List attached USB / Wireless ADB devices with model info | Implemented |
 | `GET /api/v1/adb/mdns` | Discover LAN Wireless Debugging endpoints via `adb mdns services` | Implemented |
@@ -112,5 +115,6 @@
 ## 4. Protocol TODOs
 
 - [x] **mTLS & QR Pairing**: Implemented ephemeral pairing token exchange (`POST /api/v1/pair/{start,exchange}`), CA fingerprint pinning, and X.509 client certificate issuance/revocation.
-- [x] **WebSocket / SSE Progress Stream**: `GET /api/v1/events` streams live `adb_backup` progress, `adb_devices` hotplug updates, and `snapshot_committed` events.
+- [x] **WebSocket / SSE Progress Stream**: `GET /api/v1/events` streams live `adb_backup`, `restore_state`, `adb_devices`, and `snapshot_committed` events.
 - [x] **Server-Triggered Companion Sync**: `POST /api/v1/adb/sync-companion` (and `include_companion` on ADB backup) configures `adb reverse` and launches `ACTION_SYNC_NOW`.
+- [x] **Selective & Full-Snapshot Restore + ZIP Stream**: `POST /api/v1/snapshots/{id}/{restore,zip}` and `GET/POST /api/v1/restore/{status,cancel}` support loopback-confined local extraction and `/sdcard`-confined `adb push` recovery with `skip`/`overwrite` conflict handling and backup/GC concurrency locks (`409`).

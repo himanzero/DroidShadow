@@ -465,8 +465,109 @@ export async function revokePairedDevice(deviceId: string): Promise<{ ok: boolea
   );
 }
 
+export interface RestoreJobState {
+  state: 'idle' | 'running' | 'succeeded' | 'failed' | 'canceled';
+  target?: 'local' | 'adb';
+  snapshot_id?: string;
+  dest_dir?: string;
+  serial?: string;
+  remote_root?: string;
+  conflict?: 'skip' | 'overwrite';
+  current: number;
+  total: number;
+  path?: string;
+  restored_files: number;
+  skipped_files: number;
+  restored_bytes: number;
+  warnings?: string[];
+  started_at?: string;
+  finished_at?: string;
+  error?: string;
+}
+
+export interface StartRestoreReq {
+  target: 'local' | 'adb';
+  dest_dir?: string;
+  serial?: string;
+  remote_root?: string;
+  paths?: string[];
+  conflict?: 'skip' | 'overwrite';
+}
+
+export async function startSnapshotRestore(
+  snapshotId: string,
+  req: StartRestoreReq,
+): Promise<RestoreJobState> {
+  return requestJSON<RestoreJobState>(
+    `/api/v1/snapshots/${encodeURIComponent(snapshotId)}/restore`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+    },
+  );
+}
+
+export async function fetchRestoreStatus(): Promise<RestoreJobState> {
+  return requestJSON<RestoreJobState>('/api/v1/restore/status');
+}
+
+export async function cancelRestore(): Promise<RestoreJobState> {
+  return requestJSON<RestoreJobState>('/api/v1/restore/cancel', {
+    method: 'POST',
+  });
+}
+
+export async function downloadSnapshotZip(
+  snapshotId: string,
+  paths?: string[],
+): Promise<void> {
+  const token = getStoredToken();
+  const headers = new Headers({ 'Content-Type': 'application/json' });
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  const resp = await fetch(
+    `/api/v1/snapshots/${encodeURIComponent(snapshotId)}/zip`,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(paths && paths.length > 0 ? { paths } : {}),
+    },
+  );
+  if (resp.status === 401) {
+    throw new UnauthorizedError();
+  }
+  if (!resp.ok) {
+    let errMsg = `HTTP ${resp.status}`;
+    let errCode: string | undefined;
+    try {
+      const body = (await resp.json()) as { error?: string; code?: string };
+      if (body.error) {
+        errMsg = body.error;
+      }
+      if (body.code) {
+        errCode = body.code;
+      }
+    } catch {
+      // Keep default message.
+    }
+    throw new APIError(errMsg, resp.status, errCode);
+  }
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `driodshadow-${snapshotId.slice(0, 12)}.zip`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export interface SSEHandlers {
   onADBBackup?: (state: ADBBackupState) => void;
+  onRestoreState?: (state: RestoreJobState) => void;
   onADBDevices?: (devices: ADBDevicesResponse) => void;
   onSnapshotCommitted?: (snapshot: Snapshot) => void;
   onUnauthorized?: () => void;
@@ -486,6 +587,8 @@ export function subscribeEvents(handlers: SSEHandlers): () => void {
       const parsed = JSON.parse(raw) as unknown;
       if (eventName === 'adb_backup') {
         handlers.onADBBackup?.(parsed as ADBBackupState);
+      } else if (eventName === 'restore_state') {
+        handlers.onRestoreState?.(parsed as RestoreJobState);
       } else if (eventName === 'adb_devices') {
         handlers.onADBDevices?.(parsed as ADBDevicesResponse);
       } else if (eventName === 'snapshot_committed') {

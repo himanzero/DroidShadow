@@ -23,21 +23,26 @@ import { VaultStage } from './components/VaultStage';
 import { LOCALE_OPTIONS, type Locale, useI18n } from './i18n';
 import {
   APIError,
+  cancelRestore,
   deleteSnapshot,
   fetchADBBackupStatus,
   fetchADBDevices,
   fetchHealth,
+  fetchRestoreStatus,
   fetchSnapshots,
   fetchVaultStatus,
   lockVault,
   setStoredToken,
   shutdownServer,
   startADBBackup,
+  startSnapshotRestore,
   subscribeEvents,
   type ADBBackupState,
   type ADBDevicesResponse,
   type HealthResponse,
+  type RestoreJobState,
   type Snapshot,
+  type StartRestoreReq,
   type VaultStatus,
   UnauthorizedError,
 } from './lib/api';
@@ -53,6 +58,15 @@ const INITIAL_ADB_STATE: ADBBackupState = {
   skipped_files: 0,
 };
 
+const INITIAL_RESTORE_STATE: RestoreJobState = {
+  state: 'idle',
+  current: 0,
+  total: 0,
+  restored_files: 0,
+  skipped_files: 0,
+  restored_bytes: 0,
+};
+
 export const App: React.FC = () => {
   const { t, locale, setLocale } = useI18n();
 
@@ -63,6 +77,7 @@ export const App: React.FC = () => {
   const [selectedSnapshotId, setSelectedSnapshotId] = useState<string | null>(null);
   const [adbDevices, setAdbDevices] = useState<ADBDevicesResponse | null>(null);
   const [adbBackup, setAdbBackup] = useState<ADBBackupState>(INITIAL_ADB_STATE);
+  const [restoreState, setRestoreState] = useState<RestoreJobState>(INITIAL_RESTORE_STATE);
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('files');
   const [authNeeded, setAuthNeeded] = useState(false);
@@ -98,18 +113,21 @@ export const App: React.FC = () => {
         setSelectedSnapshotId(null);
         setAdbDevices(null);
         setAdbBackup(INITIAL_ADB_STATE);
+        setRestoreState(INITIAL_RESTORE_STATE);
         return;
       }
 
-      const [snaps, devs, job] = await Promise.all([
+      const [snaps, devs, job, restoreJob] = await Promise.all([
         fetchSnapshots(),
         fetchADBDevices(),
         fetchADBBackupStatus(),
+        fetchRestoreStatus(),
       ]);
 
       setSnapshots(snaps);
       setAdbDevices(devs);
       setAdbBackup(job);
+      setRestoreState(restoreJob);
 
       setSelectedSnapshotId((prev) => {
         if (prev && snaps.some((s) => s.id === prev)) {
@@ -140,6 +158,9 @@ export const App: React.FC = () => {
     return subscribeEvents({
       onADBBackup: (next) => {
         setAdbBackup(next);
+      },
+      onRestoreState: (next) => {
+        setRestoreState(next);
       },
       onADBDevices: (devs) => {
         setAdbDevices(devs);
@@ -189,6 +210,33 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const handleStartRestore = useCallback(
+    async (snapshotId: string, req: StartRestoreReq) => {
+      try {
+        const started = await startSnapshotRestore(snapshotId, req);
+        setRestoreState(started);
+      } catch (err) {
+        if (err instanceof UnauthorizedError) {
+          setAuthNeeded(true);
+        }
+        throw err;
+      }
+    },
+    [],
+  );
+
+  const handleCancelRestore = useCallback(async () => {
+    try {
+      const canceled = await cancelRestore();
+      setRestoreState(canceled);
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        setAuthNeeded(true);
+      }
+      throw err;
+    }
+  }, []);
+
   const handleLockVault = useCallback(async () => {
     try {
       const next = await lockVault();
@@ -197,6 +245,7 @@ export const App: React.FC = () => {
       setSelectedSnapshotId(null);
       setAdbDevices(null);
       setAdbBackup(INITIAL_ADB_STATE);
+      setRestoreState(INITIAL_RESTORE_STATE);
       setHealth((prev) =>
         prev ? { ...prev, vault_state: next.state, repo_id: undefined, snapshots: 0, chunks: 0 } : prev,
       );
@@ -232,6 +281,8 @@ export const App: React.FC = () => {
       }
       if (err instanceof APIError && err.code === 'backup_running') {
         setQuitError(t('quit.errBackupRunning'));
+      } else if (err instanceof APIError && err.code === 'restore_running') {
+        setQuitError(t('quit.errRestoreRunning'));
       } else {
         setQuitError(err instanceof Error ? err.message : String(err));
       }
@@ -481,6 +532,10 @@ export const App: React.FC = () => {
                 {activeTab === 'files' && (
                   <FileExplorer
                     snapshot={selectedSnapshot}
+                    adbDevices={adbDevices}
+                    restoreState={restoreState}
+                    onStartRestore={handleStartRestore}
+                    onCancelRestore={handleCancelRestore}
                     onUnauthorized={handleUnauthorized}
                   />
                 )}
@@ -495,7 +550,7 @@ export const App: React.FC = () => {
                     health={health}
                     adbDevices={adbDevices}
                     snapshot={selectedSnapshot}
-                    backupRunning={adbBackup.state === 'running'}
+                    backupRunning={adbBackup.state === 'running' || restoreState.state === 'running'}
                     onGCComplete={() => void refreshAll()}
                   />
                 )}

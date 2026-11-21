@@ -823,3 +823,100 @@ func (c *Client) TriggerCompanionSync(ctx context.Context, serial string, port i
 	}
 	return nil
 }
+
+func validateRemoteAbsPath(p string) (string, error) {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" || strings.ContainsRune(trimmed, '\x00') || strings.HasPrefix(trimmed, "-") {
+		return "", fmt.Errorf("invalid remote path %q", p)
+	}
+	if !strings.HasPrefix(trimmed, "/") {
+		return "", fmt.Errorf("remote path must be absolute: %q", p)
+	}
+	for _, seg := range strings.Split(trimmed, "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("unsafe remote path traversal %q", p)
+		}
+	}
+	cleaned := path.Clean(trimmed)
+	if !strings.HasPrefix(cleaned, "/") || cleaned == "/" {
+		return "", fmt.Errorf("unsafe remote path %q", p)
+	}
+	return cleaned, nil
+}
+
+// EnsureRemoteDir creates remoteDir (and any missing parents) on the device via mkdir -p.
+func (c *Client) EnsureRemoteDir(ctx context.Context, serial, remoteDir string) error {
+	cleanSerial := strings.TrimSpace(serial)
+	if cleanSerial == "" || strings.HasPrefix(cleanSerial, "-") {
+		return errors.New("invalid device serial")
+	}
+	cleanDir, err := validateRemoteAbsPath(remoteDir)
+	if err != nil {
+		return err
+	}
+	stdout, stderr, runErr := c.runner.Run(ctx, "-s", cleanSerial, "shell", "mkdir -p "+ShellQuote(cleanDir))
+	if runErr != nil {
+		combined := combineADBOutput(stdout, stderr)
+		if combined != "" {
+			return fmt.Errorf("adb mkdir -p %s: %s (%w)", cleanDir, combined, runErr)
+		}
+		return fmt.Errorf("adb mkdir -p %s: %w", cleanDir, runErr)
+	}
+	return nil
+}
+
+// PushFile pushes localPath onto remotePath using `adb -s <serial> push`.
+func (c *Client) PushFile(ctx context.Context, serial, localPath, remotePath string) error {
+	cleanSerial := strings.TrimSpace(serial)
+	if cleanSerial == "" || strings.HasPrefix(cleanSerial, "-") {
+		return errors.New("invalid device serial")
+	}
+	cleanLocal := strings.TrimSpace(localPath)
+	if cleanLocal == "" || strings.HasPrefix(cleanLocal, "-") {
+		return errors.New("invalid local path")
+	}
+	cleanRemote, err := validateRemoteAbsPath(remotePath)
+	if err != nil {
+		return err
+	}
+
+	stdout, stderr, runErr := c.runner.Run(ctx, "-s", cleanSerial, "push", cleanLocal, cleanRemote)
+	combined := combineADBOutput(stdout, stderr)
+	if runErr != nil {
+		if combined != "" {
+			return fmt.Errorf("adb push: %s (%w)", combined, runErr)
+		}
+		return fmt.Errorf("adb push: %w", runErr)
+	}
+	lower := strings.ToLower(combined)
+	if strings.Contains(lower, "error:") || strings.Contains(lower, "failed to copy") {
+		return fmt.Errorf("adb push: %s", combined)
+	}
+	return nil
+}
+
+// SetRemoteMtime updates the modification timestamp of remotePath on the device using UTC POSIX touch.
+func (c *Client) SetRemoteMtime(ctx context.Context, serial, remotePath string, mtime time.Time) error {
+	cleanSerial := strings.TrimSpace(serial)
+	if cleanSerial == "" || strings.HasPrefix(cleanSerial, "-") {
+		return errors.New("invalid device serial")
+	}
+	cleanRemote, err := validateRemoteAbsPath(remotePath)
+	if err != nil {
+		return err
+	}
+	if mtime.IsZero() || mtime.Unix() <= 0 {
+		return nil
+	}
+	stamp := mtime.UTC().Format("200601021504.05")
+	cmd := fmt.Sprintf("TZ=UTC0 touch -m -t %s %s", stamp, ShellQuote(cleanRemote))
+	stdout, stderr, runErr := c.runner.Run(ctx, "-s", cleanSerial, "shell", cmd)
+	if runErr != nil {
+		combined := combineADBOutput(stdout, stderr)
+		if combined != "" {
+			return fmt.Errorf("adb touch %s: %s (%w)", cleanRemote, combined, runErr)
+		}
+		return fmt.Errorf("adb touch %s: %w", cleanRemote, runErr)
+	}
+	return nil
+}

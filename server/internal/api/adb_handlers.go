@@ -157,6 +157,11 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "an ADB backup job is already running")
 		return
 	}
+	if s.isRestoreRunning() {
+		s.adbMu.Unlock()
+		writeCodeError(w, http.StatusConflict, "cannot start ADB backup while a restore job is running", "restore_running")
+		return
+	}
 
 	now := time.Now().UTC()
 	ctx, cancel := context.WithCancel(context.Background())

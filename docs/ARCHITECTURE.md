@@ -35,9 +35,10 @@
   - **Chunking**: Deterministic Gear-table **FastCDC** (Min `512 KiB`, Avg `1 MiB`, Max `4 MiB`) with **BLAKE3** content hashing.
   - **Compression & Encryption**: Conditional **Zstd** compression followed by **AES-256-GCM** authenticated encryption with AAD binding. The master key is wrapped with **Argon2id** derived from the user's passphrase (never persisted to disk).
   - **Pack Layout**: Appends encrypted chunks into self-describing 64 MiB `"DSCK"` pack files indexed via an append-only NDJSON index.
-  - **Snapshots, Restore & GC**: Writes immutable encrypted snapshot manifests (`Snapshot`), supports full traversal-safe restoration (`repo.RestoreSnapshot` / `driodshadow restore`), snapshot deletion/pruning (`DeleteSnapshot` / `PruneSnapshots`), and mark-and-sweep pack compaction (`repo.GC` / `driodshadow gc`) with atomic NDJSON index rewriting.
+  - **Snapshots, Restore & GC**: Writes immutable encrypted snapshot manifests (`Snapshot`), supports full, selective, and streaming `.zip` restoration (`repo.RestoreSnapshot`, `repo.RestoreWithOptions`, `repo.WriteZipArchive`, `driodshadow restore`) with `"skip"`/`"overwrite"` conflict policies and path-traversal protection, snapshot deletion/pruning (`DeleteSnapshot` / `PruneSnapshots`), and mark-and-sweep pack compaction (`repo.GC` / `driodshadow gc`) with atomic NDJSON index rewriting.
 - **USB & Wireless ADB Transport (`internal/adb`)**:
   - **Zero-Temp-Disk Pull**: Scans `/sdcard/.` (symlink-safe Toybox `find -exec stat`) and streams changed files directly via `adb exec-out cat` into the FastCDC/crypto pipeline.
+  - **ADB Push Restoration (`adb.RestoreToDevice`)**: Restores full snapshots or selected directories/files back onto a connected Android device inside `/sdcard` or `/storage/emulated/0`, with directory creation caching, existing-file `"skip"` scanning, best-effort `mtime` preservation (`os.Chtimes` + `TZ=UTC0 touch -m -t`), temp-file cleanup, and context cancellation.
   - **Stable Hardware-Serial Baseline**: Resolves `ro.serialno` / `ro.boot.serialno` (with mDNS serial fallback) as the snapshot `DeviceID`, ensuring incremental baselines remain intact when switching between USB and Wi-Fi ADB or across dynamic wireless ports.
   - **Device & App Metadata**: Captures hardware properties (including ColorOS `ro.vendor.oplus.market.name`) and installed package metadata without storing redundant APK binaries.
   - **Wireless Debugging & Companion Provisioning**: Built-in `adb mdns services` discovery, `adb pair`, `adb connect`, `adb disconnect`, one-click companion APK install + `adb reverse` tunnel provisioning, and `ACTION_SYNC_NOW` companion sync triggering with strict host/port and flag-injection validation.
@@ -51,7 +52,7 @@
 - **Prism Dopamine Design System**: **Prism Pearl** (light) and **Prism Twilight** (dark) themes with Circular Iris `startViewTransition` switching, staggered Bento cards, and 8-locale internationalization (`en`, `zh-Hans`, `zh-HK`, `zh-TW`, `ja`, `ko`, `fr`, `es`) with browser-language auto-detection defaulting to English (`en`).
 - **Core Views**:
   - **Vault Gate & Stage**: Create/unlock vaults, manage/remove Recent Vaults shortcuts without deleting disk files, live SSE-driven USB/Wi-Fi ADB status & backup progress, one-click Companion App install & personal-data sync trigger, clickable scan warnings modal, and interactive **Developer Mode / USB Debugging, Wi-Fi ADB & mTLS QR Pairing Modal** (with mDNS discovery, QR code rendering, and paired device revocation).
-  - **Time Machine & File Explorer**: Snapshot ribbon, directory tree browsing, search/type filters, and `<dialog>` inline decrypted preview (images, video, audio, PDF, text).
+  - **Time Machine & File Explorer (`FileExplorer.tsx`, `RestoreModal.tsx`)**: Snapshot ribbon, directory tree browsing, search/type filters, `<dialog>` inline decrypted preview (images, video, audio, PDF, text), multi-select folder/file checkboxes, streaming `.zip` archive download, and an async Restore Modal supporting selective or full-snapshot recovery to a local PC folder or attached phone (`adb push` into `/sdcard` with `skip`/`overwrite` conflict policies and live SSE progress).
   - **Apps & Device / Personal Datasets Viewer**: Searchable views for `installed_apps`, `device_info`, `contacts` (with full contact card modal and `.vcf` vCard 3.0 / UTF-8 `.csv` export), `sms`, `call_logs`, and `calendar`.
 
 ### 3.3 Native macOS Menu Bar Host (`macos/`) — `[Implemented]`
@@ -96,7 +97,7 @@ Desktop UI preferences (last & recent vault paths — **never** passphrases) are
 
 ### Pending Backlog / TODOs
 
-- [ ] **Web UI Batch & Full-Snapshot Restore**: Expose `repo.RestoreSnapshot` and selective folder download / `adb push` restore flows in the Web UI.
+- [x] **Web UI Batch & Full-Snapshot Restore**: Expose selective/full snapshot extraction (`repo.RestoreWithOptions`), streaming `.zip` download (`repo.WriteZipArchive`), and `/sdcard`-confined `adb push` restoration (`adb.RestoreToDevice`) in the Web UI with SSE progress.
 - [x] **Android Companion Background Sync & mTLS**: `WorkManager` periodic sync (unmetered Wi-Fi + optional charging constraints), offline ZXing QR pairing (`driodshadow://pair?...`), CA SHA-256 fingerprint pinning, and X.509 mutual TLS (mTLS) client certificate issuance/revocation.
 - [ ] **Optional Shizuku Extension**: Support privileged non-root access to `Android/data` and `Android/obb` via Shizuku.
 - [ ] **Cross-Platform Tray Wrappers**: Native system tray wrappers for Windows and Linux (matching the macOS Menu Bar experience).

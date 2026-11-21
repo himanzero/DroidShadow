@@ -85,6 +85,11 @@ type Server struct {
 	adbCancel context.CancelFunc
 	adbWG     sync.WaitGroup
 
+	restoreMu     sync.Mutex
+	restoreState  RestoreJobState
+	restoreCancel context.CancelFunc
+	restoreWG     sync.WaitGroup
+
 	hub     *sseHub
 	sseStop chan struct{}
 	sseWG   sync.WaitGroup
@@ -99,11 +104,12 @@ func NewServer(r *repo.Repo, authToken string) *Server {
 // NewServerWithOptions constructs an API Server with optional configuration.
 func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) *Server {
 	s := &Server{
-		sessions:  NewSessionManager(),
-		authToken: authToken,
-		adbState:  ADBBackupState{State: "idle"},
-		hub:       newSSEHub(),
-		sseStop:   make(chan struct{}),
+		sessions:     NewSessionManager(),
+		authToken:    authToken,
+		adbState:     ADBBackupState{State: "idle"},
+		restoreState: RestoreJobState{State: "idle"},
+		hub:          newSSEHub(),
+		sseStop:      make(chan struct{}),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -134,6 +140,10 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 	mux.HandleFunc("GET /api/v1/snapshots", s.handleSnapshotsList)
 	mux.HandleFunc("GET /api/v1/snapshots/{id}", s.handleSnapshotGet)
 	mux.HandleFunc("DELETE /api/v1/snapshots/{id}", s.handleSnapshotDelete)
+	mux.HandleFunc("POST /api/v1/snapshots/{id}/restore", s.handleSnapshotRestore)
+	mux.HandleFunc("POST /api/v1/snapshots/{id}/zip", s.handleSnapshotZip)
+	mux.HandleFunc("GET /api/v1/restore/status", s.handleRestoreStatus)
+	mux.HandleFunc("POST /api/v1/restore/cancel", s.handleRestoreCancel)
 	mux.HandleFunc("GET /api/v1/snapshots/{id}/file", s.handleSnapshotFileGet)
 	mux.HandleFunc("GET /api/v1/snapshots/{id}/structured/{kind}", s.handleSnapshotStructuredGet)
 	mux.HandleFunc("GET /api/v1/adb/devices", s.handleADBDevices)
@@ -177,6 +187,15 @@ func (s *Server) Close() {
 		cancel()
 	}
 	s.adbWG.Wait()
+
+	s.restoreMu.Lock()
+	rCancel := s.restoreCancel
+	s.restoreMu.Unlock()
+	if rCancel != nil {
+		rCancel()
+	}
+	s.restoreWG.Wait()
+
 	if s.vault != nil {
 		_ = s.vault.Close()
 	}
@@ -292,6 +311,10 @@ func (s *Server) handleSystemShutdown(w http.ResponseWriter, r *http.Request) {
 		writeCodeError(w, http.StatusConflict, "cannot shut down while an ADB backup is running", "backup_running")
 		return
 	}
+	if s.isRestoreRunning() {
+		writeCodeError(w, http.StatusConflict, "cannot shut down while a restore job is running", "restore_running")
+		return
+	}
 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "shutting_down"})
 	if flusher, ok := w.(http.Flusher); ok {
@@ -349,6 +372,10 @@ func (s *Server) handleVaultInit(w http.ResponseWriter, r *http.Request) {
 		writeCodeError(w, http.StatusConflict, "cannot switch vault while an ADB backup is running", "backup_running")
 		return
 	}
+	if s.isRestoreRunning() {
+		writeCodeError(w, http.StatusConflict, "cannot switch vault while a restore job is running", "restore_running")
+		return
+	}
 	var req vaultCredsReq
 	if err := decodeJSONBody(w, r, &req); err != nil {
 		writeDecodeError(w, err)
@@ -368,12 +395,17 @@ func (s *Server) handleVaultInit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.resetADBState()
+	s.resetRestoreState()
 	writeJSON(w, http.StatusOK, st)
 }
 
 func (s *Server) handleVaultUnlock(w http.ResponseWriter, r *http.Request) {
 	if s.isADBBackupRunning() {
 		writeCodeError(w, http.StatusConflict, "cannot switch vault while an ADB backup is running", "backup_running")
+		return
+	}
+	if s.isRestoreRunning() {
+		writeCodeError(w, http.StatusConflict, "cannot switch vault while a restore job is running", "restore_running")
 		return
 	}
 	var req vaultCredsReq
@@ -399,6 +431,7 @@ func (s *Server) handleVaultUnlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.resetADBState()
+	s.resetRestoreState()
 	writeJSON(w, http.StatusOK, st)
 }
 
@@ -407,12 +440,17 @@ func (s *Server) handleVaultLock(w http.ResponseWriter, r *http.Request) {
 		writeCodeError(w, http.StatusConflict, "cannot lock vault while an ADB backup is running", "backup_running")
 		return
 	}
+	if s.isRestoreRunning() {
+		writeCodeError(w, http.StatusConflict, "cannot lock vault while a restore job is running", "restore_running")
+		return
+	}
 	st, err := s.vault.LockVault()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	s.resetADBState()
+	s.resetRestoreState()
 	writeJSON(w, http.StatusOK, st)
 }
 
@@ -839,6 +877,10 @@ func (s *Server) handleSnapshotDelete(w http.ResponseWriter, r *http.Request) {
 		writeCodeError(w, http.StatusConflict, "cannot delete snapshot while an ADB backup is running", "backup_running")
 		return
 	}
+	if s.isRestoreRunning() {
+		writeCodeError(w, http.StatusConflict, "cannot delete snapshot while a restore job is running", "restore_running")
+		return
+	}
 	active := s.requireRepo(w)
 	if active == nil {
 		return
@@ -860,6 +902,10 @@ func (s *Server) handleSnapshotDelete(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleVaultGC(w http.ResponseWriter, r *http.Request) {
 	if s.isADBBackupRunning() {
 		writeCodeError(w, http.StatusConflict, "cannot run garbage collection while an ADB backup is running", "backup_running")
+		return
+	}
+	if s.isRestoreRunning() {
+		writeCodeError(w, http.StatusConflict, "cannot run garbage collection while a restore job is running", "restore_running")
 		return
 	}
 	active := s.requireRepo(w)

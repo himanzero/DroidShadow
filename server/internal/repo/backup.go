@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -8,7 +9,6 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -147,50 +147,12 @@ func BackupDir(r *Repo, srcDir, deviceID, parentID string) (*Snapshot, error) {
 
 // RestoreSnapshot writes all files from snapshotID into destDir, enforcing strict path safety.
 func RestoreSnapshot(r *Repo, snapshotID, destDir string) error {
-	destRoot := filepath.Clean(destDir)
-	if err := os.MkdirAll(destRoot, 0o755); err != nil {
-		return fmt.Errorf("repo: create restore dir: %w", err)
-	}
-
-	snap, err := r.GetSnapshot(snapshotID)
-	if err != nil {
-		return err
-	}
-
-	for _, entry := range snap.Files {
-		target, err := safeJoin(destRoot, entry.Path)
-		if err != nil {
-			return err
-		}
-
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return fmt.Errorf("repo: mkdir for %s: %w", entry.Path, err)
-		}
-
-		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-		if err != nil {
-			return fmt.Errorf("repo: create %s: %w", target, err)
-		}
-		readErr := r.ReadFileTo(entry, out)
-		closeErr := out.Close()
-		if readErr != nil {
-			return readErr
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-
-		if entry.Mode != "" {
-			if perm, parseErr := strconv.ParseUint(entry.Mode, 8, 32); parseErr == nil {
-				_ = os.Chmod(target, fs.FileMode(perm))
-			}
-		}
-		if entry.MtimeNs > 0 {
-			mtime := time.Unix(0, entry.MtimeNs)
-			_ = os.Chtimes(target, mtime, mtime)
-		}
-	}
-	return nil
+	_, err := RestoreWithOptions(context.Background(), r, RestoreOptions{
+		SnapshotID: snapshotID,
+		DestDir:    destDir,
+		Conflict:   "overwrite",
+	})
+	return err
 }
 
 // ValidateRelPath cleans and validates a slash-separated relative file path against traversal.

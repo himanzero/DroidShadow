@@ -9,10 +9,12 @@ import (
 	"io"
 	"math/rand"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"driodshadow/server/internal/chunker"
 	"driodshadow/server/internal/crypto"
@@ -76,9 +78,34 @@ func (m *mockRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, e
 	if len(rest) >= 2 && rest[0] == "-s" {
 		rest = rest[2:]
 	}
+	if len(rest) >= 3 && rest[0] == "push" {
+		data, err := os.ReadFile(rest[1])
+		if err != nil {
+			return nil, []byte(err.Error()), err
+		}
+		if m.files == nil {
+			m.files = make(map[string]*virtualFile)
+		}
+		m.files[rest[2]] = &virtualFile{data: data, mtimeSec: 1700003000, mode: "660"}
+		return []byte("1 file pushed"), nil, nil
+	}
 	if len(rest) >= 2 && rest[0] == "shell" {
 		cmdStr := strings.Join(rest[1:], " ")
 		switch {
+		case strings.HasPrefix(cmdStr, "mkdir -p "):
+			return nil, nil, nil
+		case strings.HasPrefix(cmdStr, "TZ=UTC0 touch -m -t "):
+			after := strings.TrimPrefix(cmdStr, "TZ=UTC0 touch -m -t ")
+			parts := strings.SplitN(after, " ", 2)
+			if len(parts) == 2 {
+				if parsed, parseErr := time.ParseInLocation("200601021504.05", parts[0], time.UTC); parseErr == nil {
+					target := unquoteShell(strings.TrimSpace(parts[1]))
+					if vf, ok := m.files[target]; ok {
+						vf.mtimeSec = parsed.Unix()
+					}
+				}
+			}
+			return nil, nil, nil
 		case strings.Contains(cmdStr, "getprop "):
 			return []byte(m.propsOut), nil, nil
 		case strings.Contains(cmdStr, "pm list packages") && strings.Contains(cmdStr, "--show-versioncode"):
@@ -88,10 +115,25 @@ func (m *mockRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, e
 		case strings.Contains(cmdStr, "pm list packages"):
 			return []byte(m.pmLegacyOut), nil, m.pmLegacyErr
 		case strings.HasPrefix(cmdStr, "find "):
+			scanRoot := "/sdcard"
+			if afterFind, ok := strings.CutPrefix(cmdStr, "find "); ok {
+				if idx := strings.Index(afterFind, " -type f"); idx > 0 {
+					quoted := strings.TrimSpace(afterFind[:idx])
+					target := unquoteShell(quoted)
+					scanRoot = strings.TrimSuffix(target, "/.")
+					if scanRoot == "" {
+						scanRoot = "/"
+					}
+				}
+			}
+			cleanRoot := path.Clean(scanRoot)
+			prefix := cleanRoot + "/"
 			var out strings.Builder
 			for p, vf := range m.files {
-				// Simulate Android `find /sdcard/. ...` returning `/sdcard/./<rel>` lines.
-				statPath := strings.Replace(p, "/sdcard/", "/sdcard/./", 1)
+				if !strings.HasPrefix(p, prefix) {
+					continue
+				}
+				statPath := cleanRoot + "/./" + strings.TrimPrefix(p, prefix)
 				mode := vf.mode
 				if mode == "" {
 					mode = "660"
@@ -606,5 +648,109 @@ func TestIncrementalAcrossUSBAndWifiADB(t *testing.T) {
 	// 3. Verify legacy mDNS snapshot IDs ("adb-<hw>-<suffix>._adb-tls-connect._tcp") also resolve as baseline.
 	if extractMDNSSerial("adb-X6SERIAL-abc123._adb-tls-connect._tcp") != "X6SERIAL" {
 		t.Fatalf("extractMDNSSerial failed to parse mDNS transport serial")
+	}
+}
+
+func TestRestoreToDeviceSkipAndOverwrite(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "vault.shadowrepo")
+
+	kdf := crypto.KDFParams{
+		Algorithm: "argon2id",
+		Salt:      []byte("adb-restore-16b!"),
+		Time:      1,
+		MemoryKiB: 8 * 1024,
+		Threads:   1,
+		KeyLen:    crypto.MasterKeySize,
+	}
+	r, err := repo.Init(repoDir, "pw", &repo.InitOptions{
+		Chunker:     chunker.Config{MinSize: 4096, AvgSize: 8192, MaxSize: 32768},
+		MaxPackSize: 1024 * 1024,
+		KDFParams:   &kdf,
+	})
+	if err != nil {
+		t.Fatalf("repo.Init failed: %v", err)
+	}
+	defer r.Close()
+
+	resImg, err := r.PutStream(bytes.NewReader([]byte("new-photo-bytes")))
+	if err != nil {
+		t.Fatalf("PutStream img failed: %v", err)
+	}
+	resDoc, err := r.PutStream(bytes.NewReader([]byte("doc-content")))
+	if err != nil {
+		t.Fatalf("PutStream doc failed: %v", err)
+	}
+	snap := &repo.Snapshot{
+		ID:       "20261121T120000Z-aaaa1111",
+		DeviceID: "X6SERIAL",
+		Source:   "adb",
+		Files: []repo.FileEntry{
+			{Path: "DCIM/Camera/a.jpg", Size: resImg.TotalBytes, MtimeNs: 1700000111 * int64(time.Second), Chunks: resImg.Chunks, ContentHash: resImg.ContentHash},
+			{Path: "Documents/b.txt", Size: resDoc.TotalBytes, MtimeNs: 1700000222 * int64(time.Second), Chunks: resDoc.Chunks, ContentHash: resDoc.ContentHash},
+		},
+	}
+	if err := r.WriteSnapshot(snap); err != nil {
+		t.Fatalf("WriteSnapshot failed: %v", err)
+	}
+
+	m := &mockRunner{
+		devicesOut: "List of devices attached\nX6SERIAL\tdevice product:PGEM10 model:PGEM10\n",
+		files: map[string]*virtualFile{
+			"/sdcard/Restored/DCIM/Camera/a.jpg": {data: []byte("existing-on-phone"), mtimeSec: 1700001000, mode: "660"},
+		},
+	}
+	client := NewClientWithRunner(m)
+
+	// 1. Skip mode preserves existing remote file and pushes only missing selected entries.
+	resSkip, err := RestoreToDevice(ctx, client, r, RestoreOptions{
+		SnapshotID: snap.ID,
+		RemoteRoot: "/sdcard/Restored",
+		Paths:      []string{"DCIM", "Documents/b.txt"},
+		Conflict:   "skip",
+	})
+	if err != nil {
+		t.Fatalf("RestoreToDevice skip failed: %v", err)
+	}
+	if resSkip.RestoredFiles != 1 || resSkip.SkippedFiles != 1 {
+		t.Fatalf("unexpected skip result: %+v", resSkip)
+	}
+	if string(m.files["/sdcard/Restored/DCIM/Camera/a.jpg"].data) != "existing-on-phone" {
+		t.Fatalf("skip mode overwrote existing remote file")
+	}
+	if string(m.files["/sdcard/Restored/Documents/b.txt"].data) != "doc-content" {
+		t.Fatalf("missing remote file was not pushed")
+	}
+	if m.files["/sdcard/Restored/Documents/b.txt"].mtimeSec != 1700000222 {
+		t.Fatalf("expected pushed mtime 1700000222, got %d", m.files["/sdcard/Restored/Documents/b.txt"].mtimeSec)
+	}
+
+	// 2. Overwrite mode replaces existing remote file and preserves mtime.
+	resOver, err := RestoreToDevice(ctx, client, r, RestoreOptions{
+		SnapshotID: snap.ID,
+		RemoteRoot: "/sdcard/Restored",
+		Paths:      []string{"DCIM/Camera/a.jpg"},
+		Conflict:   "overwrite",
+	})
+	if err != nil {
+		t.Fatalf("RestoreToDevice overwrite failed: %v", err)
+	}
+	if resOver.RestoredFiles != 1 || resOver.SkippedFiles != 0 {
+		t.Fatalf("unexpected overwrite result: %+v", resOver)
+	}
+	if string(m.files["/sdcard/Restored/DCIM/Camera/a.jpg"].data) != "new-photo-bytes" {
+		t.Fatalf("overwrite mode did not replace remote file")
+	}
+	if m.files["/sdcard/Restored/DCIM/Camera/a.jpg"].mtimeSec != 1700000111 {
+		t.Fatalf("expected overwritten mtime 1700000111, got %d", m.files["/sdcard/Restored/DCIM/Camera/a.jpg"].mtimeSec)
+	}
+
+	// 3. Reject unsafe remote root outside /sdcard.
+	if _, err := RestoreToDevice(ctx, client, r, RestoreOptions{
+		SnapshotID: snap.ID,
+		RemoteRoot: "/data/local/tmp",
+	}); err == nil {
+		t.Fatal("expected unsafe remote_root outside /sdcard to fail")
 	}
 }
