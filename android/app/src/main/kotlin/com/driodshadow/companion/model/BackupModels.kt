@@ -94,6 +94,23 @@ data class SnapshotResp(
     val id: String,
 )
 
+@Serializable
+data class PairExchangeReq(
+    @SerialName("pairing_token") val pairingToken: String,
+    @SerialName("device_id") val deviceId: String,
+    @SerialName("device_name") val deviceName: String,
+    @SerialName("public_key_spki_b64") val publicKeySpkiB64: String,
+)
+
+@Serializable
+data class PairExchangeResp(
+    @SerialName("client_cert_pem") val clientCertPem: String,
+    @SerialName("ca_cert_pem") val caCertPem: String,
+    @SerialName("device_id") val deviceId: String,
+    val fingerprint: String = "",
+    @SerialName("expires_at") val expiresAt: String = "",
+)
+
 enum class DatasetKind(val apiKind: String) {
     CONTACTS("contacts"),
     SMS("sms"),

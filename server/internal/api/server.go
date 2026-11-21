@@ -24,6 +24,7 @@ import (
 	"driodshadow/server/internal/chunker"
 	"driodshadow/server/internal/crypto"
 	"driodshadow/server/internal/repo"
+	"driodshadow/server/internal/tlsauth"
 )
 
 const (
@@ -57,6 +58,14 @@ func WithShutdownFunc(fn func()) ServerOption {
 	}
 }
 
+// WithTLSAuth configures the mTLS CA/pairing manager and advertised LAN TLS port.
+func WithTLSAuth(mgr *tlsauth.Manager, tlsPort int) ServerOption {
+	return func(s *Server) {
+		s.tlsAuth = mgr
+		s.tlsPort = tlsPort
+	}
+}
+
 // Server exposes the DriodShadow v1 HTTP API over a Repository or VaultManager.
 type Server struct {
 	vault     *VaultManager
@@ -66,6 +75,9 @@ type Server struct {
 
 	shutdownFn   func()
 	shutdownOnce sync.Once
+
+	tlsAuth *tlsauth.Manager
+	tlsPort int
 
 	adbClient *adb.Client
 	adbMu     sync.Mutex
@@ -133,6 +145,10 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 	mux.HandleFunc("POST /api/v1/adb/sync-companion", s.handleADBSyncCompanion)
 	mux.HandleFunc("POST /api/v1/adb/backup", s.handleADBBackupStart)
 	mux.HandleFunc("GET /api/v1/adb/backup/status", s.handleADBBackupStatus)
+	mux.HandleFunc("POST /api/v1/pair/start", s.handlePairStart)
+	mux.HandleFunc("POST /api/v1/pair/exchange", s.handlePairExchange)
+	mux.HandleFunc("GET /api/v1/pair/devices", s.handlePairDevices)
+	mux.HandleFunc("DELETE /api/v1/pair/devices/{id}", s.handlePairRevoke)
 	mux.HandleFunc("POST /api/v1/system/shutdown", s.handleSystemShutdown)
 
 	s.handler = s.withAuth(mux)
@@ -188,10 +204,27 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) withAuth(next http.Handler) http.Handler {
-	if s.authToken == "" {
+	if s.authToken == "" && s.tlsAuth == nil {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS != nil {
+			if r.Method == http.MethodPost && r.URL.Path == "/api/v1/pair/exchange" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if len(r.TLS.VerifiedChains) > 0 && s.tlsAuth != nil && s.tlsAuth.IsCertAuthorized(r.TLS.PeerCertificates[0]) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			writeError(w, http.StatusUnauthorized, "missing or unauthorized client certificate")
+			return
+		}
+
+		if s.authToken == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if r.URL.Path == "/api/v1/health" {
 			next.ServeHTTP(w, r)
 			return

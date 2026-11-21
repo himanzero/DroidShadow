@@ -29,9 +29,10 @@ This skill defines the mandatory engineering practices, localization standards, 
 
 ---
 
-## 3. Automated Dev Logs (`dev_logs/`)
-- Record every major architectural change, protocol update, dependency addition, or milestone feature in `dev_logs/`.
-- File naming convention: `dev_logs/YYYY-MM-DD_<topic>.md`.
+## 3. Automated Dev Logs (`dev_logs/`) — MANDATORY PRE-COMMIT GATE
+- **Mandatory Requirement**: Every feature, bug fix, protocol update, dependency addition, or architectural change **MUST** have a corresponding English entry in `dev_logs/` **before** asking the user to commit or executing any `git commit`.
+- **No Unlogged Commits**: Never propose or run a commit without first verifying that `dev_logs/` covers all pending changes in the working tree.
+- File naming convention: `dev_logs/YYYY-MM-DD_<topic>.md` (multiple related features completed in a single batch may share one clearly named log, or each milestone may have its own file).
 - Required sections:
   1. **Timestamp & Author / Agent**
   2. **Context & Motivation**
@@ -59,9 +60,13 @@ This skill defines the mandatory engineering practices, localization standards, 
 
 ## 6. Strict Git Commit Workflow (NEVER Auto-Commit)
 - **Zero Auto-Commit Policy**: Never run `git commit` automatically under any circumstance.
+- **Pre-Commit Checklist**:
+  - Confirm `dev_logs/` has been updated for the current work (Section 3).
+  - Confirm `docs/` / `README.md` are synced if architecture, CLI, or API contracts changed.
+  - Confirm `git status` shows zero temporary or scratch file residue (Section 5).
 - **Three-Step Approval Protocol**:
   1. **Ask for Decision**: Summarize changes and ask the user if they want to commit.
-  2. **Propose Commit Message**: Recommend clear English Conventional Commit message options.
+  2. **Propose Commit Message**: Recommend clear, detailed English Conventional Commit message options.
   3. **Execute After Confirmation**: Stage and run `git commit` only after explicit user approval.
 
 ---

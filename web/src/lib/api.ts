@@ -422,6 +422,49 @@ export async function syncCompanion(
   });
 }
 
+export interface PairingSession {
+  pairing_token: string;
+  server_url: string;
+  ca_fingerprint: string;
+  qr_payload: string;
+  lan_ips: string[];
+  tls_port: number;
+  expires_at: string;
+}
+
+export interface PairedDevice {
+  device_id: string;
+  device_name?: string;
+  serial_hex: string;
+  fingerprint: string;
+  paired_at: string;
+}
+
+export interface PairedDevicesResponse {
+  enabled: boolean;
+  tls_port: number;
+  ca_fingerprint: string;
+  lan_ips: string[];
+  devices: PairedDevice[];
+}
+
+export async function startPairing(): Promise<PairingSession> {
+  return requestJSON<PairingSession>('/api/v1/pair/start', {
+    method: 'POST',
+  });
+}
+
+export async function fetchPairedDevices(): Promise<PairedDevicesResponse> {
+  return requestJSON<PairedDevicesResponse>('/api/v1/pair/devices');
+}
+
+export async function revokePairedDevice(deviceId: string): Promise<{ ok: boolean; revoked: string }> {
+  return requestJSON<{ ok: boolean; revoked: string }>(
+    `/api/v1/pair/devices/${encodeURIComponent(deviceId)}`,
+    { method: 'DELETE' },
+  );
+}
+
 export interface SSEHandlers {
   onADBBackup?: (state: ADBBackupState) => void;
   onADBDevices?: (devices: ADBDevicesResponse) => void;

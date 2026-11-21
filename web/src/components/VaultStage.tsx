@@ -342,6 +342,15 @@ export const VaultStage: React.FC<VaultStageProps> = ({
               <WifiIcon size={14} />
               <span>{t('stage.wifiConnectBtn')}</span>
             </button>
+            <button
+              type="button"
+              className="editorial-btn"
+              disabled={isRunning}
+              onClick={() => openGuideModal('mtls')}
+            >
+              <ShieldVaultIcon size={14} />
+              <span>{t('stage.mtlsPairBtn')}</span>
+            </button>
             {readyDevice && (
               <>
                 <button

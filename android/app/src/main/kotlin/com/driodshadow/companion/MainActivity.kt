@@ -7,9 +7,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +25,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -37,8 +35,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +57,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.driodshadow.companion.model.DatasetKind
 import com.driodshadow.companion.ui.CategoryState
 import com.driodshadow.companion.ui.ConnectionBanner
+import com.driodshadow.companion.ui.MainUiState
 import com.driodshadow.companion.ui.MainViewModel
 import com.driodshadow.companion.ui.SyncResult
 import com.driodshadow.companion.ui.haptics.HapticEngine
@@ -63,20 +66,28 @@ import com.driodshadow.companion.ui.theme.PrismCobalt
 import com.driodshadow.companion.ui.theme.PrismCoral
 import com.driodshadow.companion.ui.theme.PrismEmerald
 import com.driodshadow.companion.ui.theme.PrismViolet
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 
 class MainActivity : ComponentActivity() {
     data class RemoteSyncRequest(val seq: Int, val port: Int, val token: String?)
+    data class DeepLinkPairRequest(val seq: Int, val uri: String)
 
     private val remoteSyncReq = mutableStateOf<RemoteSyncRequest?>(null)
+    private val deepLinkPairReq = mutableStateOf<DeepLinkPairRequest?>(null)
     private var syncSeq = 0
+    private var pairSeq = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        captureSyncIntent(intent)
+        captureIntent(intent)
         setContent {
             DriodShadowTheme {
-                DriodShadowCompanionScreen(remoteSyncRequest = remoteSyncReq.value)
+                DriodShadowCompanionScreen(
+                    remoteSyncRequest = remoteSyncReq.value,
+                    deepLinkPairRequest = deepLinkPairReq.value,
+                )
             }
         }
     }
@@ -84,11 +95,19 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        captureSyncIntent(intent)
+        captureIntent(intent)
     }
 
-    private fun captureSyncIntent(intent: Intent?) {
+    private fun captureIntent(intent: Intent?) {
         if (intent == null) return
+
+        val dataUri = intent.data
+        if (intent.action == Intent.ACTION_VIEW && dataUri?.scheme == "driodshadow" && dataUri.host == "pair") {
+            pairSeq += 1
+            deepLinkPairReq.value = DeepLinkPairRequest(seq = pairSeq, uri = dataUri.toString())
+            return
+        }
+
         val isSyncAction = intent.action == "com.driodshadow.companion.ACTION_SYNC_NOW"
         val autoSync = intent.getBooleanExtra("auto_sync", false)
         if (!isSyncAction && !autoSync) return
@@ -103,18 +122,30 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun DriodShadowCompanionScreen(
     vm: MainViewModel = viewModel(),
-    remoteSyncRequest: Any? = null,
+    remoteSyncRequest: MainActivity.RemoteSyncRequest? = null,
+    deepLinkPairRequest: MainActivity.DeepLinkPairRequest? = null,
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val view = LocalView.current
     val haptics = remember(view) { HapticEngine(view) }
     val lastHandledSeq = remember { mutableIntStateOf(0) }
+    val lastHandledPairSeq = remember { mutableIntStateOf(0) }
 
     LaunchedEffect(remoteSyncRequest) {
-        val req = remoteSyncRequest as? MainActivity.RemoteSyncRequest ?: return@LaunchedEffect
+        val req = remoteSyncRequest ?: return@LaunchedEffect
         if (req.seq > lastHandledSeq.intValue) {
             lastHandledSeq.intValue = req.seq
             vm.handleRemoteSyncIntent(req.port, req.token)
+        }
+    }
+
+    LaunchedEffect(deepLinkPairRequest) {
+        val req = deepLinkPairRequest ?: return@LaunchedEffect
+        if (req.seq > lastHandledPairSeq.intValue) {
+            lastHandledPairSeq.intValue = req.seq
+            vm.pairWithUri(req.uri) {
+                view.post { haptics.success() }
+            }
         }
     }
 
@@ -122,6 +153,16 @@ fun DriodShadowCompanionScreen(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
     ) {
         vm.refreshPermissionsAndCounts()
+    }
+
+    val scanPrompt = stringResource(R.string.mtls_scan_prompt)
+    val qrLauncher = rememberLauncherForActivityResult(
+        contract = ScanContract(),
+    ) { result ->
+        val raw = result.contents ?: return@rememberLauncherForActivityResult
+        vm.pairWithUri(raw) {
+            view.post { haptics.success() }
+        }
     }
 
     Scaffold(
@@ -137,6 +178,30 @@ fun DriodShadowCompanionScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             HeroCard()
+
+            MtlsPairingCard(
+                state = state,
+                onScanQR = {
+                    haptics.tap()
+                    val opts = ScanOptions().apply {
+                        setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                        setPrompt(scanPrompt)
+                        setBeepEnabled(false)
+                        setOrientationLocked(false)
+                    }
+                    qrLauncher.launch(opts)
+                },
+                onPairUri = { uri ->
+                    haptics.toggle()
+                    vm.pairWithUri(uri) {
+                        view.post { haptics.success() }
+                    }
+                },
+                onUnpair = {
+                    haptics.tap()
+                    vm.unpairMtls()
+                },
+            )
 
             Card(
                 shape = RoundedCornerShape(18.dp),
@@ -196,6 +261,14 @@ fun DriodShadowCompanionScreen(
                     ConnectionStatusBanner(state.connectionBanner)
                 }
             }
+
+            BackgroundSyncCard(
+                state = state,
+                onUpdate = { enabled, hours, charging ->
+                    haptics.snap()
+                    vm.updateBackgroundSync(enabled, hours, charging)
+                },
+            )
 
             Card(
                 shape = RoundedCornerShape(18.dp),
@@ -313,6 +386,194 @@ fun DriodShadowCompanionScreen(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MtlsPairingCard(
+    state: MainUiState,
+    onScanQR: () -> Unit,
+    onPairUri: (String) -> Unit,
+    onUnpair: () -> Unit,
+) {
+    var manualUri by remember { mutableStateOf("") }
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.mtls_section_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            if (state.mtlsPaired) {
+                StatusBox(
+                    text = stringResource(
+                        R.string.mtls_paired_badge,
+                        state.mtlsCaFingerprint.take(12),
+                    ),
+                    accent = PrismEmerald,
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.mtls_unpaired_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(
+                    enabled = !state.pairingInProgress,
+                    onClick = onScanQR,
+                    colors = ButtonDefaults.buttonColors(containerColor = PrismCobalt),
+                ) {
+                    Text(
+                        text = if (state.pairingInProgress) {
+                            stringResource(R.string.btn_pairing)
+                        } else {
+                            stringResource(R.string.btn_scan_qr)
+                        },
+                    )
+                }
+
+                if (state.mtlsPaired) {
+                    OutlinedButton(
+                        enabled = !state.pairingInProgress,
+                        onClick = onUnpair,
+                    ) {
+                        Text(stringResource(R.string.btn_unpair))
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = manualUri,
+                    onValueChange = { manualUri = it },
+                    label = { Text(stringResource(R.string.mtls_uri_label)) },
+                    placeholder = { Text(stringResource(R.string.mtls_uri_hint)) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(
+                    enabled = !state.pairingInProgress && manualUri.isNotBlank(),
+                    onClick = { onPairUri(manualUri) },
+                ) {
+                    Text(stringResource(R.string.btn_pair_uri))
+                }
+            }
+
+            if (state.pairingMessage.isNotBlank()) {
+                StatusBox(text = state.pairingMessage, accent = PrismEmerald)
+            }
+            if (state.pairingError.isNotBlank()) {
+                StatusBox(text = state.pairingError, accent = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackgroundSyncCard(
+    state: MainUiState,
+    onUpdate: (enabled: Boolean, intervalHours: Long, requireCharging: Boolean) -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.bg_sync_section_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.bg_sync_enable),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Switch(
+                    checked = state.bgSyncEnabled,
+                    onCheckedChange = { checked ->
+                        onUpdate(checked, state.bgIntervalHours, state.bgRequireCharging)
+                    },
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.bg_sync_charging_only),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Switch(
+                    checked = state.bgRequireCharging,
+                    enabled = state.bgSyncEnabled,
+                    onCheckedChange = { checked ->
+                        onUpdate(state.bgSyncEnabled, state.bgIntervalHours, checked)
+                    },
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.bg_sync_interval_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(6L, 12L, 24L).forEach { hours ->
+                        FilterChip(
+                            selected = state.bgIntervalHours == hours,
+                            enabled = state.bgSyncEnabled,
+                            onClick = {
+                                onUpdate(state.bgSyncEnabled, hours, state.bgRequireCharging)
+                            },
+                            label = {
+                                Text(stringResource(R.string.bg_sync_interval_hours, hours))
+                            },
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = if (state.lastBgSyncSummary.isBlank()) {
+                    stringResource(R.string.bg_sync_last_none)
+                } else {
+                    stringResource(R.string.bg_sync_last_status, state.lastBgSyncSummary)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

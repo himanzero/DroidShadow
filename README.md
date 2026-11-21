@@ -11,18 +11,18 @@
 - **FastCDC Content-Defined Chunking & Encrypted Vault**:
   - **FastCDC + BLAKE3** content-addressed deduplication, conditional **Zstd** compression, and **Argon2id + AES-256-GCM** encryption inside self-describing 64 MiB pack files (your passphrase derives the master key in memory and is never written to disk).
   - Immutable snapshots with timeline browsing, decrypted inline browser preview (images, video, audio, PDF, text), direct file download, snapshot deletion/retention pruning (`gc`), and full snapshot restoration via CLI `restore`.
-- **Non-Root Android Companion App (`android/`, V1)**:
-  - Lightweight Kotlin + Jetpack Compose app that exports **Contacts**, **SMS Messages**, **Call Logs**, and **Calendar Events** after explicit runtime permission grants, syncing them into the same encrypted PC vault over USB (`adb reverse`) or LAN Wi-Fi (`en` / `zh-Hans`, Prism Dopamine UI, semantic haptics).
+- **Non-Root Android Companion App (`android/`)**:
+  - Lightweight Kotlin + Jetpack Compose app that exports **Contacts** (including title, nickname, addresses, websites, events, and notes), **SMS Messages**, **Call Logs**, and **Calendar Events** after explicit runtime permission grants, syncing them into the same encrypted PC vault over USB (`adb reverse`) or zero-trust LAN **mTLS** (`en` / `zh-Hans`, Prism Dopamine UI, semantic haptics).
+  - **QR mTLS Pairing & Background Sync**: Scan the Web UI's `mTLS QR` code to pin the PC's CA SHA-256 fingerprint and issue an X.509 client certificate, then enable `WorkManager` periodic background sync (`6h` / `12h` / `24h`, unmetered Wi-Fi + optional charging constraint).
   - Decrypted personal datasets are browsable & searchable directly inside the Web UI's **Apps & Device** tab, with full contact card inspection and `.vcf` (vCard 3.0) / `.csv` export for direct Android/iOS import.
 - **Prism Dopamine Embedded Web UI & Desktop Experience**:
-  - Single-binary Go server embedding a **React + TypeScript + Vite** Web UI (zero runtime dependencies) with **Prism Pearl** (light) / **Prism Twilight** (dark) themes, 8-language support (`en`, `zh-Hans`, `zh-HK`, `zh-TW`, `ja`, `ko`, `fr`, `es`) with browser-language auto-detection defaulting to English, real-time SSE device/backup streaming, one-click Companion APK installation & personal-data sync, Recent Vaults management, and an interactive **Developer Mode & USB Debugging setup guide modal**.
+  - Single-binary Go server embedding a **React + TypeScript + Vite** Web UI (zero runtime dependencies) with **Prism Pearl** (light) / **Prism Twilight** (dark) themes, 8-language support (`en`, `zh-Hans`, `zh-HK`, `zh-TW`, `ja`, `ko`, `fr`, `es`) with browser-language auto-detection defaulting to English, real-time SSE device/backup streaming, one-click Companion APK installation & personal-data sync, Recent Vaults management, and an interactive **Developer Mode, USB Debugging, Wi-Fi ADB & mTLS QR Pairing Modal**.
   - **Zero-Argument Desktop Launch**: Run the binary with no flags to initialize/unlock a vault in the browser, bind a local port automatically, and open your default browser. Includes an in-UI **Quit** button for clean shutdown across all platforms.
   - **Native macOS Menu Bar Host**: Packageable as `DriodShadow.app` (lives in the macOS menu bar without occupying the Dock) with live vault/USB status, one-click Web UI launch, Finder/log shortcuts, and graceful quit.
 
 ### Planned Roadmap
 
 - Web UI batch / full-snapshot restore & push-back to device (currently available via CLI `restore`)
-- Silent background scheduling & mTLS pairing for the Android companion app
 - Optional Shizuku integration (`Android/data`, `Android/obb`) and native Windows / Linux system tray wrappers
 
 ## Repository Structure

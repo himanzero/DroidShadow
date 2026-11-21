@@ -3,14 +3,17 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -19,6 +22,7 @@ import (
 	"driodshadow/server/internal/api"
 	"driodshadow/server/internal/launcher"
 	"driodshadow/server/internal/repo"
+	"driodshadow/server/internal/tlsauth"
 	"driodshadow/server/internal/webui"
 )
 
@@ -219,6 +223,7 @@ func cmdRestore(args []string) error {
 type serveConfig struct {
 	repoPath          string
 	addr              string
+	tlsAddr           string
 	token             string
 	noUI              bool
 	openBrowser       bool
@@ -232,6 +237,7 @@ func runDesktop(args []string) error {
 	fs := flag.NewFlagSet("desktop", flag.ContinueOnError)
 	repoPath := fs.String("repo", "", "optional repository path (defaults to last used or ~/DriodShadowVault)")
 	addr := fs.String("addr", "127.0.0.1:8765", "preferred HTTP listen address")
+	tlsAddr := fs.String("tls-addr", "0.0.0.0:8766", "LAN mTLS listen address (or \"off\" to disable)")
 	token := fs.String("token", "", "optional bearer authentication token")
 	noOpen := fs.Bool("no-open", false, "do not automatically open the browser on startup")
 	password := fs.String("password", "", "optional repository passphrase (or DRIODSHADOW_PASSWORD)")
@@ -242,6 +248,7 @@ func runDesktop(args []string) error {
 	return serveWithConfig(serveConfig{
 		repoPath:          *repoPath,
 		addr:              *addr,
+		tlsAddr:           *tlsAddr,
 		token:             *token,
 		openBrowser:       !*noOpen,
 		allowPortFallback: true,
@@ -255,6 +262,7 @@ func cmdServe(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	repoPath := fs.String("repo", "", "optional path to repository directory (managed in Web UI if omitted)")
 	addr := fs.String("addr", "127.0.0.1:8765", "HTTP listen address")
+	tlsAddr := fs.String("tls-addr", "0.0.0.0:8766", "LAN mTLS listen address (or \"off\" to disable)")
 	token := fs.String("token", "", "optional bearer authentication token")
 	noUI := fs.Bool("no-ui", false, "disable embedded Web UI and serve API only")
 	openBrowser := fs.Bool("open", false, "open default browser automatically on startup")
@@ -267,6 +275,7 @@ func cmdServe(args []string) error {
 	return serveWithConfig(serveConfig{
 		repoPath:      *repoPath,
 		addr:          *addr,
+		tlsAddr:       *tlsAddr,
 		token:         *token,
 		noUI:          *noUI,
 		openBrowser:   *openBrowser,
@@ -323,6 +332,35 @@ func serveWithConfig(cfg serveConfig) error {
 		srvOpts = append(srvOpts, api.WithShutdownFunc(cancelRun))
 	}
 
+	var (
+		tlsMgr      *tlsauth.Manager
+		tlsLn       net.Listener
+		boundTLS    string
+		boundTLSPort int
+	)
+	tlsAddrClean := strings.TrimSpace(cfg.tlsAddr)
+	if tlsAddrClean != "" && !strings.EqualFold(tlsAddrClean, "off") {
+		mgr, mErr := tlsauth.NewManager("")
+		if mErr != nil {
+			fmt.Fprintf(os.Stderr, "warning: mTLS manager init failed (%v); LAN mTLS disabled\n", mErr)
+		} else {
+			rawTLSLn, bAddr, lErr := launcher.ListenWithFallback(tlsAddrClean, cfg.allowPortFallback)
+			if lErr != nil {
+				fmt.Fprintf(os.Stderr, "warning: could not listen on mTLS %s (%v); LAN mTLS disabled\n", tlsAddrClean, lErr)
+			} else {
+				if _, pStr, sErr := net.SplitHostPort(bAddr); sErr == nil {
+					if p, pErr := strconv.Atoi(pStr); pErr == nil {
+						boundTLSPort = p
+					}
+				}
+				tlsMgr = mgr
+				boundTLS = bAddr
+				tlsLn = tls.NewListener(rawTLSLn, mgr.TLSConfig())
+				srvOpts = append(srvOpts, api.WithTLSAuth(tlsMgr, boundTLSPort))
+			}
+		}
+	}
+
 	apiSrv := api.NewServerWithOptions(nil, cfg.token, srvOpts...)
 	defer apiSrv.Close()
 
@@ -341,16 +379,32 @@ func serveWithConfig(cfg serveConfig) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	var tlsSrv *http.Server
+	if tlsLn != nil {
+		tlsSrv = &http.Server{
+			Handler:           apiSrv.Handler(),
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+	}
+
 	browserURL := launcher.BrowserURL(boundAddr)
 	st := vm.Status()
 
-	errCh := make(chan error, 1)
+	errCh := make(chan error, 2)
 	go func() {
 		if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
+		} else {
+			errCh <- nil
 		}
-		close(errCh)
 	}()
+	if tlsSrv != nil {
+		go func() {
+			if err := tlsSrv.Serve(tlsLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				fmt.Fprintf(os.Stderr, "warning: mTLS server error: %v\n", err)
+			}
+		}()
+	}
 
 	// Emit machine-readable READY_URL line for native menu bar / desktop wrappers.
 	fmt.Printf("READY_URL=%s\n", browserURL)
@@ -358,6 +412,9 @@ func serveWithConfig(cfg serveConfig) error {
 		fmt.Printf("DriodShadow API server listening on http://%s (vault=%s, ui=disabled)\n", boundAddr, st.State)
 	} else {
 		fmt.Printf("DriodShadow Web UI & API listening on %s (vault=%s)\n", browserURL, st.State)
+	}
+	if boundTLS != "" && tlsMgr != nil {
+		fmt.Printf("DriodShadow LAN mTLS API listening on https://%s (ca_fp=%s)\n", boundTLS, tlsMgr.CAFingerprint()[:12])
 	}
 
 	if cfg.openBrowser && !cfg.noUI {
@@ -371,10 +428,18 @@ func serveWithConfig(cfg serveConfig) error {
 
 	select {
 	case err := <-errCh:
+		if tlsSrv != nil {
+			shutCtx, c := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = tlsSrv.Shutdown(shutCtx)
+			c()
+		}
 		return err
 	case <-runCtx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		if tlsSrv != nil {
+			_ = tlsSrv.Shutdown(shutdownCtx)
+		}
 		return httpSrv.Shutdown(shutdownCtx)
 	}
 }

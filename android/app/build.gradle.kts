@@ -86,4 +86,8 @@ dependencies {
   implementation(libs.androidx.navigation3.ui)
   implementation(libs.androidx.navigation3.runtime)
   implementation(libs.androidx.lifecycle.viewmodel.navigation3)
+
+  // Background Sync & QR Pairing
+  implementation(libs.androidx.work.runtime.ktx)
+  implementation(libs.zxing.android.embedded)
 }

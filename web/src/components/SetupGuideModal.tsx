@@ -1,14 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import QRCode from 'qrcode';
 import { useI18n } from '../i18n';
 import {
   connectADBWiFi,
   fetchADBMDNS,
+  fetchPairedDevices,
   pairADBWiFi,
+  revokePairedDevice,
+  startPairing,
   type ADBMDNSService,
+  type PairedDevicesResponse,
+  type PairingSession,
 } from '../lib/api';
-import { CloseIcon, RefreshIcon, UsbIcon, WifiIcon } from './Icons';
+import { CloseIcon, RefreshIcon, ShieldVaultIcon, UsbIcon, WifiIcon } from './Icons';
 
-export type GuideTab = 'coloros' | 'generic' | 'wifi';
+export type GuideTab = 'coloros' | 'generic' | 'wifi' | 'mtls';
 
 interface SetupGuideModalProps {
   open: boolean;
@@ -52,6 +58,14 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
   const [connecting, setConnecting] = useState(false);
   const [connectMessage, setConnectMessage] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
+
+  const [pairedInfo, setPairedInfo] = useState<PairedDevicesResponse | null>(null);
+  const [pairSession, setPairSession] = useState<PairingSession | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [mtlsLoading, setMtlsLoading] = useState(false);
+  const [mtlsError, setMtlsError] = useState<string | null>(null);
+  const [copiedUri, setCopiedUri] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState<number>(0);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -98,6 +112,78 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
       void scanMDNS();
     }
   }, [open, brand, adbAvailable, scanMDNS]);
+
+  const loadPairedAndMaybeGenerateQR = useCallback(async (forceNewQR: boolean) => {
+    setMtlsLoading(true);
+    setMtlsError(null);
+    try {
+      const info = await fetchPairedDevices();
+      setPairedInfo(info);
+      if (info.enabled && (forceNewQR || !pairSession)) {
+        const sess = await startPairing();
+        setPairSession(sess);
+        const dataUrl = await QRCode.toDataURL(sess.qr_payload, { width: 220, margin: 2 });
+        setQrDataUrl(dataUrl);
+      }
+    } catch (err) {
+      setMtlsError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setMtlsLoading(false);
+    }
+  }, [pairSession]);
+
+  useEffect(() => {
+    if (!open || brand !== 'mtls') {
+      return;
+    }
+    void loadPairedAndMaybeGenerateQR(false);
+    const devPoll = window.setInterval(() => {
+      fetchPairedDevices()
+        .then((info) => setPairedInfo(info))
+        .catch(() => {});
+    }, 3000);
+    return () => window.clearInterval(devPoll);
+  }, [open, brand, loadPairedAndMaybeGenerateQR]);
+
+  useEffect(() => {
+    if (!open || brand !== 'mtls' || !pairSession) {
+      return;
+    }
+    const updateCountdown = () => {
+      const diff = Math.max(0, Math.floor((Date.parse(pairSession.expires_at) - Date.now()) / 1000));
+      setSecondsLeft(diff);
+    };
+    updateCountdown();
+    const timer = window.setInterval(updateCountdown, 1000);
+    return () => window.clearInterval(timer);
+  }, [open, brand, pairSession]);
+
+  const handleCopyPairingUri = async () => {
+    if (!pairSession?.qr_payload) return;
+    let copied = false;
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(pairSession.qr_payload);
+        copied = true;
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setCopiedUri(true);
+      window.setTimeout(() => setCopiedUri(false), 1800);
+    }
+  };
+
+  const handleRevokePaired = async (deviceId: string) => {
+    try {
+      await revokePairedDevice(deviceId);
+      const info = await fetchPairedDevices();
+      setPairedInfo(info);
+    } catch (err) {
+      setMtlsError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   const handleCopyWifiCommands = async () => {
     let copied = false;
@@ -312,9 +398,168 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
             <WifiIcon size={13} />
             <span>{t('guide.tabWifi')}</span>
           </button>
+          <button
+            type="button"
+            role="tab"
+            className="tab-btn"
+            aria-selected={brand === 'mtls'}
+            onClick={() => setBrand('mtls')}
+          >
+            <ShieldVaultIcon size={13} />
+            <span>{t('guide.tabMtls')}</span>
+          </button>
         </div>
 
-        {brand === 'wifi' ? (
+        {brand === 'mtls' ? (
+          <div className="guide-steps" role="tabpanel">
+            <div className="guide-wifi-card">
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <ShieldVaultIcon size={15} />
+                  <span style={{ fontSize: 13.5, fontWeight: 600 }}>{t('guide.mtls.title')}</span>
+                  <span className="tag-chip tag-chip-accent">{t('guide.mtls.badge')}</span>
+                </div>
+                <button
+                  type="button"
+                  className="file-action-btn"
+                  disabled={mtlsLoading}
+                  onClick={() => void loadPairedAndMaybeGenerateQR(true)}
+                >
+                  <RefreshIcon size={12} />
+                  <span>
+                    {mtlsLoading
+                      ? t('guide.mtls.generatingBtn')
+                      : pairSession
+                        ? t('guide.mtls.refreshBtn')
+                        : t('guide.mtls.generateBtn')}
+                  </span>
+                </button>
+              </div>
+              <p className="guide-step-desc">{t('guide.mtls.desc')}</p>
+
+              {mtlsError && <div className="alert-banner alert-err">{mtlsError}</div>}
+
+              {pairedInfo && !pairedInfo.enabled ? (
+                <div className="alert-banner alert-err">{t('guide.mtls.disabled')}</div>
+              ) : (
+                pairSession && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      gap: 16,
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      marginTop: 10,
+                    }}
+                  >
+                    {qrDataUrl && (
+                      <div
+                        style={{
+                          padding: 10,
+                          background: '#ffffff',
+                          borderRadius: 12,
+                          border: '1px solid var(--border)',
+                          display: 'inline-flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          gap: 6,
+                        }}
+                      >
+                        <img
+                          src={qrDataUrl}
+                          alt="mTLS Pairing QR"
+                          width={180}
+                          height={180}
+                          style={{ display: 'block', borderRadius: 6 }}
+                        />
+                        <span
+                          className="font-mono-num"
+                          style={{ fontSize: 11, color: '#475569' }}
+                        >
+                          {secondsLeft > 0
+                            ? t('guide.mtls.expiresIn', { sec: secondsLeft })
+                            : t('guide.mtls.expired')}
+                        </span>
+                      </div>
+                    )}
+
+                    <div style={{ flex: 1, minWidth: 220, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div>
+                        <div style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>
+                          {t('guide.mtls.serverUrlLabel')}
+                        </div>
+                        <div className="font-mono-num" style={{ fontSize: 12.5, fontWeight: 600 }}>
+                          {pairSession.server_url}
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>
+                          {t('guide.mtls.fingerprintLabel')}
+                        </div>
+                        <div
+                          className="font-mono-num"
+                          style={{ fontSize: 11, wordBreak: 'break-all', color: 'var(--fg-muted)' }}
+                        >
+                          {pairSession.ca_fingerprint}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                        <button
+                          type="button"
+                          className="file-action-btn"
+                          onClick={() => void handleCopyPairingUri()}
+                        >
+                          {copiedUri ? t('guide.mtls.copiedUri') : t('guide.mtls.copyUri')}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )
+              )}
+            </div>
+
+            <div className="guide-step-card" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+              <div style={{ fontSize: 13.5, fontWeight: 600, marginBottom: 8 }}>
+                {t('guide.mtls.devicesTitle')}
+              </div>
+              {!pairedInfo || pairedInfo.devices.length === 0 ? (
+                <div style={{ fontSize: 12.5, color: 'var(--fg-subtle)' }}>
+                  {t('guide.mtls.devicesEmpty')}
+                </div>
+              ) : (
+                <div className="kv-list">
+                  {pairedInfo.devices.map((dev) => (
+                    <div key={dev.device_id} className="kv-row">
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        <span style={{ fontWeight: 600, fontSize: 13 }}>
+                          {dev.device_name || dev.device_id}
+                        </span>
+                        <span className="font-mono-num" style={{ fontSize: 11, color: 'var(--fg-muted)' }}>
+                          {dev.device_id} · {dev.fingerprint.slice(0, 16)}…
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="file-action-btn"
+                        onClick={() => void handleRevokePaired(dev.device_id)}
+                      >
+                        {t('guide.mtls.revokeBtn')}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : brand === 'wifi' ? (
           <div className="guide-steps" role="tabpanel">
             <div className="guide-wifi-card">
               <div

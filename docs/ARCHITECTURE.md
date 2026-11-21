@@ -14,13 +14,14 @@
 ```text
 +-----------------------------------+      USB ADB (exec-out / reverse)      +-----------------------------------------+
 |     Android Device & Companion    | <====================================> |          DriodShadow PC Server          |
-|   (ADB + Kotlin Companion V1)     |     or Wi-Fi ADB (mDNS / LAN HTTP)     |                 (Go)                    |
+|   (ADB + Kotlin Companion V2)     |   or Wi-Fi ADB / LAN mTLS (:8766)    |                 (Go)                    |
 |                                   |                                        |                                         |
 |  - USB / Wi-Fi ADB /sdcard pull   |                                        |  - ADB Client (devices/mdns/pair/pull)  |
 |  - ContentResolver Extractor:     |                                        |  - FastCDC + BLAKE3 + Zstd + AES-256-GCM|
 |    Contacts, SMS, Calls, Calendar |                                        |  - 64 MiB "DSCK" Packs + NDJSON Index   |
-|  - PackageManager App Inventory   |                                        |  - HTTP v1 API + Embedded React Web UI  |
-|  - [Planned] Shizuku / WorkManager|                                        |  - macOS Swift/AppKit Menu Bar Host     |
+|  - WorkManager Background Sync    |                                        |  - Local CA & mTLS Pairing (`tlsauth`)  |
+|  - QR mTLS Client Cert Pinning    |                                        |  - HTTP/mTLS v1 API + Embedded Web UI   |
+|  - [Planned] Shizuku Extension    |                                        |  - macOS Swift/AppKit Menu Bar Host     |
 +-----------------------------------+                                        +-----------------------------------------+
 ```
 
@@ -40,15 +41,16 @@
   - **Stable Hardware-Serial Baseline**: Resolves `ro.serialno` / `ro.boot.serialno` (with mDNS serial fallback) as the snapshot `DeviceID`, ensuring incremental baselines remain intact when switching between USB and Wi-Fi ADB or across dynamic wireless ports.
   - **Device & App Metadata**: Captures hardware properties (including ColorOS `ro.vendor.oplus.market.name`) and installed package metadata without storing redundant APK binaries.
   - **Wireless Debugging & Companion Provisioning**: Built-in `adb mdns services` discovery, `adb pair`, `adb connect`, `adb disconnect`, one-click companion APK install + `adb reverse` tunnel provisioning, and `ACTION_SYNC_NOW` companion sync triggering with strict host/port and flag-injection validation.
-- **HTTP v1 API & Desktop Launcher (`internal/api`, `internal/launcher`, `cmd/driodshadow`)**:
-  - Zero-argument desktop launch with single-instance detection, port fallback (`+1..+20`), auto-browser opening, dynamic vault lifecycle (`/api/v1/vault/{init,unlock,lock,recent}`), Server-Sent Events (`GET /api/v1/events`), and opt-in graceful shutdown (`POST /api/v1/system/shutdown`).
+- **HTTP/mTLS v1 API & Desktop Launcher (`internal/api`, `internal/tlsauth`, `internal/launcher`, `cmd/driodshadow`)**:
+  - Zero-argument desktop launch with single-instance detection, port fallback (`+1..+20`), auto-browser opening, dynamic vault lifecycle (`/api/v1/vault/{init,unlock,lock,recent,gc}`), Server-Sent Events (`GET /api/v1/events`), and opt-in graceful shutdown (`POST /api/v1/system/shutdown`).
+  - **Zero-Trust LAN mTLS (`internal/tlsauth`)**: Automatically initializes a persistent ECDSA P-256 local CA + SAN-aware LAN server certificate (`--tls-addr`, default `0.0.0.0:8766`), issues 5-minute single-use QR pairing sessions (`/api/v1/pair/{start,exchange}`), signs per-device X.509 client certificates, and supports immediate device revocation (`DELETE /api/v1/pair/devices/{id}`).
 
 ### 3.2 Embedded Web UI (`web/`) — `[Implemented]`
 
 - Built with **React 19 + TypeScript 5 + Vite 6**, embedded into `server/internal/webui/dist` via `go:embed`.
 - **Prism Dopamine Design System**: **Prism Pearl** (light) and **Prism Twilight** (dark) themes with Circular Iris `startViewTransition` switching, staggered Bento cards, and 8-locale internationalization (`en`, `zh-Hans`, `zh-HK`, `zh-TW`, `ja`, `ko`, `fr`, `es`) with browser-language auto-detection defaulting to English (`en`).
 - **Core Views**:
-  - **Vault Gate & Stage**: Create/unlock vaults, manage/remove Recent Vaults shortcuts without deleting disk files, live SSE-driven USB/Wi-Fi ADB status & backup progress, one-click Companion App install & personal-data sync trigger, clickable scan warnings modal, and interactive **Developer Mode / USB Debugging & Wi-Fi ADB Pairing Modal** (with mDNS auto-discovery).
+  - **Vault Gate & Stage**: Create/unlock vaults, manage/remove Recent Vaults shortcuts without deleting disk files, live SSE-driven USB/Wi-Fi ADB status & backup progress, one-click Companion App install & personal-data sync trigger, clickable scan warnings modal, and interactive **Developer Mode / USB Debugging, Wi-Fi ADB & mTLS QR Pairing Modal** (with mDNS discovery, QR code rendering, and paired device revocation).
   - **Time Machine & File Explorer**: Snapshot ribbon, directory tree browsing, search/type filters, and `<dialog>` inline decrypted preview (images, video, audio, PDF, text).
   - **Apps & Device / Personal Datasets Viewer**: Searchable views for `installed_apps`, `device_info`, `contacts` (with full contact card modal and `.vcf` vCard 3.0 / UTF-8 `.csv` export), `sms`, `call_logs`, and `calendar`.
 
@@ -57,10 +59,12 @@
 - Pure Swift / AppKit (`LSUIElement=true`) menu bar agent (`DriodShadowMenuBar.swift`) bundled with the 10-size Option A1 `AppIcon.icns` via `scripts/build_macos_app.sh`.
 - Manages the `driodshadow-bin desktop --no-open` lifecycle, surfaces live vault/USB status, provides Finder/log shortcuts, and enforces active-backup quit confirmation.
 
-### 3.4 Android Companion App (`android/`) — `[Implemented: V1]`
+### 3.4 Android Companion App (`android/`) — `[Implemented: V2]`
 
 - Kotlin + Jetpack Compose app (`com.driodshadow.companion`, Prism Dopamine UI, semantic `HapticEngine`, `en` / `zh-rCN` strings).
-- Extracts **Contacts**, **SMS Messages**, **Call Logs**, **Calendar Events**, and **Device Profile** via `ContentResolver` after explicit runtime permission grants, uploading them over HTTP v1 (`/api/v1/sessions/*`) via USB (`adb reverse`) or LAN Wi-Fi.
+- Extracts **Contacts** (including title, nickname, addresses, websites, events, and notes), **SMS Messages**, **Call Logs**, **Calendar Events**, and **Device Profile** via `ContentResolver` after explicit runtime permission grants, uploading them over USB (`adb reverse`) or LAN mTLS (`/api/v1/sessions/*`).
+- **QR mTLS Pairing (`MTLSStore`, ZXing)**: Scans `driodshadow://pair?...` QR codes (or opens deep links), pins the PC CA's SHA-256 fingerprint, generates an on-device ECDSA P-256 keypair, exchanges for a signed X.509 client certificate, and authenticates seamlessly over HTTPS without manual Bearer tokens.
+- **Background Periodic Sync (`WorkManager`)**: Configurable `PeriodicWorkRequest` (`6h` / `12h` / `24h`, unmetered Wi-Fi + optional charging constraint) via `BackgroundSyncWorker` and `SyncScheduler`.
 
 ---
 
@@ -93,7 +97,7 @@ Desktop UI preferences (last & recent vault paths — **never** passphrases) are
 ### Pending Backlog / TODOs
 
 - [ ] **Web UI Batch & Full-Snapshot Restore**: Expose `repo.RestoreSnapshot` and selective folder download / `adb push` restore flows in the Web UI.
-- [ ] **Android Companion Background Sync & mTLS**: Add `WorkManager` periodic sync (Wi-Fi SSID + charging constraints), QR-code mDNS server discovery, and mutual TLS (mTLS) certificate pinning.
+- [x] **Android Companion Background Sync & mTLS**: `WorkManager` periodic sync (unmetered Wi-Fi + optional charging constraints), offline ZXing QR pairing (`driodshadow://pair?...`), CA SHA-256 fingerprint pinning, and X.509 mutual TLS (mTLS) client certificate issuance/revocation.
 - [ ] **Optional Shizuku Extension**: Support privileged non-root access to `Android/data` and `Android/obb` via Shizuku.
 - [ ] **Cross-Platform Tray Wrappers**: Native system tray wrappers for Windows and Linux (matching the macOS Menu Bar experience).
 - [x] **Vault Garbage Collection / Pruning**: Snapshot deletion/retention pruning (`keep_last`), mark-and-sweep unreferenced chunk removal, and pack compaction inside `internal/repo`, HTTP API, CLI `gc`, and Web UI Diagnostics.

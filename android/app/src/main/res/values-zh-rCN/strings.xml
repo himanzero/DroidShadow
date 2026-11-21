@@ -44,4 +44,26 @@
 
     <string name="usb_tip_title">USB 通道小贴士</string>
     <string name="usb_tip_body">使用 USB 本机回环地址 (http://127.0.0.1:8765) 时，请在电脑终端执行 adb reverse tcp:8765 tcp:8765；或在同一 Wi-Fi 下直接填写电脑局域网 IP。</string>
+
+    <string name="mtls_section_title">mTLS 二维码安全配对（局域网双向认证）</string>
+    <string name="mtls_paired_badge">已通过 mTLS 配对 · CA %1$s</string>
+    <string name="mtls_unpaired_desc">在电脑端 Web UI 打开「mTLS 扫码配对」，扫码即可自动固定 CA 指纹并签发客户端证书，支持免密局域网同步。</string>
+    <string name="btn_scan_qr">扫码配对</string>
+    <string name="btn_pairing">配对中…</string>
+    <string name="btn_unpair">解除配对</string>
+    <string name="mtls_uri_label">或粘贴配对 URI</string>
+    <string name="mtls_uri_hint">driodshadow://pair?url=…</string>
+    <string name="btn_pair_uri">配对</string>
+    <string name="mtls_pair_success">配对成功！已为 %1$s 签发客户端证书</string>
+    <string name="mtls_pair_invalid_uri">配对 URI 无效（应为 driodshadow://pair?url=…&amp;fp=…&amp;token=…）</string>
+    <string name="mtls_pair_failed">配对失败：%1$s</string>
+    <string name="mtls_scan_prompt">请将摄像头对准电脑端 DriodShadow 的 mTLS 配对二维码</string>
+
+    <string name="bg_sync_section_title">后台定时自动同步 (WorkManager)</string>
+    <string name="bg_sync_enable">开启 Wi-Fi 定时同步</string>
+    <string name="bg_sync_charging_only">仅在充电时同步</string>
+    <string name="bg_sync_interval_label">同步周期</string>
+    <string name="bg_sync_interval_hours">每 %1$d 小时</string>
+    <string name="bg_sync_last_none">尚未触发过后台同步</string>
+    <string name="bg_sync_last_status">上次后台运行：%1$s</string>
 </resources>

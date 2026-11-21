@@ -44,4 +44,26 @@
 
     <string name="usb_tip_title">USB Reverse Tunnel Tip</string>
     <string name="usb_tip_body">When using USB (http://127.0.0.1:8765), run "adb reverse tcp:8765 tcp:8765" on your PC or use your PC\'s LAN IP over Wi-Fi.</string>
+
+    <string name="mtls_section_title">mTLS QR Pairing (Zero-Trust LAN)</string>
+    <string name="mtls_paired_badge">Paired via mTLS · CA %1$s</string>
+    <string name="mtls_unpaired_desc">Scan the mTLS QR code in the PC Web UI to issue a client certificate for passwordless Wi-Fi sync.</string>
+    <string name="btn_scan_qr">Scan QR Code</string>
+    <string name="btn_pairing">Pairing…</string>
+    <string name="btn_unpair">Unpair</string>
+    <string name="mtls_uri_label">Or paste pairing URI</string>
+    <string name="mtls_uri_hint">driodshadow://pair?url=…</string>
+    <string name="btn_pair_uri">Pair</string>
+    <string name="mtls_pair_success">Paired! Client certificate issued for %1$s</string>
+    <string name="mtls_pair_invalid_uri">Invalid pairing URI (expected driodshadow://pair?url=…&amp;fp=…&amp;token=…)</string>
+    <string name="mtls_pair_failed">Pairing failed: %1$s</string>
+    <string name="mtls_scan_prompt">Point camera at the DriodShadow mTLS QR code on your PC</string>
+
+    <string name="bg_sync_section_title">Background Auto-Sync (WorkManager)</string>
+    <string name="bg_sync_enable">Enable periodic Wi-Fi sync</string>
+    <string name="bg_sync_charging_only">Only while charging</string>
+    <string name="bg_sync_interval_label">Sync interval</string>
+    <string name="bg_sync_interval_hours">Every %1$dh</string>
+    <string name="bg_sync_last_none">No background runs yet</string>
+    <string name="bg_sync_last_status">Last run: %1$s</string>
 </resources>

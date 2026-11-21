@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.provider.CalendarContract
 import android.provider.CallLog
 import android.provider.ContactsContract
@@ -19,9 +20,12 @@ import com.driodshadow.companion.model.ContactRecord
 import com.driodshadow.companion.model.DatasetKind
 import com.driodshadow.companion.model.DeviceProfile
 import com.driodshadow.companion.model.HealthResp
+import com.driodshadow.companion.model.PairExchangeReq
 import com.driodshadow.companion.model.SmsRecord
 import com.driodshadow.companion.model.StartSessionReq
 import com.driodshadow.companion.net.DriodShadowClient
+import com.driodshadow.companion.net.MTLSStore
+import com.driodshadow.companion.sync.SyncScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +35,8 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.nio.charset.StandardCharsets
+import java.text.DateFormat
+import java.util.Date
 
 data class CategoryState(
     val kind: DatasetKind,
@@ -62,29 +68,77 @@ data class MainUiState(
     val syncing: Boolean = false,
     val progressText: String = "",
     val syncResult: SyncResult = SyncResult.None,
+    val mtlsPaired: Boolean = false,
+    val mtlsDeviceId: String = "",
+    val mtlsCaFingerprint: String = "",
+    val pairingInProgress: Boolean = false,
+    val pairingMessage: String = "",
+    val pairingError: String = "",
+    val bgSyncEnabled: Boolean = false,
+    val bgIntervalHours: Long = 12L,
+    val bgRequireCharging: Boolean = true,
+    val lastBgSyncSummary: String = "",
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefs = application.getSharedPreferences("driodshadow_prefs", Context.MODE_PRIVATE)
+    private val mtlsStore = MTLSStore(application)
     private val json = Json { encodeDefaults = true }
 
-    private val _uiState = MutableStateFlow(
-        MainUiState(
-            serverUrl = prefs.getString("server_url", "http://127.0.0.1:8765") ?: "http://127.0.0.1:8765",
-            token = prefs.getString("token", "") ?: "",
-            categories = listOf(
-                CategoryState(DatasetKind.CONTACTS, Manifest.permission.READ_CONTACTS),
-                CategoryState(DatasetKind.SMS, Manifest.permission.READ_SMS),
-                CategoryState(DatasetKind.CALL_LOGS, Manifest.permission.READ_CALL_LOG),
-                CategoryState(DatasetKind.CALENDAR, Manifest.permission.READ_CALENDAR),
-            ),
-        ),
-    )
+    private val _uiState = MutableStateFlow(buildInitialState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     init {
         refreshPermissionsAndCounts()
+    }
+
+    private fun buildInitialState(): MainUiState {
+        val mtls = mtlsStore.state()
+        return MainUiState(
+            serverUrl = prefs.getString("server_url", "http://127.0.0.1:8765") ?: "http://127.0.0.1:8765",
+            token = prefs.getString("token", "") ?: "",
+            categories = listOf(
+                CategoryState(
+                    kind = DatasetKind.CONTACTS,
+                    permission = Manifest.permission.READ_CONTACTS,
+                    enabled = prefs.getBoolean("cat_enabled_contacts", true),
+                ),
+                CategoryState(
+                    kind = DatasetKind.SMS,
+                    permission = Manifest.permission.READ_SMS,
+                    enabled = prefs.getBoolean("cat_enabled_sms", true),
+                ),
+                CategoryState(
+                    kind = DatasetKind.CALL_LOGS,
+                    permission = Manifest.permission.READ_CALL_LOG,
+                    enabled = prefs.getBoolean("cat_enabled_call_logs", true),
+                ),
+                CategoryState(
+                    kind = DatasetKind.CALENDAR,
+                    permission = Manifest.permission.READ_CALENDAR,
+                    enabled = prefs.getBoolean("cat_enabled_calendar", true),
+                ),
+            ),
+            mtlsPaired = mtls.paired,
+            mtlsDeviceId = mtls.deviceId,
+            mtlsCaFingerprint = mtls.caFingerprint,
+            bgSyncEnabled = prefs.getBoolean("bg_sync_enabled", false),
+            bgIntervalHours = prefs.getLong("bg_interval_hours", 12L),
+            bgRequireCharging = prefs.getBoolean("bg_require_charging", true),
+            lastBgSyncSummary = formatBgSummary(),
+        )
+    }
+
+    private fun formatBgSummary(): String {
+        val ts = prefs.getLong("last_bg_sync_ms", 0L)
+        val status = prefs.getString("last_bg_sync_status", "").orEmpty()
+        if (ts <= 0L || status.isBlank()) {
+            return ""
+        }
+        val formattedTime = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+            .format(Date(ts))
+        return "$formattedTime ($status)"
     }
 
     fun updateServerUrl(url: String) {
@@ -95,6 +149,120 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateToken(token: String) {
         prefs.edit().putString("token", token).apply()
         _uiState.update { it.copy(token = token) }
+    }
+
+    fun pairWithUri(rawUri: String, onSuccessHaptic: () -> Unit = {}) {
+        val ctx = getApplication<Application>()
+        val trimmed = rawUri.trim()
+        val parsed = runCatching { Uri.parse(trimmed) }.getOrNull()
+        val serverUrl = parsed?.getQueryParameter("url").orEmpty().trim().trimEnd('/')
+        val fp = parsed?.getQueryParameter("fp").orEmpty().trim().lowercase()
+        val pairingToken = parsed?.getQueryParameter("token").orEmpty().trim()
+
+        if (parsed == null || parsed.scheme != "driodshadow" || parsed.host != "pair" ||
+            serverUrl.isEmpty() || fp.length != 64 || pairingToken.isEmpty()
+        ) {
+            _uiState.update {
+                it.copy(
+                    pairingError = ctx.getString(R.string.mtls_pair_invalid_uri),
+                    pairingMessage = "",
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update {
+                it.copy(pairingInProgress = true, pairingError = "", pairingMessage = "")
+            }
+            try {
+                val kp = MTLSStore.generateKeyPairAndSPKI()
+                val profile = ContentExtractor.buildDeviceProfile()
+                val devId = "${profile.manufacturer}-${profile.model}"
+                    .lowercase()
+                    .replace(Regex("[^a-z0-9._-]+"), "-")
+                    .trim('-')
+                    .ifEmpty { "android-companion" }
+
+                val resp = DriodShadowClient.exchangePairing(
+                    serverUrl = serverUrl,
+                    caFingerprint = fp,
+                    req = PairExchangeReq(
+                        pairingToken = pairingToken,
+                        deviceId = devId,
+                        deviceName = profile.marketName.ifBlank { profile.model },
+                        publicKeySpkiB64 = kp.publicKeySpkiB64,
+                    ),
+                )
+
+                mtlsStore.savePairing(
+                    privateKeyPkcs8 = kp.privateKeyPkcs8,
+                    clientCertPem = resp.clientCertPem,
+                    caCertPem = resp.caCertPem,
+                    serverUrl = serverUrl,
+                    caFingerprint = fp,
+                    deviceId = resp.deviceId,
+                    expiresAt = resp.expiresAt,
+                )
+                prefs.edit().putString("server_url", serverUrl).apply()
+
+                _uiState.update {
+                    it.copy(
+                        serverUrl = serverUrl,
+                        mtlsPaired = true,
+                        mtlsDeviceId = resp.deviceId,
+                        mtlsCaFingerprint = fp,
+                        pairingInProgress = false,
+                        pairingMessage = ctx.getString(R.string.mtls_pair_success, resp.deviceId),
+                        pairingError = "",
+                    )
+                }
+                onSuccessHaptic()
+                testConnection()
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        pairingInProgress = false,
+                        pairingMessage = "",
+                        pairingError = ctx.getString(
+                            R.string.mtls_pair_failed,
+                            e.message ?: e.javaClass.simpleName,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun unpairMtls() {
+        mtlsStore.clear()
+        _uiState.update {
+            it.copy(
+                mtlsPaired = false,
+                mtlsDeviceId = "",
+                mtlsCaFingerprint = "",
+                pairingMessage = "",
+                pairingError = "",
+            )
+        }
+    }
+
+    fun updateBackgroundSync(enabled: Boolean, intervalHours: Long, requireCharging: Boolean) {
+        val ctx = getApplication<Application>()
+        val safeHours = intervalHours.coerceAtLeast(1L)
+        prefs.edit()
+            .putBoolean("bg_sync_enabled", enabled)
+            .putLong("bg_interval_hours", safeHours)
+            .putBoolean("bg_require_charging", requireCharging)
+            .apply()
+        SyncScheduler.applySchedule(ctx, enabled, safeHours, requireCharging)
+        _uiState.update {
+            it.copy(
+                bgSyncEnabled = enabled,
+                bgIntervalHours = safeHours,
+                bgRequireCharging = requireCharging,
+            )
+        }
     }
 
     fun handleRemoteSyncIntent(serverPort: Int, token: String?) {
@@ -119,6 +287,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleCategory(kind: DatasetKind, enabled: Boolean) {
+        prefs.edit().putBoolean("cat_enabled_${kind.apiKind}", enabled).apply()
         _uiState.update { state ->
             state.copy(
                 categories = state.categories.map { cat ->
@@ -153,7 +322,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 cat.copy(granted = granted, count = count)
             }
-            _uiState.update { it.copy(categories = updated) }
+            _uiState.update {
+                it.copy(
+                    categories = updated,
+                    lastBgSyncSummary = formatBgSummary(),
+                )
+            }
         }
     }
 
@@ -163,7 +337,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(checkingHealth = true) }
             val banner = try {
-                val health: HealthResp = DriodShadowClient.checkHealth(url, token)
+                val health: HealthResp = DriodShadowClient.checkHealth(url, token, mtlsStore)
                 if (health.vaultState == "unlocked" || health.vaultState.isEmpty()) {
                     ConnectionBanner.Unlocked(health.version, health.snapshots)
                 } else {
@@ -194,14 +368,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             try {
                 val profile = ContentExtractor.buildDeviceProfile()
+                val devId = state.mtlsDeviceId.ifBlank {
+                    "${profile.manufacturer}-${profile.model}".lowercase().replace(' ', '-')
+                }
                 val session = DriodShadowClient.startSession(
                     baseUrl = state.serverUrl,
                     token = state.token,
                     req = StartSessionReq(
-                        deviceId = "${profile.manufacturer}-${profile.model}".lowercase().replace(' ', '-'),
+                        deviceId = devId,
                         deviceModel = profile.marketName,
                         androidVersion = profile.androidVersion,
                     ),
+                    mtlsStore = mtlsStore,
                 )
 
                 val profileBytes = json.encodeToString(DeviceProfile.serializer(), profile)
@@ -212,6 +390,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     sessionId = session.sessionId,
                     kind = "device_info",
                     jsonPayload = profileBytes,
+                    mtlsStore = mtlsStore,
                 )
 
                 val resolver = ctx.contentResolver
@@ -255,6 +434,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         sessionId = session.sessionId,
                         kind = cat.kind.apiKind,
                         jsonPayload = bytes,
+                        mtlsStore = mtlsStore,
                     )
                     uploadedCount++
                 }
@@ -267,6 +447,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     token = state.token,
                     sessionId = session.sessionId,
                     tags = listOf("android-companion", "personal-data"),
+                    mtlsStore = mtlsStore,
                 )
 
                 _uiState.update {

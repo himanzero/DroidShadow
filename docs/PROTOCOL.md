@@ -8,9 +8,12 @@
 - **LAN / Wireless Channel (Wi-Fi)**:
   - **Wireless ADB (Android 11+)**: Supported via `GET /api/v1/adb/mdns` (`adb mdns services`), `POST /api/v1/adb/pair`, and `POST /api/v1/adb/connect`.
   - **Companion HTTP Sync**: Connects to `http://<PC_LAN_IP>:<PORT>` (when the server is bound with `--addr 0.0.0.0:8765`).
-  - **`[Planned]` mTLS + `_driodshadow._tcp.local`**: QR-code pairing with SHA-256 certificate fingerprint exchange and mutual TLS client/server verification.
+  - **LAN mTLS (`--tls-addr 0.0.0.0:8766`)**:
+    - Web UI calls `POST /api/v1/pair/start` to issue a 5-minute single-use pairing token and render `driodshadow://pair?url=<https-url>&fp=<ca-sha256-hex>&token=<token>`.
+    - The Companion app scans the QR code, pins the CA SHA-256 fingerprint during TLS handshake, generates an ECDSA P-256 keypair, and calls `POST /api/v1/pair/exchange` with its SPKI public key to obtain a signed X.509 client certificate + CA PEM.
+    - Subsequent LAN requests over `--tls-addr` authenticate directly via the verified, non-revoked mTLS client certificate (`tlsauth.IsCertAuthorized`) without requiring `--token`.
 - **Bearer Token Auth**:
-  - When the server starts with `--token <secret>`, all `/api/v1/*` endpoints (except `GET /api/v1/health`) require `Authorization: Bearer <secret>`.
+  - Over plaintext HTTP, when the server starts with `--token <secret>`, all `/api/v1/*` endpoints (except `GET /api/v1/health`) require `Authorization: Bearer <secret>`.
 
 ---
 
@@ -98,12 +101,16 @@
 | `POST /api/v1/adb/install-companion` | Install bundled companion APK and configure `adb reverse` tunnel | Implemented |
 | `POST /api/v1/adb/sync-companion` | Configure `adb reverse` and launch Companion `ACTION_SYNC_NOW` over ADB | Implemented |
 | `POST /api/v1/adb/backup` & `GET .../status` | Start async ADB incremental backup (auto-triggers Companion sync if installed) | Implemented |
+| `POST /api/v1/pair/start` | Generate a 5-minute single-use mTLS QR pairing URI (`driodshadow://pair?...`) | Implemented |
+| `POST /api/v1/pair/exchange` | Exchange a pairing token + client SPKI public key for a signed X.509 client cert | Implemented |
+| `GET /api/v1/pair/devices` | List paired mTLS companion devices, CA fingerprint, and LAN IPs | Implemented |
+| `DELETE /api/v1/pair/devices/{id}` | Revoke a paired companion device's client certificate | Implemented |
 | `POST /api/v1/system/shutdown` | Opt-in graceful server shutdown (enabled in desktop / `--allow-shutdown`) | Implemented |
 
 ---
 
 ## 4. Protocol TODOs
 
-- [ ] **mTLS & QR Pairing**: Add ephemeral pairing token exchange and client certificate issuance for zero-config Wi-Fi companion sync.
+- [x] **mTLS & QR Pairing**: Implemented ephemeral pairing token exchange (`POST /api/v1/pair/{start,exchange}`), CA fingerprint pinning, and X.509 client certificate issuance/revocation.
 - [x] **WebSocket / SSE Progress Stream**: `GET /api/v1/events` streams live `adb_backup` progress, `adb_devices` hotplug updates, and `snapshot_committed` events.
 - [x] **Server-Triggered Companion Sync**: `POST /api/v1/adb/sync-companion` (and `include_companion` on ADB backup) configures `adb reverse` and launches `ACTION_SYNC_NOW`.
