@@ -348,5 +348,11 @@
   "structured.clearSelection": "Clear Selection",
   "structured.restoreSelectedBtn": "Restore Selected ({count}) to Phone",
   "structured.restoreThisContactBtn": "Restore This Contact to Phone",
-  "structured.restoreConfirmSelectedCount": "{count} selected record(s)"
+  "structured.restoreConfirmSelectedCount": "{count} selected record(s)",
+  "tabs.personal": "Personal Data",
+  "tabs.apps": "App Inventory",
+  "tabs.device": "Device Info",
+  "structured.emptyPersonal": "This snapshot has no personal data (Contacts, SMS, Call Logs, Calendar) yet.",
+  "structured.emptyApps": "This snapshot has no installed app inventory yet.",
+  "structured.emptyDevice": "This snapshot has no device profile yet."
 }

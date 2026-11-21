@@ -348,5 +348,11 @@
   "structured.clearSelection": "선택 해제",
   "structured.restoreSelectedBtn": "선택한 {count}개 휴대폰으로 복원",
   "structured.restoreThisContactBtn": "이 연락처만 휴대폰으로 복원",
-  "structured.restoreConfirmSelectedCount": "선택된 {count}개 항목"
+  "structured.restoreConfirmSelectedCount": "선택된 {count}개 항목",
+  "tabs.personal": "개인 데이터",
+  "tabs.apps": "앱 목록",
+  "tabs.device": "기기 정보",
+  "structured.emptyPersonal": "이 스냅샷에는 개인 데이터(연락처, SMS, 통화 기록, 캘린더)가 없습니다.",
+  "structured.emptyApps": "이 스냅샷에는 설치된 앱 목록이 없습니다.",
+  "structured.emptyDevice": "이 스냅샷에는 기기 정보가 없습니다."
 }

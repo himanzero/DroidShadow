@@ -348,5 +348,11 @@
   "structured.clearSelection": "Limpiar",
   "structured.restoreSelectedBtn": "Restaurar {count} seleccionado(s) al teléfono",
   "structured.restoreThisContactBtn": "Restaurar solo este contacto al teléfono",
-  "structured.restoreConfirmSelectedCount": "{count} registro(s) seleccionado(s)"
+  "structured.restoreConfirmSelectedCount": "{count} registro(s) seleccionado(s)",
+  "tabs.personal": "Datos personales",
+  "tabs.apps": "Aplicaciones",
+  "tabs.device": "Dispositivo",
+  "structured.emptyPersonal": "Esta instantánea aún no contiene datos personales (Contactos, SMS, Llamadas, Calendario).",
+  "structured.emptyApps": "Esta instantánea aún no contiene el inventario de aplicaciones.",
+  "structured.emptyDevice": "Esta instantánea aún no contiene la información del dispositivo."
 }

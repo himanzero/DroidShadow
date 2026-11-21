@@ -160,3 +160,21 @@ export const WifiIcon: React.FC<IconProps> = ({ size = 15, className }) => (
     <circle cx="12" cy="19.5" r="0.9" fill="currentColor" stroke="none" />
   </svg>
 );
+
+export const UsersIcon: React.FC<IconProps> = ({ size = 15, className }) => (
+  <svg {...baseProps(size, className)}>
+    <circle cx="9.5" cy="8.5" r="3.2" />
+    <path d="M3.5 19.5a6 6 0 0112 0" />
+    <path d="M16.2 6.2a2.6 2.6 0 010 4.6" />
+    <path d="M17.5 14.2a4.5 4.5 0 013.5 4.3" />
+  </svg>
+);
+
+export const GridIcon: React.FC<IconProps> = ({ size = 15, className }) => (
+  <svg {...baseProps(size, className)}>
+    <rect x="4" y="4" width="6.5" height="6.5" rx="1.5" />
+    <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" />
+    <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" />
+    <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" />
+  </svg>
+);

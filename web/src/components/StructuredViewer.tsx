@@ -23,9 +23,12 @@ import { formatDateTime, shortHash } from '../lib/format';
 import { CloseIcon, SearchIcon, SmartphoneIcon } from './Icons';
 import { LiquidDot } from './LiquidDot';
 
+export type StructuredViewMode = 'all' | 'personal' | 'apps' | 'device';
+
 interface StructuredViewerProps {
   snapshot: Snapshot | null;
   adbDevices: ADBDevicesResponse | null;
+  mode?: StructuredViewMode;
   onUnauthorized: () => void;
 }
 
@@ -54,6 +57,7 @@ function formatEpochMs(ms: number | undefined | null, locale: Locale): string {
 export const StructuredViewer: React.FC<StructuredViewerProps> = ({
   snapshot,
   adbDevices,
+  mode = 'all',
   onUnauthorized,
 }) => {
   const { t, locale } = useI18n();
@@ -61,12 +65,24 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
     () => (snapshot?.structured ? Object.keys(snapshot.structured).sort() : []),
     [snapshot],
   );
+  const visibleDatasetKeys = useMemo(() => {
+    switch (mode) {
+      case 'apps':
+        return datasetKeys.filter((k) => k === 'installed_apps');
+      case 'device':
+        return datasetKeys.filter((k) => k === 'device_info');
+      case 'personal':
+        return datasetKeys.filter((k) => k !== 'installed_apps' && k !== 'device_info');
+      default:
+        return datasetKeys;
+    }
+  }, [datasetKeys, mode]);
   const restorableKinds = useMemo(
     () =>
-      datasetKeys.filter(
+      visibleDatasetKeys.filter(
         (k) => k === 'contacts' || k === 'sms' || k === 'call_logs' || k === 'calendar',
       ),
-    [datasetKeys],
+    [visibleDatasetKeys],
   );
   const readyDevice = useMemo(
     () => (adbDevices?.devices ?? []).find((d) => d.state === 'device') ?? null,
@@ -135,18 +151,21 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
   };
 
   useEffect(() => {
-    if (datasetKeys.length === 0) {
+    if (visibleDatasetKeys.length === 0) {
       setSelectedKind('');
       setLoaded(null);
       return;
     }
-    if (!selectedKind || !datasetKeys.includes(selectedKind)) {
-      const preferred = datasetKeys.includes('installed_apps')
-        ? 'installed_apps'
-        : datasetKeys[0];
+    if (!selectedKind || !visibleDatasetKeys.includes(selectedKind)) {
+      const preferred =
+        mode === 'personal' && visibleDatasetKeys.includes('contacts')
+          ? 'contacts'
+          : visibleDatasetKeys.includes('installed_apps')
+            ? 'installed_apps'
+            : visibleDatasetKeys[0];
       setSelectedKind(preferred);
     }
-  }, [datasetKeys, selectedKind]);
+  }, [visibleDatasetKeys, selectedKind, mode]);
 
   const currentHash =
     snapshot && selectedKind ? (snapshot.structured?.[selectedKind]?.content_hash ?? '') : '';
@@ -286,8 +305,16 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
     );
   }, [apps, appSearch]);
 
-  if (!snapshot || datasetKeys.length === 0) {
-    return <p className="vault-subtitle">{t('structured.empty')}</p>;
+  if (!snapshot || visibleDatasetKeys.length === 0) {
+    const emptyKey =
+      mode === 'personal'
+        ? 'structured.emptyPersonal'
+        : mode === 'apps'
+          ? 'structured.emptyApps'
+          : mode === 'device'
+            ? 'structured.emptyDevice'
+            : 'structured.empty';
+    return <p className="vault-subtitle">{t(emptyKey)}</p>;
   }
 
   const labelForKind = (kind: string) => {
@@ -397,54 +424,63 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
     }
   }
 
+  const showKindChips = visibleDatasetKeys.length > 1 || (mode !== 'apps' && mode !== 'device');
+  const showSearchBox = Boolean(apps || contacts || smsList || callLogs || calendarEvents);
+
   return (
     <div>
-      <div className="toolbar">
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {datasetKeys.map((k) => (
-            <button
-              key={k}
-              type="button"
-              className="editorial-btn"
-              style={
-                selectedKind === k
-                  ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' }
-                  : undefined
-              }
-              onClick={() => {
-                setSelectedKind(k);
-                setAppSearch('');
-              }}
-            >
-              {labelForKind(k)}
-            </button>
-          ))}
-        </div>
+      {(showKindChips || showSearchBox) && (
+        <div className="toolbar">
+          {showKindChips ? (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {visibleDatasetKeys.map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  className="editorial-btn"
+                  style={
+                    selectedKind === k
+                      ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' }
+                      : undefined
+                  }
+                  onClick={() => {
+                    setSelectedKind(k);
+                    setAppSearch('');
+                  }}
+                >
+                  {labelForKind(k)}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div />
+          )}
 
-        {(apps || contacts || smsList || callLogs || calendarEvents) && (
-          <div className="search-box">
-            <SearchIcon size={15} className="search-icon" />
-            <input
-              type="search"
-              className="input-field"
-              value={appSearch}
-              onChange={(e) => setAppSearch(e.target.value)}
-              placeholder={
-                contacts
-                  ? t('structured.contactsSearchPlaceholder')
-                  : smsList
-                    ? t('structured.smsSearchPlaceholder')
-                    : callLogs
-                      ? t('structured.callsSearchPlaceholder')
-                      : calendarEvents
-                        ? t('structured.calendarSearchPlaceholder')
-                        : t('structured.appsSearchPlaceholder')
-              }
-              aria-label={t('structured.appsSearchPlaceholder')}
-            />
-          </div>
-        )}
-      </div>
+          {showSearchBox && (
+            <div className="search-box">
+              <SearchIcon size={15} className="search-icon" />
+              <input
+                type="search"
+                className="input-field"
+                value={appSearch}
+                onChange={(e) => setAppSearch(e.target.value)}
+                placeholder={
+                  contacts
+                    ? t('structured.contactsSearchPlaceholder')
+                    : smsList
+                      ? t('structured.smsSearchPlaceholder')
+                      : callLogs
+                        ? t('structured.callsSearchPlaceholder')
+                        : calendarEvents
+                          ? t('structured.calendarSearchPlaceholder')
+                          : t('structured.appsSearchPlaceholder')
+                }
+                aria-label={t('structured.appsSearchPlaceholder')}
+              />
+            </div>
+          )}
+        </div>
+      )}
 
       {restorableKinds.length > 0 && (
         <div
@@ -773,11 +809,12 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
                     }
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0 }}>
                       <input
                         type="checkbox"
                         checked={isSelected}
+                        style={{ marginTop: 3, flexShrink: 0 }}
                         aria-label={c.display_name || c.id}
                         onClick={(e) => e.stopPropagation()}
                         onChange={() => toggleRecordSelection('contacts', c.id)}
@@ -920,10 +957,11 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
                   className="app-item"
                   style={{ borderColor: isSelected ? 'var(--accent)' : undefined }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                     <input
                       type="checkbox"
                       checked={isSelected}
+                      style={{ marginTop: 3, flexShrink: 0 }}
                       aria-label={c.cached_name || c.number || c.id}
                       onChange={() => toggleRecordSelection('call_logs', c.id)}
                     />
@@ -993,10 +1031,11 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
                   className="app-item"
                   style={{ borderColor: isSelected ? 'var(--accent)' : undefined }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                     <input
                       type="checkbox"
                       checked={isSelected}
+                      style={{ marginTop: 3, flexShrink: 0 }}
                       aria-label={ev.title || ev.id}
                       onChange={() => toggleRecordSelection('calendar', ev.id)}
                     />

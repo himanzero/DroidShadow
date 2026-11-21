@@ -348,5 +348,11 @@
   "structured.clearSelection": "清除選取",
   "structured.restoreSelectedBtn": "還原所選 {count} 項回手機",
   "structured.restoreThisContactBtn": "僅還原此聯絡人回手機",
-  "structured.restoreConfirmSelectedCount": "已精選 {count} 筆記錄"
+  "structured.restoreConfirmSelectedCount": "已精選 {count} 筆記錄",
+  "tabs.personal": "個人資料",
+  "tabs.apps": "應用程式清單",
+  "tabs.device": "裝置資訊",
+  "structured.emptyPersonal": "此快照尚未包含個人資料（聯絡人、簡訊、通話記錄、日曆）。",
+  "structured.emptyApps": "此快照尚未包含已安裝應用程式清單。",
+  "structured.emptyDevice": "此快照尚未包含裝置規格資訊。"
 }

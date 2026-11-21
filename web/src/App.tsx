@@ -5,6 +5,7 @@ import { EditorialCard } from './components/EditorialCard';
 import { FileExplorer } from './components/FileExplorer';
 import {
   CpuIcon,
+  GridIcon,
   LayersIcon,
   LockIcon,
   MoonIcon,
@@ -13,6 +14,7 @@ import {
   ShieldVaultIcon,
   SmartphoneIcon,
   SunIcon,
+  UsersIcon,
 } from './components/Icons';
 import { LiquidDot } from './components/LiquidDot';
 import { SnapshotTimeline } from './components/SnapshotTimeline';
@@ -49,7 +51,7 @@ import {
 import { shortHash } from './lib/format';
 import { getInitialTheme, toggleThemeWithIris, type Theme } from './lib/theme';
 
-type WorkspaceTab = 'files' | 'structured' | 'diagnostics';
+type WorkspaceTab = 'files' | 'personal' | 'apps' | 'device' | 'diagnostics';
 
 const INITIAL_ADB_STATE: ADBBackupState = {
   state: 'idle',
@@ -504,12 +506,32 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={activeTab === 'structured'}
+                  aria-selected={activeTab === 'personal'}
                   className="tab-btn"
-                  onClick={() => switchTab('structured')}
+                  onClick={() => switchTab('personal')}
+                >
+                  <UsersIcon size={14} />
+                  <span>{t('tabs.personal')}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'apps'}
+                  className="tab-btn"
+                  onClick={() => switchTab('apps')}
+                >
+                  <GridIcon size={14} />
+                  <span>{t('tabs.apps')}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'device'}
+                  className="tab-btn"
+                  onClick={() => switchTab('device')}
                 >
                   <SmartphoneIcon size={14} />
-                  <span>{t('tabs.structured')}</span>
+                  <span>{t('tabs.device')}</span>
                 </button>
                 <button
                   type="button"
@@ -539,10 +561,27 @@ export const App: React.FC = () => {
                     onUnauthorized={handleUnauthorized}
                   />
                 )}
-                {activeTab === 'structured' && (
+                {activeTab === 'personal' && (
                   <StructuredViewer
                     snapshot={selectedSnapshot}
                     adbDevices={adbDevices}
+                    mode="personal"
+                    onUnauthorized={handleUnauthorized}
+                  />
+                )}
+                {activeTab === 'apps' && (
+                  <StructuredViewer
+                    snapshot={selectedSnapshot}
+                    adbDevices={adbDevices}
+                    mode="apps"
+                    onUnauthorized={handleUnauthorized}
+                  />
+                )}
+                {activeTab === 'device' && (
+                  <StructuredViewer
+                    snapshot={selectedSnapshot}
+                    adbDevices={adbDevices}
+                    mode="device"
                     onUnauthorized={handleUnauthorized}
                   />
                 )}
