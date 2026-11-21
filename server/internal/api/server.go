@@ -2,7 +2,9 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
@@ -90,9 +92,18 @@ type Server struct {
 	restoreCancel context.CancelFunc
 	restoreWG     sync.WaitGroup
 
+	restoreFilterMu sync.Mutex
+	restoreFilters  map[string]restoreFilterEntry
+
 	hub     *sseHub
 	sseStop chan struct{}
 	sseWG   sync.WaitGroup
+}
+
+type restoreFilterEntry struct {
+	SnapshotID string
+	RecordIDs  map[string]map[string]struct{}
+	ExpiresAt  time.Time
 }
 
 // NewServer constructs an API Server backed by r. If authToken is non-empty,
@@ -1067,9 +1078,96 @@ func (s *Server) handleSnapshotStructuredGet(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	filterID := strings.TrimSpace(r.URL.Query().Get("filter_id"))
+	if filterID != "" {
+		idSet, valid := s.lookupRestoreFilter(filterID, snap.ID, kind)
+		if !valid {
+			writeError(w, http.StatusNotFound, "restore filter not found or expired")
+			return
+		}
+		if len(idSet) > 0 {
+			var rawBuf bytes.Buffer
+			if err := active.ReadChunksTo(ref.Chunks, ref.ContentHash, &rawBuf); err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			filtered, err := filterStructuredRecordsByID(rawBuf.Bytes(), idSet)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.Header().Set("Content-Length", strconv.Itoa(len(filtered)))
+			_, _ = w.Write(filtered)
+			return
+		}
+	}
+
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Length", strconv.FormatInt(ref.Size, 10))
 	_ = active.ReadChunksTo(ref.Chunks, ref.ContentHash, w)
+}
+
+func (s *Server) registerRestoreFilter(snapshotID string, recordIDs map[string]map[string]struct{}) string {
+	var raw [12]byte
+	_, _ = rand.Read(raw[:])
+	id := "flt-" + hex.EncodeToString(raw[:])
+	now := time.Now().UTC()
+
+	s.restoreFilterMu.Lock()
+	defer s.restoreFilterMu.Unlock()
+	if s.restoreFilters == nil {
+		s.restoreFilters = make(map[string]restoreFilterEntry)
+	}
+	for k, v := range s.restoreFilters {
+		if now.After(v.ExpiresAt) {
+			delete(s.restoreFilters, k)
+		}
+	}
+	s.restoreFilters[id] = restoreFilterEntry{
+		SnapshotID: snapshotID,
+		RecordIDs:  recordIDs,
+		ExpiresAt:  now.Add(30 * time.Minute),
+	}
+	return id
+}
+
+func (s *Server) lookupRestoreFilter(filterID, snapshotID, kind string) (map[string]struct{}, bool) {
+	now := time.Now().UTC()
+	s.restoreFilterMu.Lock()
+	defer s.restoreFilterMu.Unlock()
+	entry, ok := s.restoreFilters[filterID]
+	if !ok {
+		return nil, false
+	}
+	if now.After(entry.ExpiresAt) {
+		delete(s.restoreFilters, filterID)
+		return nil, false
+	}
+	if entry.SnapshotID != snapshotID {
+		return nil, false
+	}
+	return entry.RecordIDs[kind], true
+}
+
+func filterStructuredRecordsByID(rawJSON []byte, idSet map[string]struct{}) ([]byte, error) {
+	var items []json.RawMessage
+	if err := json.Unmarshal(rawJSON, &items); err != nil {
+		return nil, fmt.Errorf("decode structured array: %w", err)
+	}
+	out := make([]json.RawMessage, 0, len(idSet))
+	for _, item := range items {
+		var meta struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(item, &meta); err != nil {
+			continue
+		}
+		if _, match := idSet[meta.ID]; match {
+			out = append(out, item)
+		}
+	}
+	return json.Marshal(out)
 }
 
 func (s *Server) loadMutableSession(w http.ResponseWriter, id string) (*Session, bool) {

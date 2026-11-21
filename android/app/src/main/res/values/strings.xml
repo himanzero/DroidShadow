@@ -86,4 +86,6 @@
     <string name="restore_stat_row">%1$s: %2$d restored · %3$d skipped · %4$d failed</string>
     <string name="restore_err_no_selection">Load a snapshot and select at least one personal dataset to restore.</string>
     <string name="restore_err_failed">Restore failed: %1$s</string>
+    <string name="restore_filter_active">Filtered mode: restoring %1$d selected item(s) chosen in PC Web UI.</string>
+    <string name="restore_filter_clear">Switch to full dataset</string>
 </resources>

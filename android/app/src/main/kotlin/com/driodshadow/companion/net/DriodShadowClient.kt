@@ -146,11 +146,17 @@ object DriodShadowClient {
         snapshotId: String,
         kind: String,
         mtlsStore: MTLSStore? = null,
+        filterId: String = "",
     ): String {
         val mtls = mtlsConfigIfNeeded(baseUrl, mtlsStore)
+        val qs = if (filterId.isNotBlank()) {
+            "?filter_id=${java.net.URLEncoder.encode(filterId.trim(), "UTF-8")}"
+        } else {
+            ""
+        }
         return request(
             method = "GET",
-            url = "${normalizeBase(baseUrl)}/api/v1/snapshots/$snapshotId/structured/$kind",
+            url = "${normalizeBase(baseUrl)}/api/v1/snapshots/$snapshotId/structured/$kind$qs",
             token = token,
             bodyBytes = null,
             contentType = null,

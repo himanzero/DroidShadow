@@ -86,4 +86,6 @@
     <string name="restore_stat_row">%1$s：成功写回 %2$d 条 · 去重跳过 %3$d 条 · 失败 %4$d 条</string>
     <string name="restore_err_no_selection">请先加载快照并至少选择一项要恢复的数据集。</string>
     <string name="restore_err_failed">恢复失败：%1$s</string>
+    <string name="restore_filter_active">精选模式：仅恢复电脑网页端勾选的 %1$d 条记录。</string>
+    <string name="restore_filter_clear">改为恢复全部条目</string>
 </resources>

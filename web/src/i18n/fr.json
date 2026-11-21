@@ -343,5 +343,10 @@
   "structured.restoreConfirmDedupNote": "Déduplication sûre : les entrées déjà présentes sont ignorées sans effacer vos données. Rien n’est écrit tant que vous n’avez pas validé les permissions et lancé la restauration sur le téléphone.",
   "structured.restoreConfirmSmsNote": "La restauration des SMS nécessite de définir temporairement DriodShadow comme application SMS par défaut sur le téléphone ; pensez à rétablir l’app d’origine ensuite.",
   "structured.restoreConfirmCancel": "Annuler",
-  "structured.restoreConfirmProceed": "Ouvrir Companion sur le téléphone"
+  "structured.restoreConfirmProceed": "Ouvrir Companion sur le téléphone",
+  "structured.selectAllVisible": "Tout sélectionner",
+  "structured.clearSelection": "Effacer",
+  "structured.restoreSelectedBtn": "Restaurer {count} élément(s) sur le téléphone",
+  "structured.restoreThisContactBtn": "Restaurer ce contact sur le téléphone",
+  "structured.restoreConfirmSelectedCount": "{count} enregistrement(s) sélectionné(s)"
 }

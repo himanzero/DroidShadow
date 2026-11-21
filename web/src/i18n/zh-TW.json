@@ -343,5 +343,10 @@
   "structured.restoreConfirmDedupNote": "安全去重保障：還原過程僅執行去重寫入，不會清除手機現有資料；開啟 Companion 後，仍須由您在手機畫面確認權限並點擊開始還原才會正式寫入。",
   "structured.restoreConfirmSmsNote": "還原簡訊需要您在手機上將 DriodShadow 暫時設為「預設簡訊應用程式」，完成後請記得切回原簡訊應用。",
   "structured.restoreConfirmCancel": "取消",
-  "structured.restoreConfirmProceed": "在手機開啟 Companion"
+  "structured.restoreConfirmProceed": "在手機開啟 Companion",
+  "structured.selectAllVisible": "全選目前",
+  "structured.clearSelection": "清除選取",
+  "structured.restoreSelectedBtn": "還原所選 {count} 項到手機",
+  "structured.restoreThisContactBtn": "僅還原此聯絡人到手機",
+  "structured.restoreConfirmSelectedCount": "已精選 {count} 筆記錄"
 }

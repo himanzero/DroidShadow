@@ -86,6 +86,8 @@ class MainActivity : ComponentActivity() {
         val token: String?,
         val snapshotId: String?,
         val kindsCsv: String?,
+        val filterId: String?,
+        val selectedCount: Int,
     )
 
     private val remoteSyncReq = mutableStateOf<RemoteSyncRequest?>(null)
@@ -131,6 +133,8 @@ class MainActivity : ComponentActivity() {
             val token = intent.getStringExtra("token")
             val snapshotId = intent.getStringExtra("snapshot_id")
             val kindsCsv = intent.getStringExtra("kinds")
+            val filterId = intent.getStringExtra("filter_id")
+            val selectedCount = intent.getIntExtra("selected_count", 0)
             restoreSeq += 1
             remoteRestoreReq.value = RemoteRestoreRequest(
                 seq = restoreSeq,
@@ -138,6 +142,8 @@ class MainActivity : ComponentActivity() {
                 token = token,
                 snapshotId = snapshotId,
                 kindsCsv = kindsCsv,
+                filterId = filterId,
+                selectedCount = selectedCount,
             )
             return
         }
@@ -190,7 +196,14 @@ fun DriodShadowCompanionScreen(
         val req = remoteRestoreRequest ?: return@LaunchedEffect
         if (req.seq > lastHandledRestoreSeq.intValue) {
             lastHandledRestoreSeq.intValue = req.seq
-            vm.handleRemoteRestoreIntent(req.port, req.token, req.snapshotId, req.kindsCsv)
+            vm.handleRemoteRestoreIntent(
+                serverPort = req.port,
+                token = req.token,
+                snapshotId = req.snapshotId,
+                kindsCsv = req.kindsCsv,
+                filterId = req.filterId,
+                selectedCount = req.selectedCount,
+            )
         }
     }
 
@@ -461,6 +474,10 @@ fun DriodShadowCompanionScreen(
                 onOpenDefaultApps = {
                     haptics.tap()
                     context.startActivity(DefaultSmsHelper.createManageDefaultAppsIntent())
+                },
+                onClearFilter = {
+                    haptics.snap()
+                    vm.clearRestoreFilter()
                 },
                 onRestoreNow = {
                     haptics.toggle()
@@ -874,6 +891,7 @@ private fun RestorePersonalCard(
     onGrantWritePerms: (Array<String>) -> Unit,
     onRequestDefaultSms: () -> Unit,
     onOpenDefaultApps: () -> Unit,
+    onClearFilter: () -> Unit,
     onRestoreNow: () -> Unit,
 ) {
     val selectedSnap = state.vaultSnapshots.firstOrNull { it.id == state.selectedRestoreSnapshotId }
@@ -997,6 +1015,41 @@ private fun RestorePersonalCard(
                                 enabled = !state.restoring,
                                 onClick = { onToggleKind(kind) },
                                 label = { Text(stringResource(titleRes)) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (state.restoreFilterId.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = PrismCobalt.copy(alpha = 0.12f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.restore_filter_active,
+                                state.restoreFilterSelectedCount.coerceAtLeast(1),
+                            ),
+                            color = PrismCobalt,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        OutlinedButton(
+                            enabled = !state.restoring,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            onClick = onClearFilter,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.restore_filter_clear),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }

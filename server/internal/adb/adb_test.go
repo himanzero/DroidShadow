@@ -773,7 +773,7 @@ func TestTriggerCompanionRestore(t *testing.T) {
 	client := NewClientWithRunner(capRunner)
 	ctx := context.Background()
 
-	err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "tok'sec", "snap-001", []string{"contacts", "sms", "contacts"})
+	err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "tok'sec", "snap-001", []string{"contacts", "sms", "contacts"}, "flt-abc", 2)
 	if err != nil {
 		t.Fatalf("TriggerCompanionRestore failed: %v", err)
 	}
@@ -781,15 +781,18 @@ func TestTriggerCompanionRestore(t *testing.T) {
 		t.Fatalf("expected 1 adb invocation, got %d", len(capRunner.cmds))
 	}
 	got := capRunner.cmds[0]
-	if !strings.Contains(got, "ACTION_RESTORE_PERSONAL") || !strings.Contains(got, "--es snapshot_id 'snap-001'") || !strings.Contains(got, "--es kinds 'contacts,sms'") {
+	if !strings.Contains(got, "ACTION_RESTORE_PERSONAL") || !strings.Contains(got, "--es snapshot_id 'snap-001'") || !strings.Contains(got, "--es kinds 'contacts,sms'") || !strings.Contains(got, "--es filter_id 'flt-abc'") || !strings.Contains(got, "--ei selected_count 2") {
 		t.Fatalf("unexpected am start command: %s", got)
 	}
 
-	if err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "", "bad;id", []string{"contacts"}); err == nil {
+	if err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "", "bad;id", []string{"contacts"}, "", 0); err == nil {
 		t.Fatal("expected invalid snapshot_id to fail")
 	}
-	if err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "", "snap-001", []string{"bogus"}); err == nil {
+	if err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "", "snap-001", []string{"bogus"}, "", 0); err == nil {
 		t.Fatal("expected unsupported kind to fail")
+	}
+	if err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "", "snap-001", []string{"contacts"}, "bad;flt", 1); err == nil {
+		t.Fatal("expected invalid filter_id to fail")
 	}
 }
 

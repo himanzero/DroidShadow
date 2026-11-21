@@ -95,6 +95,8 @@ data class MainUiState(
     val writeCalendarGranted: Boolean = false,
     val isDefaultSmsApp: Boolean = false,
     val smsRestoreCompletedBanner: Boolean = false,
+    val restoreFilterId: String = "",
+    val restoreFilterSelectedCount: Int = 0,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -539,6 +541,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         token: String?,
         snapshotId: String?,
         kindsCsv: String?,
+        filterId: String? = null,
+        selectedCount: Int = 0,
     ) {
         if (serverPort in 1..65535) {
             updateServerUrl("http://127.0.0.1:$serverPort")
@@ -553,12 +557,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ?.mapNotNull { raw -> DatasetKind.entries.firstOrNull { it.apiKind == raw } }
             ?.toSet()
             ?.takeIf { it.isNotEmpty() }
-        loadVaultSnapshots(preferredSnapshotId = snapshotId, preferredKinds = parsedKinds)
+        loadVaultSnapshots(
+            preferredSnapshotId = snapshotId,
+            preferredKinds = parsedKinds,
+            filterId = filterId.orEmpty().trim(),
+            filterSelectedCount = selectedCount,
+        )
+    }
+
+    fun clearRestoreFilter() {
+        _uiState.update {
+            it.copy(restoreFilterId = "", restoreFilterSelectedCount = 0)
+        }
     }
 
     fun loadVaultSnapshots(
         preferredSnapshotId: String? = null,
         preferredKinds: Set<DatasetKind>? = null,
+        filterId: String = "",
+        filterSelectedCount: Int = 0,
     ) {
         val ctx = getApplication<Application>()
         val state = _uiState.value
@@ -569,6 +586,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     restoreError = "",
                     restoreStats = emptyList(),
                     smsRestoreCompletedBanner = false,
+                    restoreFilterId = filterId,
+                    restoreFilterSelectedCount = if (filterId.isNotBlank()) filterSelectedCount else 0,
                 )
             }
             try {
@@ -635,6 +654,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 restoreStats = emptyList(),
                 restoreError = "",
                 smsRestoreCompletedBanner = false,
+                restoreFilterId = "",
+                restoreFilterSelectedCount = 0,
             )
         }
     }
@@ -695,6 +716,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         snapshotId = snap.id,
                         kind = kind.apiKind,
                         mtlsStore = mtlsStore,
+                        filterId = state.restoreFilterId,
                     )
 
                     val stat = when (kind) {

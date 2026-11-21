@@ -84,7 +84,11 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
   const [companionBusy, setCompanionBusy] = useState(false);
   const [companionBanner, setCompanionBanner] = useState<string | null>(null);
   const [companionError, setCompanionError] = useState<string | null>(null);
-  const [pendingRestoreKinds, setPendingRestoreKinds] = useState<string[] | null>(null);
+  const [selectedIdsByKind, setSelectedIdsByKind] = useState<Record<string, Record<string, boolean>>>({});
+  const [pendingRestoreReq, setPendingRestoreReq] = useState<{
+    kinds: string[];
+    recordIds?: Record<string, string[]>;
+  } | null>(null);
   const contactDialogRef = useRef<HTMLDialogElement | null>(null);
   const restoreConfirmDialogRef = useRef<HTMLDialogElement | null>(null);
 
@@ -96,7 +100,8 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
   useEffect(() => {
     setCompanionBanner(null);
     setCompanionError(null);
-    setPendingRestoreKinds(null);
+    setSelectedIdsByKind({});
+    setPendingRestoreReq(null);
   }, [snapshot?.id]);
 
   useEffect(() => {
@@ -112,12 +117,12 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
   useEffect(() => {
     const dlg = restoreConfirmDialogRef.current;
     if (!dlg) return;
-    if (pendingRestoreKinds && pendingRestoreKinds.length > 0) {
+    if (pendingRestoreReq && pendingRestoreReq.kinds.length > 0) {
       if (!dlg.open) dlg.showModal();
     } else if (dlg.open) {
       dlg.close();
     }
-  }, [pendingRestoreKinds]);
+  }, [pendingRestoreReq]);
 
   const handleListScroll = (totalCount: number) => (e: React.UIEvent<HTMLDivElement>) => {
     if (visibleLimit >= totalCount) {
@@ -304,7 +309,45 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
     }
   };
 
-  const handleCompanionRestore = async (kinds: string[]) => {
+  const toggleRecordSelection = (kind: string, id: string) => {
+    if (!id) return;
+    setSelectedIdsByKind((prev) => {
+      const curr = prev[kind] ?? {};
+      const nextKind = { ...curr };
+      if (nextKind[id]) {
+        delete nextKind[id];
+      } else {
+        nextKind[id] = true;
+      }
+      return { ...prev, [kind]: nextKind };
+    });
+  };
+
+  const selectAllForKind = (kind: string, ids: string[]) => {
+    setSelectedIdsByKind((prev) => {
+      const nextKind: Record<string, boolean> = {};
+      for (const id of ids) {
+        if (id) nextKind[id] = true;
+      }
+      return { ...prev, [kind]: nextKind };
+    });
+  };
+
+  const clearKindSelection = (kind: string) => {
+    setSelectedIdsByKind((prev) => {
+      const next = { ...prev };
+      delete next[kind];
+      return next;
+    });
+  };
+
+  const selectedIdsFor = (kind: string): string[] =>
+    Object.keys(selectedIdsByKind[kind] ?? {});
+
+  const handleCompanionRestore = async (
+    kinds: string[],
+    recordIds?: Record<string, string[]>,
+  ) => {
     if (!snapshot || kinds.length === 0 || !readyDevice) {
       return;
     }
@@ -312,7 +355,12 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
     setCompanionBanner(null);
     setCompanionError(null);
     try {
-      const resp = await triggerCompanionRestore(snapshot.id, kinds, readyDevice.serial);
+      const resp = await triggerCompanionRestore(
+        snapshot.id,
+        kinds,
+        readyDevice.serial,
+        recordIds,
+      );
       const kindLabels = resp.kinds.map((k) => labelForKind(k)).join(', ');
       setCompanionBanner(
         t('structured.restoreLaunched', {
@@ -320,7 +368,7 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
           kinds: kindLabels,
         }),
       );
-      setPendingRestoreKinds(null);
+      setPendingRestoreReq(null);
     } catch (err) {
       if (err instanceof UnauthorizedError) {
         onUnauthorized();
@@ -331,13 +379,23 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
       } else {
         setCompanionError(err instanceof Error ? err.message : String(err));
       }
-      setPendingRestoreKinds(null);
+      setPendingRestoreReq(null);
     } finally {
       setCompanionBusy(false);
     }
   };
 
   const activeIsPersonal = restorableKinds.some((k) => k === selectedKind);
+  const activeSelectedIds = activeIsPersonal ? selectedIdsFor(selectedKind) : [];
+  const totalSelectedMap: Record<string, string[]> = {};
+  let totalSelectedCount = 0;
+  for (const k of restorableKinds) {
+    const ids = selectedIdsFor(k);
+    if (ids.length > 0) {
+      totalSelectedMap[k] = ids;
+      totalSelectedCount += ids.length;
+    }
+  }
 
   return (
     <div>
@@ -413,12 +471,48 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
           </div>
 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            {activeIsPersonal && (
+            {totalSelectedCount > 0 && (
+              <>
+                <button
+                  type="button"
+                  className="editorial-btn"
+                  disabled={companionBusy}
+                  onClick={() => setSelectedIdsByKind({})}
+                >
+                  {t('structured.clearSelection')}
+                </button>
+                <button
+                  type="button"
+                  className="editorial-btn"
+                  style={
+                    readyDevice
+                      ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' }
+                      : undefined
+                  }
+                  disabled={companionBusy || !readyDevice}
+                  onClick={() =>
+                    setPendingRestoreReq({
+                      kinds: Object.keys(totalSelectedMap),
+                      recordIds: totalSelectedMap,
+                    })
+                  }
+                >
+                  <SmartphoneIcon size={14} />
+                  <span>
+                    {companionBusy
+                      ? t('structured.restoreLaunching')
+                      : t('structured.restoreSelectedBtn', { count: totalSelectedCount })}
+                  </span>
+                </button>
+              </>
+            )}
+
+            {activeIsPersonal && activeSelectedIds.length === 0 && (
               <button
                 type="button"
                 className="editorial-btn"
                 disabled={companionBusy || !readyDevice}
-                onClick={() => setPendingRestoreKinds([selectedKind])}
+                onClick={() => setPendingRestoreReq({ kinds: [selectedKind] })}
               >
                 <SmartphoneIcon size={14} />
                 <span>
@@ -429,7 +523,7 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
               </button>
             )}
 
-            {(!activeIsPersonal || restorableKinds.length > 1) && (
+            {totalSelectedCount === 0 && (!activeIsPersonal || restorableKinds.length > 1) && (
               <button
                 type="button"
                 className="editorial-btn"
@@ -439,7 +533,7 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
                     : undefined
                 }
                 disabled={companionBusy || !readyDevice}
-                onClick={() => setPendingRestoreKinds(restorableKinds)}
+                onClick={() => setPendingRestoreReq({ kinds: restorableKinds })}
               >
                 <SmartphoneIcon size={14} />
                 <span>
@@ -601,6 +695,22 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
                   <button
                     type="button"
                     className="file-action-btn"
+                    onClick={() =>
+                      selectedIdsFor('contacts').length > 0
+                        ? clearKindSelection('contacts')
+                        : selectAllForKind(
+                            'contacts',
+                            filteredContacts.map((c) => c.id),
+                          )
+                    }
+                  >
+                    {selectedIdsFor('contacts').length > 0
+                      ? t('structured.clearSelection')
+                      : t('structured.selectAllVisible')}
+                  </button>
+                  <button
+                    type="button"
+                    className="file-action-btn"
                     onClick={() => {
                       const vcf = buildContactsVCard(filteredContacts);
                       downloadTextFile(
@@ -644,13 +754,17 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
                 (c.nickname ? 1 : 0) +
                 (c.note ? 1 : 0);
               const orgLine = [c.organization, c.title].filter(Boolean).join(' · ');
+              const isSelected = Boolean(selectedIdsByKind.contacts?.[c.id]);
               return (
                 <div
                   key={`${c.id}-${idx}`}
                   role="button"
                   tabIndex={0}
                   className="app-item"
-                  style={{ cursor: 'pointer' }}
+                  style={{
+                    cursor: 'pointer',
+                    borderColor: isSelected ? 'var(--accent)' : undefined,
+                  }}
                   onClick={() => setSelectedContact(c)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
@@ -660,8 +774,17 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    <div style={{ fontWeight: 600, fontSize: 13.5 }}>
-                      {c.display_name || t('structured.unnamedContact')}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        aria-label={c.display_name || c.id}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={() => toggleRecordSelection('contacts', c.id)}
+                      />
+                      <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+                        {c.display_name || t('structured.unnamedContact')}
+                      </div>
                     </div>
                     {extraCount > 0 && (
                       <span className="tag-chip" style={{ fontSize: 11 }}>
@@ -686,107 +809,212 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
 
       {!loading && !error && smsList && (
         <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 10, flexWrap: 'wrap' }}>
             <h4 className="font-serif-display" style={{ margin: 0, fontSize: 18 }}>
               {t('structured.datasetTabSms')}
             </h4>
-            <span className="font-mono-num" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
-              {t('structured.recordsCount', { shown: filteredSms.length, total: smsList.length })}
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span className="font-mono-num" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+                {t('structured.recordsCount', { shown: filteredSms.length, total: smsList.length })}
+              </span>
+              {filteredSms.length > 0 && (
+                <button
+                  type="button"
+                  className="file-action-btn"
+                  onClick={() =>
+                    selectedIdsFor('sms').length > 0
+                      ? clearKindSelection('sms')
+                      : selectAllForKind(
+                          'sms',
+                          filteredSms.map((m) => m.id),
+                        )
+                  }
+                >
+                  {selectedIdsFor('sms').length > 0
+                    ? t('structured.clearSelection')
+                    : t('structured.selectAllVisible')}
+                </button>
+              )}
+            </div>
           </div>
           <div
             className="kv-list"
             style={{ maxHeight: '60vh', overflowY: 'auto', paddingRight: 4 }}
             onScroll={handleListScroll(filteredSms.length)}
           >
-            {filteredSms.slice(0, visibleLimit).map((m, idx) => (
-              <div key={`${m.id}-${idx}`} className="app-item">
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                  <span className="font-mono-num" style={{ fontWeight: 600, fontSize: 13 }}>{m.address}</span>
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                    <span className="tag-chip">{m.type}</span>
-                    <span className="font-mono-num" style={{ fontSize: 11.5, color: 'var(--fg-subtle)' }}>
-                      {formatEpochMs(m.date_ms, locale)}
-                    </span>
+            {filteredSms.slice(0, visibleLimit).map((m, idx) => {
+              const isSelected = Boolean(selectedIdsByKind.sms?.[m.id]);
+              return (
+                <div
+                  key={`${m.id}-${idx}`}
+                  className="app-item"
+                  style={{ borderColor: isSelected ? 'var(--accent)' : undefined }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        aria-label={m.address || m.id}
+                        onChange={() => toggleRecordSelection('sms', m.id)}
+                      />
+                      <span className="font-mono-num" style={{ fontWeight: 600, fontSize: 13 }}>{m.address}</span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <span className="tag-chip">{m.type}</span>
+                      <span className="font-mono-num" style={{ fontSize: 11.5, color: 'var(--fg-subtle)' }}>
+                        {formatEpochMs(m.date_ms, locale)}
+                      </span>
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--fg-muted)', whiteSpace: 'pre-wrap' }}>
+                    {m.body}
                   </div>
                 </div>
-                <div style={{ fontSize: 12.5, lineHeight: 1.5, color: 'var(--fg-muted)', whiteSpace: 'pre-wrap' }}>
-                  {m.body}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
 
       {!loading && !error && callLogs && (
         <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 10, flexWrap: 'wrap' }}>
             <h4 className="font-serif-display" style={{ margin: 0, fontSize: 18 }}>
               {t('structured.datasetTabCallLogs')}
             </h4>
-            <span className="font-mono-num" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
-              {t('structured.recordsCount', { shown: filteredCalls.length, total: callLogs.length })}
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span className="font-mono-num" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+                {t('structured.recordsCount', { shown: filteredCalls.length, total: callLogs.length })}
+              </span>
+              {filteredCalls.length > 0 && (
+                <button
+                  type="button"
+                  className="file-action-btn"
+                  onClick={() =>
+                    selectedIdsFor('call_logs').length > 0
+                      ? clearKindSelection('call_logs')
+                      : selectAllForKind(
+                          'call_logs',
+                          filteredCalls.map((c) => c.id),
+                        )
+                  }
+                >
+                  {selectedIdsFor('call_logs').length > 0
+                    ? t('structured.clearSelection')
+                    : t('structured.selectAllVisible')}
+                </button>
+              )}
+            </div>
           </div>
           <div
             className="apps-grid"
             style={{ maxHeight: '60vh', overflowY: 'auto', paddingRight: 4 }}
             onScroll={handleListScroll(filteredCalls.length)}
           >
-            {filteredCalls.slice(0, visibleLimit).map((c, idx) => (
-              <div key={`${c.id}-${idx}`} className="app-item">
-                <div style={{ fontWeight: 600, fontSize: 13 }}>
-                  {c.cached_name || c.number}
+            {filteredCalls.slice(0, visibleLimit).map((c, idx) => {
+              const isSelected = Boolean(selectedIdsByKind.call_logs?.[c.id]);
+              return (
+                <div
+                  key={`${c.id}-${idx}`}
+                  className="app-item"
+                  style={{ borderColor: isSelected ? 'var(--accent)' : undefined }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      aria-label={c.cached_name || c.number || c.id}
+                      onChange={() => toggleRecordSelection('call_logs', c.id)}
+                    />
+                    <div style={{ fontWeight: 600, fontSize: 13 }}>
+                      {c.cached_name || c.number}
+                    </div>
+                  </div>
+                  {c.cached_name && (
+                    <div className="font-mono-num" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{c.number}</div>
+                  )}
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <span className="tag-chip">{c.type}</span>
+                    <span className="tag-chip font-mono-num">
+                      {t('structured.callDurationSec', { sec: c.duration_sec ?? 0 })}
+                    </span>
+                    <span className="font-mono-num" style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>
+                      {formatEpochMs(c.date_ms, locale)}
+                    </span>
+                  </div>
                 </div>
-                {c.cached_name && (
-                  <div className="font-mono-num" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{c.number}</div>
-                )}
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <span className="tag-chip">{c.type}</span>
-                  <span className="tag-chip font-mono-num">
-                    {t('structured.callDurationSec', { sec: c.duration_sec ?? 0 })}
-                  </span>
-                  <span className="font-mono-num" style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>
-                    {formatEpochMs(c.date_ms, locale)}
-                  </span>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
 
       {!loading && !error && calendarEvents && (
         <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 10, flexWrap: 'wrap' }}>
             <h4 className="font-serif-display" style={{ margin: 0, fontSize: 18 }}>
               {t('structured.datasetTabCalendar')}
             </h4>
-            <span className="font-mono-num" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
-              {t('structured.recordsCount', { shown: filteredEvents.length, total: calendarEvents.length })}
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span className="font-mono-num" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+                {t('structured.recordsCount', { shown: filteredEvents.length, total: calendarEvents.length })}
+              </span>
+              {filteredEvents.length > 0 && (
+                <button
+                  type="button"
+                  className="file-action-btn"
+                  onClick={() =>
+                    selectedIdsFor('calendar').length > 0
+                      ? clearKindSelection('calendar')
+                      : selectAllForKind(
+                          'calendar',
+                          filteredEvents.map((ev) => ev.id),
+                        )
+                  }
+                >
+                  {selectedIdsFor('calendar').length > 0
+                    ? t('structured.clearSelection')
+                    : t('structured.selectAllVisible')}
+                </button>
+              )}
+            </div>
           </div>
           <div
             className="apps-grid"
             style={{ maxHeight: '60vh', overflowY: 'auto', paddingRight: 4 }}
             onScroll={handleListScroll(filteredEvents.length)}
           >
-            {filteredEvents.slice(0, visibleLimit).map((ev, idx) => (
-              <div key={`${ev.id}-${idx}`} className="app-item">
-                <div style={{ fontWeight: 600, fontSize: 13.5 }}>{ev.title || '—'}</div>
-                {ev.location && (
-                  <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{ev.location}</div>
-                )}
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                  {ev.calendar_name && <span className="tag-chip">{ev.calendar_name}</span>}
-                  {ev.all_day && <span className="tag-chip tag-chip-ok">{t('structured.allDay')}</span>}
-                  <span className="font-mono-num" style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>
-                    {formatEpochMs(ev.start_ms, locale)}
-                  </span>
+            {filteredEvents.slice(0, visibleLimit).map((ev, idx) => {
+              const isSelected = Boolean(selectedIdsByKind.calendar?.[ev.id]);
+              return (
+                <div
+                  key={`${ev.id}-${idx}`}
+                  className="app-item"
+                  style={{ borderColor: isSelected ? 'var(--accent)' : undefined }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      aria-label={ev.title || ev.id}
+                      onChange={() => toggleRecordSelection('calendar', ev.id)}
+                    />
+                    <div style={{ fontWeight: 600, fontSize: 13.5 }}>{ev.title || '—'}</div>
+                  </div>
+                  {ev.location && (
+                    <div style={{ fontSize: 12, color: 'var(--fg-muted)' }}>{ev.location}</div>
+                  )}
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    {ev.calendar_name && <span className="tag-chip">{ev.calendar_name}</span>}
+                    {ev.all_day && <span className="tag-chip tag-chip-ok">{t('structured.allDay')}</span>}
+                    <span className="font-mono-num" style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>
+                      {formatEpochMs(ev.start_ms, locale)}
+                    </span>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -934,6 +1162,28 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
                 </div>
               )}
             </div>
+
+            {selectedContact.id && (
+              <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 4 }}>
+                <button
+                  type="button"
+                  className="editorial-btn"
+                  disabled={!readyDevice || companionBusy}
+                  title={!readyDevice ? t('structured.restoreNoDevice') : undefined}
+                  onClick={() => {
+                    const targetId = selectedContact.id;
+                    setSelectedContact(null);
+                    setPendingRestoreReq({
+                      kinds: ['contacts'],
+                      recordIds: { contacts: [targetId] },
+                    });
+                  }}
+                >
+                  <SmartphoneIcon size={14} />
+                  <span>{t('structured.restoreThisContactBtn')}</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
       </dialog>
@@ -944,11 +1194,11 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
         aria-modal="true"
         aria-labelledby="companion-restore-confirm-title"
         onClose={() => {
-          if (!companionBusy) setPendingRestoreKinds(null);
+          if (!companionBusy) setPendingRestoreReq(null);
         }}
         style={{ width: 'min(520px, calc(100vw - 32px))' }}
       >
-        {pendingRestoreKinds && pendingRestoreKinds.length > 0 && snapshot && (
+        {pendingRestoreReq && pendingRestoreReq.kinds.length > 0 && snapshot && (
           <>
             <div className="dialog-head">
               <div
@@ -961,7 +1211,7 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
                 type="button"
                 className="editorial-btn editorial-btn-icon"
                 disabled={companionBusy}
-                onClick={() => setPendingRestoreKinds(null)}
+                onClick={() => setPendingRestoreReq(null)}
                 aria-label={t('structured.restoreConfirmClose')}
               >
                 <CloseIcon size={15} />
@@ -993,11 +1243,15 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
                       {t('structured.restoreConfirmDatasets')}
                     </span>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                      {pendingRestoreKinds.map((k) => (
-                        <span key={k} className="tag-chip tag-chip-accent">
-                          {labelForKind(k)}
-                        </span>
-                      ))}
+                      {pendingRestoreReq.kinds.map((k) => {
+                        const cnt = pendingRestoreReq.recordIds?.[k]?.length ?? 0;
+                        return (
+                          <span key={k} className="tag-chip tag-chip-accent">
+                            {labelForKind(k)}
+                            {cnt > 0 ? ` · ${t('structured.restoreConfirmSelectedCount', { count: cnt })}` : ''}
+                          </span>
+                        );
+                      })}
                     </div>
                   </div>
                 </div>
@@ -1006,7 +1260,7 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
                   <span>{t('structured.restoreConfirmDedupNote')}</span>
                 </div>
 
-                {pendingRestoreKinds.includes('sms') && (
+                {pendingRestoreReq.kinds.includes('sms') && (
                   <div className="alert-banner alert-warn">
                     <span>{t('structured.restoreConfirmSmsNote')}</span>
                   </div>
@@ -1017,7 +1271,7 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
                     type="button"
                     className="editorial-btn"
                     disabled={companionBusy}
-                    onClick={() => setPendingRestoreKinds(null)}
+                    onClick={() => setPendingRestoreReq(null)}
                   >
                     {t('structured.restoreConfirmCancel')}
                   </button>
@@ -1025,7 +1279,12 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
                     type="button"
                     className="editorial-btn editorial-btn-primary"
                     disabled={companionBusy || !readyDevice}
-                    onClick={() => void handleCompanionRestore(pendingRestoreKinds)}
+                    onClick={() =>
+                      void handleCompanionRestore(
+                        pendingRestoreReq.kinds,
+                        pendingRestoreReq.recordIds,
+                      )
+                    }
                   >
                     <SmartphoneIcon size={14} />
                     <span>

@@ -343,5 +343,10 @@
   "structured.restoreConfirmDedupNote": "安全な重複排除: 既存の項目はスキップされ、端末内のデータが削除されることはありません。端末上で Companion を開いた後、権限を許可して復元ボタンを押すまで書き込みは行われません。",
   "structured.restoreConfirmSmsNote": "SMS の復元では、端末上で DriodShadow を一時的にデフォルト SMS アプリに設定する必要があります。復元後は元のアプリに戻してください。",
   "structured.restoreConfirmCancel": "キャンセル",
-  "structured.restoreConfirmProceed": "端末で Companion を開く"
+  "structured.restoreConfirmProceed": "端末で Companion を開く",
+  "structured.selectAllVisible": "表示中をすべて選択",
+  "structured.clearSelection": "選択解除",
+  "structured.restoreSelectedBtn": "選択した {count} 件を端末に復元",
+  "structured.restoreThisContactBtn": "この連絡先のみ端末に復元",
+  "structured.restoreConfirmSelectedCount": "{count} 件の選択済みレコード"
 }

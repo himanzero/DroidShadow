@@ -343,5 +343,10 @@
   "structured.restoreConfirmDedupNote": "안전한 중복 제거: 기존 항목은 건너뛰며 휴대폰의 데이터를 지우지 않습니다. 휴대폰에서 Companion이 열린 뒤 권한을 승인하고 복원 버튼을 누르기 전까지 쓰기가 시작되지 않습니다.",
   "structured.restoreConfirmSmsNote": "SMS 복원 시 휴대폰에서 DriodShadow를 임시 기본 SMS 앱으로 설정해야 합니다. 완료 후 원래 SMS 앱으로 되돌리세요.",
   "structured.restoreConfirmCancel": "취소",
-  "structured.restoreConfirmProceed": "휴대폰에서 Companion 열기"
+  "structured.restoreConfirmProceed": "휴대폰에서 Companion 열기",
+  "structured.selectAllVisible": "모두 선택",
+  "structured.clearSelection": "선택 해제",
+  "structured.restoreSelectedBtn": "선택한 {count}개 휴대폰으로 복원",
+  "structured.restoreThisContactBtn": "이 연락처만 휴대폰으로 복원",
+  "structured.restoreConfirmSelectedCount": "선택된 {count}개 항목"
 }

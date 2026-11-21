@@ -343,5 +343,10 @@
   "structured.restoreConfirmDedupNote": "安全去重保障：恢复过程只做去重追加，不会清空或覆盖手机现有数据；且在手机上打开 Companion 后，仍需由您再次授权并点击“恢复所选数据到本机”才会正式写入。",
   "structured.restoreConfirmSmsNote": "恢复短信需要您在手机端将 DriodShadow 临时设为“默认短信应用”，恢复完成后请记得在系统设置中切回原短信应用。",
   "structured.restoreConfirmCancel": "取消",
-  "structured.restoreConfirmProceed": "在手机上打开 Companion"
+  "structured.restoreConfirmProceed": "在手机上打开 Companion",
+  "structured.selectAllVisible": "全选当前",
+  "structured.clearSelection": "取消全选",
+  "structured.restoreSelectedBtn": "恢复所选 {count} 项到手机",
+  "structured.restoreThisContactBtn": "仅恢复此联系人到手机",
+  "structured.restoreConfirmSelectedCount": "已精选 {count} 条记录"
 }

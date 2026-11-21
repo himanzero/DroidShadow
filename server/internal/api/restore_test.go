@@ -240,7 +240,7 @@ func TestADBRestoreCompanionEndpoint(t *testing.T) {
 	defer ts.Close()
 	client := ts.Client()
 
-	contactsRes, err := r.PutStream(bytes.NewReader([]byte(`[{"id":"1","display_name":"Alice","phones":["13800138000"]}]`)))
+	contactsRes, err := r.PutStream(bytes.NewReader([]byte(`[{"id":"1","display_name":"Alice","phones":["13800138000"]},{"id":"2","display_name":"Bob","phones":["13900139000"]}]`)))
 	if err != nil {
 		t.Fatalf("PutStream contacts failed: %v", err)
 	}
@@ -262,16 +262,35 @@ func TestADBRestoreCompanionEndpoint(t *testing.T) {
 	}
 
 	var out struct {
-		OK         bool     `json:"ok"`
-		Serial     string   `json:"serial"`
-		SnapshotID string   `json:"snapshot_id"`
-		Kinds      []string `json:"kinds"`
+		OK            bool     `json:"ok"`
+		Serial        string   `json:"serial"`
+		SnapshotID    string   `json:"snapshot_id"`
+		Kinds         []string `json:"kinds"`
+		FilterID      string   `json:"filter_id"`
+		SelectedCount int      `json:"selected_count"`
 	}
 	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/adb/restore-companion", "", map[string]any{
 		"snapshot_id": snap.ID,
+		"record_ids": map[string][]string{
+			"contacts": {"2"},
+		},
 	}, http.StatusAccepted, &out)
-	if !out.OK || out.Serial != "X6SERIAL" || out.SnapshotID != snap.ID || len(out.Kinds) != 1 || out.Kinds[0] != "contacts" {
+	if !out.OK || out.Serial != "X6SERIAL" || out.SnapshotID != snap.ID || len(out.Kinds) != 1 || out.Kinds[0] != "contacts" || out.FilterID == "" || out.SelectedCount != 1 {
 		t.Fatalf("unexpected restore-companion response: %+v", out)
+	}
+
+	// Verify GET /structured/contacts?filter_id=... returns only selected contact id "2".
+	filteredResp, err := client.Get(ts.URL + "/api/v1/snapshots/" + snap.ID + "/structured/contacts?filter_id=" + out.FilterID)
+	if err != nil {
+		t.Fatalf("GET filtered contacts failed: %v", err)
+	}
+	filteredBody, _ := io.ReadAll(filteredResp.Body)
+	_ = filteredResp.Body.Close()
+	if filteredResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for filtered contacts, got %d (%s)", filteredResp.StatusCode, string(filteredBody))
+	}
+	if !strings.Contains(string(filteredBody), `"Bob"`) || strings.Contains(string(filteredBody), `"Alice"`) {
+		t.Fatalf("expected only Bob in filtered contacts, got %s", string(filteredBody))
 	}
 
 	// Missing requested dataset -> 400

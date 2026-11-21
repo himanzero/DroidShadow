@@ -343,5 +343,10 @@
   "structured.restoreConfirmDedupNote": "Safe & idempotent: Companion deduplicates existing entries and will not wipe data on your phone. Nothing is written until you review permissions and tap Restore on the phone screen.",
   "structured.restoreConfirmSmsNote": "SMS restoration requires temporarily setting DriodShadow Companion as your Default SMS App on the phone; remember to switch back afterward.",
   "structured.restoreConfirmCancel": "Cancel",
-  "structured.restoreConfirmProceed": "Open Companion on Phone"
+  "structured.restoreConfirmProceed": "Open Companion on Phone",
+  "structured.selectAllVisible": "Select All",
+  "structured.clearSelection": "Clear Selection",
+  "structured.restoreSelectedBtn": "Restore Selected ({count}) to Phone",
+  "structured.restoreThisContactBtn": "Restore This Contact to Phone",
+  "structured.restoreConfirmSelectedCount": "{count} selected record(s)"
 }

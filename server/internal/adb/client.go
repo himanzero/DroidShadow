@@ -840,6 +840,8 @@ func (c *Client) TriggerCompanionRestore(
 	token string,
 	snapshotID string,
 	kinds []string,
+	filterID string,
+	selectedCount int,
 ) error {
 	cleanSerial := strings.TrimSpace(serial)
 	if cleanSerial == "" || strings.HasPrefix(cleanSerial, "-") {
@@ -848,6 +850,10 @@ func (c *Client) TriggerCompanionRestore(
 	cleanSnap := strings.TrimSpace(snapshotID)
 	if !isSafeIdentifier(cleanSnap) {
 		return fmt.Errorf("invalid snapshot_id %q", snapshotID)
+	}
+	cleanFilter := strings.TrimSpace(filterID)
+	if cleanFilter != "" && !isSafeIdentifier(cleanFilter) {
+		return fmt.Errorf("invalid filter_id %q", filterID)
 	}
 	if port <= 0 || port > 65535 {
 		port = 8765
@@ -875,6 +881,12 @@ func (c *Client) TriggerCompanionRestore(
 	)
 	if len(validKinds) > 0 {
 		cmd += " --es kinds " + ShellQuote(strings.Join(validKinds, ","))
+	}
+	if cleanFilter != "" {
+		cmd += " --es filter_id " + ShellQuote(cleanFilter)
+		if selectedCount > 0 {
+			cmd += fmt.Sprintf(" --ei selected_count %d", selectedCount)
+		}
 	}
 	if token != "" {
 		cmd += " --es token " + ShellQuote(token)

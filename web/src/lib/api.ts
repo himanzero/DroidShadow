@@ -570,6 +570,8 @@ export interface RestoreCompanionResp {
   serial: string;
   snapshot_id: string;
   kinds: string[];
+  filter_id?: string;
+  selected_count?: number;
   reversed_port: number;
   reverse_ok: boolean;
 }
@@ -578,6 +580,7 @@ export async function triggerCompanionRestore(
   snapshotId: string,
   kinds?: string[],
   serial?: string,
+  recordIds?: Record<string, string[]>,
 ): Promise<RestoreCompanionResp> {
   return requestJSON<RestoreCompanionResp>('/api/v1/adb/restore-companion', {
     method: 'POST',
@@ -585,6 +588,7 @@ export async function triggerCompanionRestore(
     body: JSON.stringify({
       snapshot_id: snapshotId,
       kinds: kinds && kinds.length > 0 ? kinds : undefined,
+      record_ids: recordIds && Object.keys(recordIds).length > 0 ? recordIds : undefined,
       serial: serial || undefined,
     }),
   });

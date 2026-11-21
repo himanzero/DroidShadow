@@ -543,10 +543,11 @@ func (s *Server) handleADBRestoreCompanion(w http.ResponseWriter, r *http.Reques
 	}
 
 	var req struct {
-		SnapshotID  string   `json:"snapshot_id"`
-		Kinds       []string `json:"kinds"`
-		Serial      string   `json:"serial"`
-		ReversePort int      `json:"reverse_port"`
+		SnapshotID  string              `json:"snapshot_id"`
+		Kinds       []string            `json:"kinds"`
+		RecordIDs   map[string][]string `json:"record_ids"`
+		Serial      string              `json:"serial"`
+		ReversePort int                 `json:"reverse_port"`
 	}
 	if err := decodeJSONBody(w, r, &req); err != nil {
 		writeDecodeError(w, err)
@@ -635,18 +636,46 @@ func (s *Server) handleADBRestoreCompanion(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	if err := client.TriggerCompanionRestore(ctx, dev.Serial, reversePort, s.authToken, snap.ID, targetKinds); err != nil {
+	filterID := ""
+	selectedCount := 0
+	if len(req.RecordIDs) > 0 {
+		filteredMap := make(map[string]map[string]struct{})
+		for _, k := range targetKinds {
+			rawIDs := req.RecordIDs[k]
+			if len(rawIDs) == 0 {
+				continue
+			}
+			idSet := make(map[string]struct{}, len(rawIDs))
+			for _, id := range rawIDs {
+				trimmed := strings.TrimSpace(id)
+				if trimmed != "" {
+					idSet[trimmed] = struct{}{}
+				}
+			}
+			if len(idSet) > 0 {
+				filteredMap[k] = idSet
+				selectedCount += len(idSet)
+			}
+		}
+		if len(filteredMap) > 0 {
+			filterID = s.registerRestoreFilter(snap.ID, filteredMap)
+		}
+	}
+
+	if err := client.TriggerCompanionRestore(ctx, dev.Serial, reversePort, s.authToken, snap.ID, targetKinds, filterID, selectedCount); err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 
 	writeJSON(w, http.StatusAccepted, map[string]any{
-		"ok":            true,
-		"serial":        dev.Serial,
-		"snapshot_id":   snap.ID,
-		"kinds":         targetKinds,
-		"reversed_port": reversePort,
-		"reverse_ok":    reverseOK,
+		"ok":             true,
+		"serial":         dev.Serial,
+		"snapshot_id":    snap.ID,
+		"kinds":          targetKinds,
+		"filter_id":      filterID,
+		"selected_count": selectedCount,
+		"reversed_port":  reversePort,
+		"reverse_ok":     reverseOK,
 	})
 }
 
