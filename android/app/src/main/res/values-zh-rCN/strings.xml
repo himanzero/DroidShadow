@@ -66,4 +66,24 @@
     <string name="bg_sync_interval_hours">每 %1$d 小时</string>
     <string name="bg_sync_last_none">尚未触发过后台同步</string>
     <string name="bg_sync_last_status">上次后台运行：%1$s</string>
+
+    <string name="restore_section_title">恢复个人数据到本机</string>
+    <string name="restore_section_desc">从电脑端已解锁的保险库快照拉取联系人、短信、通话记录与日历，自动去重后写回当前手机。</string>
+    <string name="btn_load_snapshots">读取保险库快照</string>
+    <string name="btn_loading_snapshots">正在读取…</string>
+    <string name="restore_snapshots_empty">暂无包含个人数据的快照（请确认电脑端已解锁保险库后点击「读取保险库快照」）。</string>
+    <string name="restore_snapshot_label">选择恢复源快照</string>
+    <string name="restore_datasets_label">快照中的个人数据集</string>
+    <string name="btn_grant_write_perms">授予写入权限</string>
+    <string name="restore_sms_role_note">受 Android 系统限制，只有当前设为“默认短信应用”才能写入短信数据库。</string>
+    <string name="btn_set_default_sms">设为临时默认短信应用</string>
+    <string name="restore_default_sms_ready">已获得默认短信应用角色，可写入短信</string>
+    <string name="restore_sms_switch_back">短信已写回！建议在系统「默认应用」设置中切回原来的短信应用。</string>
+    <string name="btn_open_default_apps">打开默认应用设置</string>
+    <string name="btn_restore_now">恢复所选数据到本机</string>
+    <string name="btn_restoring">正在写回手机…</string>
+    <string name="restore_progress_item">正在拉取并恢复 %1$s…</string>
+    <string name="restore_stat_row">%1$s：成功写回 %2$d 条 · 去重跳过 %3$d 条 · 失败 %4$d 条</string>
+    <string name="restore_err_no_selection">请先加载快照并至少选择一项要恢复的数据集。</string>
+    <string name="restore_err_failed">恢复失败：%1$s</string>
 </resources>

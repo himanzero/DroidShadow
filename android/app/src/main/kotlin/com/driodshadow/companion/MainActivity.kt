@@ -1,5 +1,6 @@
 package com.driodshadow.companion
 
+import android.Manifest
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -8,9 +9,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.driodshadow.companion.model.DatasetKind
+import com.driodshadow.companion.sms.DefaultSmsHelper
 import com.driodshadow.companion.ui.CategoryState
 import com.driodshadow.companion.ui.ConnectionBanner
 import com.driodshadow.companion.ui.MainUiState
@@ -72,11 +78,20 @@ import com.journeyapps.barcodescanner.ScanOptions
 class MainActivity : ComponentActivity() {
     data class RemoteSyncRequest(val seq: Int, val port: Int, val token: String?)
     data class DeepLinkPairRequest(val seq: Int, val uri: String)
+    data class RemoteRestoreRequest(
+        val seq: Int,
+        val port: Int,
+        val token: String?,
+        val snapshotId: String?,
+        val kindsCsv: String?,
+    )
 
     private val remoteSyncReq = mutableStateOf<RemoteSyncRequest?>(null)
     private val deepLinkPairReq = mutableStateOf<DeepLinkPairRequest?>(null)
+    private val remoteRestoreReq = mutableStateOf<RemoteRestoreRequest?>(null)
     private var syncSeq = 0
     private var pairSeq = 0
+    private var restoreSeq = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -87,6 +102,7 @@ class MainActivity : ComponentActivity() {
                 DriodShadowCompanionScreen(
                     remoteSyncRequest = remoteSyncReq.value,
                     deepLinkPairRequest = deepLinkPairReq.value,
+                    remoteRestoreRequest = remoteRestoreReq.value,
                 )
             }
         }
@@ -108,6 +124,22 @@ class MainActivity : ComponentActivity() {
             return
         }
 
+        if (intent.action == "com.driodshadow.companion.ACTION_RESTORE_PERSONAL") {
+            val port = intent.getIntExtra("server_port", 0)
+            val token = intent.getStringExtra("token")
+            val snapshotId = intent.getStringExtra("snapshot_id")
+            val kindsCsv = intent.getStringExtra("kinds")
+            restoreSeq += 1
+            remoteRestoreReq.value = RemoteRestoreRequest(
+                seq = restoreSeq,
+                port = port,
+                token = token,
+                snapshotId = snapshotId,
+                kindsCsv = kindsCsv,
+            )
+            return
+        }
+
         val isSyncAction = intent.action == "com.driodshadow.companion.ACTION_SYNC_NOW"
         val autoSync = intent.getBooleanExtra("auto_sync", false)
         if (!isSyncAction && !autoSync) return
@@ -124,12 +156,15 @@ fun DriodShadowCompanionScreen(
     vm: MainViewModel = viewModel(),
     remoteSyncRequest: MainActivity.RemoteSyncRequest? = null,
     deepLinkPairRequest: MainActivity.DeepLinkPairRequest? = null,
+    remoteRestoreRequest: MainActivity.RemoteRestoreRequest? = null,
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val view = LocalView.current
+    val context = LocalContext.current
     val haptics = remember(view) { HapticEngine(view) }
     val lastHandledSeq = remember { mutableIntStateOf(0) }
     val lastHandledPairSeq = remember { mutableIntStateOf(0) }
+    val lastHandledRestoreSeq = remember { mutableIntStateOf(0) }
 
     LaunchedEffect(remoteSyncRequest) {
         val req = remoteSyncRequest ?: return@LaunchedEffect
@@ -149,10 +184,31 @@ fun DriodShadowCompanionScreen(
         }
     }
 
+    LaunchedEffect(remoteRestoreRequest) {
+        val req = remoteRestoreRequest ?: return@LaunchedEffect
+        if (req.seq > lastHandledRestoreSeq.intValue) {
+            lastHandledRestoreSeq.intValue = req.seq
+            vm.handleRemoteRestoreIntent(req.port, req.token, req.snapshotId, req.kindsCsv)
+        }
+    }
+
     val permLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
     ) {
         vm.refreshPermissionsAndCounts()
+        vm.refreshWritePermissions()
+    }
+
+    val writePermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        vm.refreshWritePermissions()
+    }
+
+    val defaultSmsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) {
+        vm.refreshWritePermissions()
     }
 
     val scanPrompt = stringResource(R.string.mtls_scan_prompt)
@@ -366,6 +422,44 @@ fun DriodShadowCompanionScreen(
                     fontWeight = FontWeight.SemiBold,
                 )
             }
+
+            RestorePersonalCard(
+                state = state,
+                missingWritePerms = vm.missingWritePermissions(),
+                onLoadSnapshots = {
+                    haptics.tap()
+                    vm.loadVaultSnapshots()
+                },
+                onSelectSnapshot = { id ->
+                    haptics.snap()
+                    vm.selectRestoreSnapshot(id)
+                },
+                onToggleKind = { kind ->
+                    haptics.snap()
+                    vm.toggleRestoreKind(kind)
+                },
+                onGrantWritePerms = { missing ->
+                    haptics.tap()
+                    writePermLauncher.launch(missing)
+                },
+                onRequestDefaultSms = {
+                    haptics.tap()
+                    val intent = DefaultSmsHelper.createRequestDefaultSmsIntent(context)
+                    if (intent != null) {
+                        defaultSmsLauncher.launch(intent)
+                    }
+                },
+                onOpenDefaultApps = {
+                    haptics.tap()
+                    context.startActivity(DefaultSmsHelper.createManageDefaultAppsIntent())
+                },
+                onRestoreNow = {
+                    haptics.toggle()
+                    vm.restoreSelectedPersonalData {
+                        view.post { haptics.success() }
+                    }
+                },
+            )
 
             Surface(
                 shape = RoundedCornerShape(14.dp),
@@ -732,5 +826,257 @@ private fun StatusBox(text: String, accent: Color) {
             fontWeight = FontWeight.Medium,
             modifier = Modifier.padding(12.dp),
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RestorePersonalCard(
+    state: MainUiState,
+    missingWritePerms: Array<String>,
+    onLoadSnapshots: () -> Unit,
+    onSelectSnapshot: (String) -> Unit,
+    onToggleKind: (DatasetKind) -> Unit,
+    onGrantWritePerms: (Array<String>) -> Unit,
+    onRequestDefaultSms: () -> Unit,
+    onOpenDefaultApps: () -> Unit,
+    onRestoreNow: () -> Unit,
+) {
+    val selectedSnap = state.vaultSnapshots.firstOrNull { it.id == state.selectedRestoreSnapshotId }
+    val availableKinds = if (selectedSnap == null) {
+        emptyList()
+    } else {
+        DatasetKind.entries.filter { it.apiKind in selectedSnap.structured.keys }
+    }
+    val smsSelected = DatasetKind.SMS in state.restoreKinds && DatasetKind.SMS in availableKinds
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.restore_section_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = stringResource(R.string.restore_section_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(
+                    enabled = !state.loadingSnapshots && !state.restoring,
+                    onClick = onLoadSnapshots,
+                ) {
+                    Text(
+                        text = if (state.loadingSnapshots) {
+                            stringResource(R.string.btn_loading_snapshots)
+                        } else {
+                            stringResource(R.string.btn_load_snapshots)
+                        },
+                    )
+                }
+
+                if (missingWritePerms.isNotEmpty()) {
+                    OutlinedButton(
+                        enabled = !state.restoring,
+                        onClick = { onGrantWritePerms(missingWritePerms) },
+                    ) {
+                        Text(stringResource(R.string.btn_grant_write_perms))
+                    }
+                }
+            }
+
+            if (state.vaultSnapshots.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.restore_snapshots_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.restore_snapshot_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    state.vaultSnapshots.forEach { snap ->
+                        val shortId = snap.id.take(10)
+                        val label = if (snap.deviceModel.isNotBlank()) {
+                            "${snap.deviceModel} ($shortId)"
+                        } else {
+                            shortId
+                        }
+                        FilterChip(
+                            selected = snap.id == state.selectedRestoreSnapshotId,
+                            enabled = !state.restoring,
+                            onClick = { onSelectSnapshot(snap.id) },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+
+                if (availableKinds.isNotEmpty()) {
+                    Text(
+                        text = stringResource(R.string.restore_datasets_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        availableKinds.forEach { kind ->
+                            val titleRes = when (kind) {
+                                DatasetKind.CONTACTS -> R.string.cat_contacts
+                                DatasetKind.SMS -> R.string.cat_sms
+                                DatasetKind.CALL_LOGS -> R.string.cat_call_logs
+                                DatasetKind.CALENDAR -> R.string.cat_calendar
+                            }
+                            FilterChip(
+                                selected = kind in state.restoreKinds,
+                                enabled = !state.restoring,
+                                onClick = { onToggleKind(kind) },
+                                label = { Text(stringResource(titleRes)) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (smsSelected) {
+                if (state.isDefaultSmsApp) {
+                    StatusBox(
+                        text = stringResource(R.string.restore_default_sms_ready),
+                        accent = PrismEmerald,
+                    )
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = PrismCoral.copy(alpha = 0.12f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.restore_sms_role_note),
+                                color = PrismCoral,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            OutlinedButton(
+                                enabled = !state.restoring,
+                                onClick = onRequestDefaultSms,
+                            ) {
+                                Text(stringResource(R.string.btn_set_default_sms))
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (state.restoring) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.restoreProgressText.isNotBlank()) {
+                        Text(
+                            text = state.restoreProgressText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
+
+            if (state.restoreError.isNotBlank()) {
+                StatusBox(
+                    text = state.restoreError,
+                    accent = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            state.restoreStats.forEach { st ->
+                val titleRes = when (st.kind) {
+                    DatasetKind.CONTACTS -> R.string.cat_contacts
+                    DatasetKind.SMS -> R.string.cat_sms
+                    DatasetKind.CALL_LOGS -> R.string.cat_call_logs
+                    DatasetKind.CALENDAR -> R.string.cat_calendar
+                }
+                val label = stringResource(titleRes)
+                val msg = if (st.error.isNotBlank()) {
+                    "$label: ${st.error}"
+                } else {
+                    stringResource(
+                        R.string.restore_stat_row,
+                        label,
+                        st.restored,
+                        st.skipped,
+                        st.failed,
+                    )
+                }
+                StatusBox(
+                    text = msg,
+                    accent = if (st.error.isNotBlank() || st.failed > 0) PrismCoral else PrismEmerald,
+                )
+            }
+
+            if (state.smsRestoreCompletedBanner) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = PrismCobalt.copy(alpha = 0.12f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.restore_sms_switch_back),
+                            color = PrismCobalt,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        OutlinedButton(onClick = onOpenDefaultApps) {
+                            Text(stringResource(R.string.btn_open_default_apps))
+                        }
+                    }
+                }
+            }
+
+            Button(
+                enabled = !state.restoring && selectedSnap != null && state.restoreKinds.isNotEmpty(),
+                onClick = onRestoreNow,
+                shape = RoundedCornerShape(999.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = PrismCobalt),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+            ) {
+                Text(
+                    text = if (state.restoring) {
+                        stringResource(R.string.btn_restoring)
+                    } else {
+                        stringResource(R.string.btn_restore_now)
+                    },
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
     }
 }

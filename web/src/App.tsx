@@ -542,6 +542,7 @@ export const App: React.FC = () => {
                 {activeTab === 'structured' && (
                   <StructuredViewer
                     snapshot={selectedSnapshot}
+                    adbDevices={adbDevices}
                     onUnauthorized={handleUnauthorized}
                   />
                 )}

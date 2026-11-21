@@ -22,9 +22,11 @@ import (
 )
 
 type stubRestoreADBRunner struct {
-	mu         sync.Mutex
-	devicesOut string
-	files      map[string][]byte
+	mu           sync.Mutex
+	devicesOut   string
+	files        map[string][]byte
+	hasCompanion bool
+	shellCmds    []string
 }
 
 func (r *stubRestoreADBRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, error) {
@@ -51,6 +53,16 @@ func (r *stubRestoreADBRunner) Run(ctx context.Context, args ...string) ([]byte,
 	}
 	if len(rest) >= 2 && rest[0] == "shell" {
 		cmd := strings.Join(rest[1:], " ")
+		r.shellCmds = append(r.shellCmds, cmd)
+		if strings.HasPrefix(cmd, "pm path ") {
+			if r.hasCompanion {
+				return []byte("package:/data/app/com.driodshadow.companion/base.apk\n"), nil, nil
+			}
+			return nil, nil, fmt.Errorf("exit status 1")
+		}
+		if strings.HasPrefix(cmd, "am start ") {
+			return []byte("Starting: Intent { act=com.driodshadow.companion.ACTION_RESTORE_PERSONAL }"), nil, nil
+		}
 		if strings.HasPrefix(cmd, "mkdir -p ") {
 			return nil, nil, nil
 		}
@@ -213,4 +225,66 @@ func TestRestoreLocalADBPushZipCancelAndSSE(t *testing.T) {
 	// 6. Cancel endpoint returns 200 cleanly when idle.
 	var cancelOut RestoreJobState
 	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/restore/cancel", "", nil, http.StatusOK, &cancelOut)
+}
+
+func TestADBRestoreCompanionEndpoint(t *testing.T) {
+	r := openTestRepo(t)
+	runner := &stubRestoreADBRunner{
+		devicesOut:   "List of devices attached\nX6SERIAL\tdevice product:x6 model:PGEM10\n",
+		hasCompanion: true,
+	}
+	srv := NewServerWithOptions(r, "", WithADBClient(adb.NewClientWithRunner(runner)))
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	client := ts.Client()
+
+	contactsRes, err := r.PutStream(bytes.NewReader([]byte(`[{"id":"1","display_name":"Alice","phones":["13800138000"]}]`)))
+	if err != nil {
+		t.Fatalf("PutStream contacts failed: %v", err)
+	}
+	snap := repo.Snapshot{
+		ID:        "snap-personal-001",
+		DeviceID:  "X6SERIAL",
+		CreatedAt: time.Now().UTC(),
+		Structured: map[string]repo.BlobRef{
+			"contacts": {
+				Name:        "contacts.json",
+				Size:        contactsRes.TotalBytes,
+				Chunks:      contactsRes.Chunks,
+				ContentHash: contactsRes.ContentHash,
+			},
+		},
+	}
+	if err := r.WriteSnapshot(&snap); err != nil {
+		t.Fatalf("WriteSnapshot failed: %v", err)
+	}
+
+	var out struct {
+		OK         bool     `json:"ok"`
+		Serial     string   `json:"serial"`
+		SnapshotID string   `json:"snapshot_id"`
+		Kinds      []string `json:"kinds"`
+	}
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/adb/restore-companion", "", map[string]any{
+		"snapshot_id": snap.ID,
+	}, http.StatusAccepted, &out)
+	if !out.OK || out.Serial != "X6SERIAL" || out.SnapshotID != snap.ID || len(out.Kinds) != 1 || out.Kinds[0] != "contacts" {
+		t.Fatalf("unexpected restore-companion response: %+v", out)
+	}
+
+	// Missing requested dataset -> 400
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/adb/restore-companion", "", map[string]any{
+		"snapshot_id": snap.ID,
+		"kinds":       []string{"sms"},
+	}, http.StatusBadRequest, nil)
+
+	// Missing companion APK -> 404 companion_not_installed
+	runner.mu.Lock()
+	runner.hasCompanion = false
+	runner.mu.Unlock()
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/adb/restore-companion", "", map[string]any{
+		"snapshot_id": snap.ID,
+	}, http.StatusNotFound, nil)
 }

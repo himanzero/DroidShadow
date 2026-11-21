@@ -824,6 +824,82 @@ func (c *Client) TriggerCompanionSync(ctx context.Context, serial string, port i
 	return nil
 }
 
+// TriggerCompanionRestore launches the DriodShadow Companion activity with
+// ACTION_RESTORE_PERSONAL so the user can restore personal datasets back to Android.
+func (c *Client) TriggerCompanionRestore(
+	ctx context.Context,
+	serial string,
+	port int,
+	token string,
+	snapshotID string,
+	kinds []string,
+) error {
+	cleanSerial := strings.TrimSpace(serial)
+	if cleanSerial == "" || strings.HasPrefix(cleanSerial, "-") {
+		return errors.New("invalid device serial")
+	}
+	cleanSnap := strings.TrimSpace(snapshotID)
+	if !isSafeIdentifier(cleanSnap) {
+		return fmt.Errorf("invalid snapshot_id %q", snapshotID)
+	}
+	if port <= 0 || port > 65535 {
+		port = 8765
+	}
+
+	validKinds := make([]string, 0, len(kinds))
+	seen := make(map[string]bool, len(kinds))
+	for _, raw := range kinds {
+		k := strings.TrimSpace(raw)
+		switch k {
+		case "contacts", "sms", "call_logs", "calendar":
+			if !seen[k] {
+				seen[k] = true
+				validKinds = append(validKinds, k)
+			}
+		default:
+			return fmt.Errorf("unsupported personal dataset kind %q", raw)
+		}
+	}
+
+	cmd := fmt.Sprintf(
+		"am start -n com.driodshadow.companion/.MainActivity -a com.driodshadow.companion.ACTION_RESTORE_PERSONAL --ei server_port %d --es snapshot_id %s",
+		port,
+		ShellQuote(cleanSnap),
+	)
+	if len(validKinds) > 0 {
+		cmd += " --es kinds " + ShellQuote(strings.Join(validKinds, ","))
+	}
+	if token != "" {
+		cmd += " --es token " + ShellQuote(token)
+	}
+
+	stdout, stderr, err := c.runner.Run(ctx, "-s", cleanSerial, "shell", cmd)
+	combined := combineADBOutput(stdout, stderr)
+	if err != nil {
+		if combined != "" {
+			return fmt.Errorf("adb am start: %s (%w)", combined, err)
+		}
+		return fmt.Errorf("adb am start: %w", err)
+	}
+	if strings.Contains(strings.ToLower(combined), "error:") {
+		return fmt.Errorf("adb am start: %s", combined)
+	}
+	return nil
+}
+
+func isSafeIdentifier(s string) bool {
+	if s == "" || s == "." || s == ".." {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 func validateRemoteAbsPath(p string) (string, error) {
 	trimmed := strings.TrimSpace(p)
 	if trimmed == "" || strings.ContainsRune(trimmed, '\x00') || strings.HasPrefix(trimmed, "-") {

@@ -5,6 +5,8 @@ import com.driodshadow.companion.model.HealthResp
 import com.driodshadow.companion.model.PairExchangeReq
 import com.driodshadow.companion.model.PairExchangeResp
 import com.driodshadow.companion.model.SnapshotResp
+import com.driodshadow.companion.model.SnapshotSummary
+import com.driodshadow.companion.model.SnapshotsListResp
 import com.driodshadow.companion.model.StartSessionReq
 import com.driodshadow.companion.model.StartSessionResp
 import kotlinx.serialization.json.Json
@@ -118,6 +120,43 @@ object DriodShadowClient {
             hostnameVerifier = mtls?.hostnameVerifier,
         )
         return json.decodeFromString(SnapshotResp.serializer(), raw)
+    }
+
+    fun listSnapshots(
+        baseUrl: String,
+        token: String,
+        mtlsStore: MTLSStore? = null,
+    ): List<SnapshotSummary> {
+        val mtls = mtlsConfigIfNeeded(baseUrl, mtlsStore)
+        val raw = request(
+            method = "GET",
+            url = normalizeBase(baseUrl) + "/api/v1/snapshots",
+            token = token,
+            bodyBytes = null,
+            contentType = null,
+            sslSocketFactory = mtls?.sslSocketFactory,
+            hostnameVerifier = mtls?.hostnameVerifier,
+        )
+        return json.decodeFromString(SnapshotsListResp.serializer(), raw).snapshots
+    }
+
+    fun fetchStructuredJson(
+        baseUrl: String,
+        token: String,
+        snapshotId: String,
+        kind: String,
+        mtlsStore: MTLSStore? = null,
+    ): String {
+        val mtls = mtlsConfigIfNeeded(baseUrl, mtlsStore)
+        return request(
+            method = "GET",
+            url = "${normalizeBase(baseUrl)}/api/v1/snapshots/$snapshotId/structured/$kind",
+            token = token,
+            bodyBytes = null,
+            contentType = null,
+            sslSocketFactory = mtls?.sslSocketFactory,
+            hostnameVerifier = mtls?.hostnameVerifier,
+        )
     }
 
     private fun mtlsConfigIfNeeded(baseUrl: String, mtlsStore: MTLSStore?): MTLSConfig? {

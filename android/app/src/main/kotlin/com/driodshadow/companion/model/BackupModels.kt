@@ -117,3 +117,30 @@ enum class DatasetKind(val apiKind: String) {
     CALL_LOGS("call_logs"),
     CALENDAR("calendar"),
 }
+
+@Serializable
+data class BlobSummary(
+    val name: String = "",
+    val size: Long = 0,
+)
+
+@Serializable
+data class SnapshotSummary(
+    val id: String,
+    @SerialName("device_model") val deviceModel: String = "",
+    @SerialName("created_at") val createdAt: String = "",
+    val structured: Map<String, BlobSummary> = emptyMap(),
+)
+
+@Serializable
+data class SnapshotsListResp(
+    val snapshots: List<SnapshotSummary> = emptyList(),
+)
+
+data class DatasetRestoreStats(
+    val kind: DatasetKind,
+    val restored: Int = 0,
+    val skipped: Int = 0,
+    val failed: Int = 0,
+    val error: String = "",
+)

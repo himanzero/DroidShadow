@@ -14,17 +14,21 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.driodshadow.companion.R
 import com.driodshadow.companion.data.ContentExtractor
+import com.driodshadow.companion.data.ContentRestorer
 import com.driodshadow.companion.model.CalendarEventRecord
 import com.driodshadow.companion.model.CallLogRecord
 import com.driodshadow.companion.model.ContactRecord
 import com.driodshadow.companion.model.DatasetKind
+import com.driodshadow.companion.model.DatasetRestoreStats
 import com.driodshadow.companion.model.DeviceProfile
 import com.driodshadow.companion.model.HealthResp
 import com.driodshadow.companion.model.PairExchangeReq
 import com.driodshadow.companion.model.SmsRecord
+import com.driodshadow.companion.model.SnapshotSummary
 import com.driodshadow.companion.model.StartSessionReq
 import com.driodshadow.companion.net.DriodShadowClient
 import com.driodshadow.companion.net.MTLSStore
+import com.driodshadow.companion.sms.DefaultSmsHelper
 import com.driodshadow.companion.sync.SyncScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,19 +82,36 @@ data class MainUiState(
     val bgIntervalHours: Long = 12L,
     val bgRequireCharging: Boolean = true,
     val lastBgSyncSummary: String = "",
+    val vaultSnapshots: List<SnapshotSummary> = emptyList(),
+    val selectedRestoreSnapshotId: String = "",
+    val restoreKinds: Set<DatasetKind> = emptySet(),
+    val loadingSnapshots: Boolean = false,
+    val restoring: Boolean = false,
+    val restoreProgressText: String = "",
+    val restoreStats: List<DatasetRestoreStats> = emptyList(),
+    val restoreError: String = "",
+    val writeContactsGranted: Boolean = false,
+    val writeCallLogGranted: Boolean = false,
+    val writeCalendarGranted: Boolean = false,
+    val isDefaultSmsApp: Boolean = false,
+    val smsRestoreCompletedBanner: Boolean = false,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefs = application.getSharedPreferences("driodshadow_prefs", Context.MODE_PRIVATE)
     private val mtlsStore = MTLSStore(application)
-    private val json = Json { encodeDefaults = true }
+    private val json = Json {
+        encodeDefaults = true
+        ignoreUnknownKeys = true
+    }
 
     private val _uiState = MutableStateFlow(buildInitialState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     init {
         refreshPermissionsAndCounts()
+        refreshWritePermissions()
     }
 
     private fun buildInitialState(): MainUiState {
@@ -480,4 +501,262 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             DatasetKind.CALL_LOGS -> ctx.getString(R.string.cat_call_logs)
             DatasetKind.CALENDAR -> ctx.getString(R.string.cat_calendar)
         }
+
+    fun refreshWritePermissions() {
+        val ctx = getApplication<Application>()
+        val writeContacts =
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.WRITE_CONTACTS) ==
+                PackageManager.PERMISSION_GRANTED
+        val writeCallLog =
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.WRITE_CALL_LOG) ==
+                PackageManager.PERMISSION_GRANTED
+        val writeCalendar =
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.WRITE_CALENDAR) ==
+                PackageManager.PERMISSION_GRANTED
+        val defaultSms = DefaultSmsHelper.isDefaultSmsApp(ctx)
+
+        _uiState.update {
+            it.copy(
+                writeContactsGranted = writeContacts,
+                writeCallLogGranted = writeCallLog,
+                writeCalendarGranted = writeCalendar,
+                isDefaultSmsApp = defaultSms,
+            )
+        }
+    }
+
+    fun missingWritePermissions(): Array<String> {
+        val state = _uiState.value
+        val list = mutableListOf<String>()
+        if (!state.writeContactsGranted) list.add(Manifest.permission.WRITE_CONTACTS)
+        if (!state.writeCallLogGranted) list.add(Manifest.permission.WRITE_CALL_LOG)
+        if (!state.writeCalendarGranted) list.add(Manifest.permission.WRITE_CALENDAR)
+        return list.toTypedArray()
+    }
+
+    fun handleRemoteRestoreIntent(
+        serverPort: Int,
+        token: String?,
+        snapshotId: String?,
+        kindsCsv: String?,
+    ) {
+        if (serverPort in 1..65535) {
+            updateServerUrl("http://127.0.0.1:$serverPort")
+        }
+        if (!token.isNullOrEmpty()) {
+            updateToken(token)
+        }
+        refreshWritePermissions()
+        val parsedKinds = kindsCsv
+            ?.split(',')
+            ?.map { it.trim() }
+            ?.mapNotNull { raw -> DatasetKind.entries.firstOrNull { it.apiKind == raw } }
+            ?.toSet()
+            ?.takeIf { it.isNotEmpty() }
+        loadVaultSnapshots(preferredSnapshotId = snapshotId, preferredKinds = parsedKinds)
+    }
+
+    fun loadVaultSnapshots(
+        preferredSnapshotId: String? = null,
+        preferredKinds: Set<DatasetKind>? = null,
+    ) {
+        val ctx = getApplication<Application>()
+        val state = _uiState.value
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update {
+                it.copy(
+                    loadingSnapshots = true,
+                    restoreError = "",
+                    restoreStats = emptyList(),
+                    smsRestoreCompletedBanner = false,
+                )
+            }
+            try {
+                val all = DriodShadowClient.listSnapshots(state.serverUrl, state.token, mtlsStore)
+                val personalKeys = DatasetKind.entries.map { it.apiKind }.toSet()
+                val personalSnaps = all.filter { snap ->
+                    snap.structured.keys.any { it in personalKeys }
+                }
+
+                val targetId = when {
+                    !preferredSnapshotId.isNullOrBlank() && personalSnaps.any { it.id == preferredSnapshotId } ->
+                        preferredSnapshotId
+                    state.selectedRestoreSnapshotId.isNotBlank() &&
+                        personalSnaps.any { it.id == state.selectedRestoreSnapshotId } ->
+                        state.selectedRestoreSnapshotId
+                    else -> personalSnaps.firstOrNull()?.id.orEmpty()
+                }
+                val chosen = personalSnaps.firstOrNull { it.id == targetId }
+                val available = if (chosen == null) {
+                    emptySet()
+                } else {
+                    DatasetKind.entries.filter { it.apiKind in chosen.structured.keys }.toSet()
+                }
+                val initialKinds = if (preferredKinds != null) {
+                    val intersected = available.intersect(preferredKinds)
+                    if (intersected.isNotEmpty()) intersected else available
+                } else {
+                    available
+                }
+
+                _uiState.update {
+                    it.copy(
+                        loadingSnapshots = false,
+                        vaultSnapshots = personalSnaps,
+                        selectedRestoreSnapshotId = targetId,
+                        restoreKinds = initialKinds,
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        loadingSnapshots = false,
+                        restoreError = ctx.getString(
+                            R.string.restore_err_failed,
+                            e.message ?: e.javaClass.simpleName,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectRestoreSnapshot(snapshotId: String) {
+        val chosen = _uiState.value.vaultSnapshots.firstOrNull { it.id == snapshotId }
+        val available = if (chosen == null) {
+            emptySet()
+        } else {
+            DatasetKind.entries.filter { it.apiKind in chosen.structured.keys }.toSet()
+        }
+        _uiState.update {
+            it.copy(
+                selectedRestoreSnapshotId = snapshotId,
+                restoreKinds = available,
+                restoreStats = emptyList(),
+                restoreError = "",
+                smsRestoreCompletedBanner = false,
+            )
+        }
+    }
+
+    fun toggleRestoreKind(kind: DatasetKind) {
+        _uiState.update { state ->
+            val next = if (kind in state.restoreKinds) {
+                state.restoreKinds - kind
+            } else {
+                state.restoreKinds + kind
+            }
+            state.copy(restoreKinds = next)
+        }
+    }
+
+    fun restoreSelectedPersonalData(onSuccessHaptic: () -> Unit = {}) {
+        val ctx = getApplication<Application>()
+        refreshWritePermissions()
+        val state = _uiState.value
+        if (state.restoring) return
+
+        val snap = state.vaultSnapshots.firstOrNull { it.id == state.selectedRestoreSnapshotId }
+        val selectedKinds = DatasetKind.entries.filter {
+            it in state.restoreKinds && snap?.structured?.containsKey(it.apiKind) == true
+        }
+        if (snap == null || selectedKinds.isEmpty()) {
+            _uiState.update {
+                it.copy(restoreError = ctx.getString(R.string.restore_err_no_selection))
+            }
+            return
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update {
+                it.copy(
+                    restoring = true,
+                    restoreProgressText = "",
+                    restoreStats = emptyList(),
+                    restoreError = "",
+                    smsRestoreCompletedBanner = false,
+                )
+            }
+
+            try {
+                val resolver = ctx.contentResolver
+                val results = mutableListOf<DatasetRestoreStats>()
+                var smsRestored = false
+
+                for (kind in selectedKinds) {
+                    val label = labelFor(ctx, kind)
+                    _uiState.update {
+                        it.copy(restoreProgressText = ctx.getString(R.string.restore_progress_item, label))
+                    }
+
+                    val rawJson = DriodShadowClient.fetchStructuredJson(
+                        baseUrl = state.serverUrl,
+                        token = state.token,
+                        snapshotId = snap.id,
+                        kind = kind.apiKind,
+                        mtlsStore = mtlsStore,
+                    )
+
+                    val stat = when (kind) {
+                        DatasetKind.CONTACTS -> {
+                            val records = json.decodeFromString(
+                                ListSerializer(ContactRecord.serializer()),
+                                rawJson,
+                            )
+                            ContentRestorer.restoreContacts(resolver, records)
+                        }
+                        DatasetKind.CALL_LOGS -> {
+                            val records = json.decodeFromString(
+                                ListSerializer(CallLogRecord.serializer()),
+                                rawJson,
+                            )
+                            ContentRestorer.restoreCallLogs(resolver, records)
+                        }
+                        DatasetKind.CALENDAR -> {
+                            val records = json.decodeFromString(
+                                ListSerializer(CalendarEventRecord.serializer()),
+                                rawJson,
+                            )
+                            ContentRestorer.restoreCalendar(resolver, records)
+                        }
+                        DatasetKind.SMS -> {
+                            val records = json.decodeFromString(
+                                ListSerializer(SmsRecord.serializer()),
+                                rawJson,
+                            )
+                            val smsStat = ContentRestorer.restoreSms(ctx, resolver, records)
+                            if (smsStat.restored > 0 && DefaultSmsHelper.isDefaultSmsApp(ctx)) {
+                                smsRestored = true
+                            }
+                            smsStat
+                        }
+                    }
+                    results.add(stat)
+                }
+
+                refreshWritePermissions()
+                refreshPermissionsAndCounts()
+                _uiState.update {
+                    it.copy(
+                        restoring = false,
+                        restoreProgressText = "",
+                        restoreStats = results,
+                        smsRestoreCompletedBanner = smsRestored,
+                    )
+                }
+                onSuccessHaptic()
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        restoring = false,
+                        restoreProgressText = "",
+                        restoreError = ctx.getString(
+                            R.string.restore_err_failed,
+                            e.message ?: e.javaClass.simpleName,
+                        ),
+                    )
+                }
+            }
+        }
+    }
 }

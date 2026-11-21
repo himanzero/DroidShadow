@@ -565,6 +565,31 @@ export async function downloadSnapshotZip(
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export interface RestoreCompanionResp {
+  ok: boolean;
+  serial: string;
+  snapshot_id: string;
+  kinds: string[];
+  reversed_port: number;
+  reverse_ok: boolean;
+}
+
+export async function triggerCompanionRestore(
+  snapshotId: string,
+  kinds?: string[],
+  serial?: string,
+): Promise<RestoreCompanionResp> {
+  return requestJSON<RestoreCompanionResp>('/api/v1/adb/restore-companion', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      snapshot_id: snapshotId,
+      kinds: kinds && kinds.length > 0 ? kinds : undefined,
+      serial: serial || undefined,
+    }),
+  });
+}
+
 export interface SSEHandlers {
   onADBBackup?: (state: ADBBackupState) => void;
   onRestoreState?: (state: RestoreJobState) => void;

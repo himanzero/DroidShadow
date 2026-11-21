@@ -103,6 +103,7 @@
 | `POST /api/v1/adb/{pair,connect,disconnect}` | Pair (`IP:Port` + code), connect, or disconnect Wireless ADB | Implemented |
 | `POST /api/v1/adb/install-companion` | Install bundled companion APK and configure `adb reverse` tunnel | Implemented |
 | `POST /api/v1/adb/sync-companion` | Configure `adb reverse` and launch Companion `ACTION_SYNC_NOW` over ADB | Implemented |
+| `POST /api/v1/adb/restore-companion` | Configure `adb reverse` and launch Companion `ACTION_RESTORE_PERSONAL` for selected snapshot/datasets (`contacts`, `sms`, `call_logs`, `calendar`) | Implemented |
 | `POST /api/v1/adb/backup` & `GET .../status` | Start async ADB incremental backup (auto-triggers Companion sync if installed) | Implemented |
 | `POST /api/v1/pair/start` | Generate a 5-minute single-use mTLS QR pairing URI (`driodshadow://pair?...`) | Implemented |
 | `POST /api/v1/pair/exchange` | Exchange a pairing token + client SPKI public key for a signed X.509 client cert | Implemented |
@@ -117,4 +118,5 @@
 - [x] **mTLS & QR Pairing**: Implemented ephemeral pairing token exchange (`POST /api/v1/pair/{start,exchange}`), CA fingerprint pinning, and X.509 client certificate issuance/revocation.
 - [x] **WebSocket / SSE Progress Stream**: `GET /api/v1/events` streams live `adb_backup`, `restore_state`, `adb_devices`, and `snapshot_committed` events.
 - [x] **Server-Triggered Companion Sync**: `POST /api/v1/adb/sync-companion` (and `include_companion` on ADB backup) configures `adb reverse` and launches `ACTION_SYNC_NOW`.
+- [x] **Companion Personal Data Restore Flow**: `POST /api/v1/adb/restore-companion` triggers `ACTION_RESTORE_PERSONAL` with `snapshot_id` & `kinds`; Companion fetches `GET /api/v1/snapshots` and `GET /api/v1/snapshots/{id}/structured/{kind}` over `adb reverse` or mTLS and writes deduplicated Contacts, Call Logs, Calendar Events, and SMS (`RoleManager.ROLE_SMS` temporary default app flow) back into Android ContentProviders.
 - [x] **Selective & Full-Snapshot Restore + ZIP Stream**: `POST /api/v1/snapshots/{id}/{restore,zip}` and `GET/POST /api/v1/restore/{status,cancel}` support loopback-confined local extraction and `/sdcard`-confined `adb push` recovery with `skip`/`overwrite` conflict handling and backup/GC concurrency locks (`409`).

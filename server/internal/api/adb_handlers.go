@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -530,6 +531,120 @@ func (s *Server) handleADBSyncCompanion(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"ok":            true,
 		"serial":        dev.Serial,
+		"reversed_port": reversePort,
+		"reverse_ok":    reverseOK,
+	})
+}
+
+func (s *Server) handleADBRestoreCompanion(w http.ResponseWriter, r *http.Request) {
+	activeRepo := s.requireRepo(w)
+	if activeRepo == nil {
+		return
+	}
+
+	var req struct {
+		SnapshotID  string   `json:"snapshot_id"`
+		Kinds       []string `json:"kinds"`
+		Serial      string   `json:"serial"`
+		ReversePort int      `json:"reverse_port"`
+	}
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+
+	snapID := strings.TrimSpace(req.SnapshotID)
+	if snapID == "" {
+		writeError(w, http.StatusBadRequest, "snapshot_id is required")
+		return
+	}
+	snap, err := activeRepo.GetSnapshot(snapID)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+
+	personalOrder := []string{"contacts", "sms", "call_logs", "calendar"}
+	allowed := map[string]bool{
+		"contacts":  true,
+		"sms":       true,
+		"call_logs": true,
+		"calendar":  true,
+	}
+
+	targetKinds := make([]string, 0, len(personalOrder))
+	seen := make(map[string]bool, len(personalOrder))
+	if len(req.Kinds) > 0 {
+		for _, raw := range req.Kinds {
+			k := strings.TrimSpace(raw)
+			if !allowed[k] {
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("unsupported personal dataset kind %q", raw))
+				return
+			}
+			if _, present := snap.Structured[k]; !present {
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("snapshot %s does not contain dataset %q", snap.ID, k))
+				return
+			}
+			if !seen[k] {
+				seen[k] = true
+				targetKinds = append(targetKinds, k)
+			}
+		}
+	} else {
+		for _, k := range personalOrder {
+			if _, present := snap.Structured[k]; present {
+				targetKinds = append(targetKinds, k)
+			}
+		}
+	}
+	if len(targetKinds) == 0 {
+		writeError(w, http.StatusBadRequest, "snapshot contains no personal datasets to restore")
+		return
+	}
+
+	client, err := s.resolveADBClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	dev, err := client.ResolveDevice(ctx, strings.TrimSpace(req.Serial))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	installed, err := client.IsPackageInstalled(ctx, dev.Serial, "com.driodshadow.companion")
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if !installed {
+		writeCodeError(w, http.StatusNotFound, "DriodShadow Companion app is not installed on this device", "companion_not_installed")
+		return
+	}
+
+	reversePort := resolveListenPortFromRequest(r, req.ReversePort)
+	reverseOK := false
+	if reversePort > 0 {
+		if revErr := client.ReversePort(ctx, dev.Serial, reversePort, reversePort); revErr == nil {
+			reverseOK = true
+		}
+	}
+
+	if err := client.TriggerCompanionRestore(ctx, dev.Serial, reversePort, s.authToken, snap.ID, targetKinds); err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"ok":            true,
+		"serial":        dev.Serial,
+		"snapshot_id":   snap.ID,
+		"kinds":         targetKinds,
 		"reversed_port": reversePort,
 		"reverse_ok":    reverseOK,
 	})

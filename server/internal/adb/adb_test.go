@@ -754,3 +754,41 @@ func TestRestoreToDeviceSkipAndOverwrite(t *testing.T) {
 		t.Fatal("expected unsafe remote_root outside /sdcard to fail")
 	}
 }
+
+type captureShellRunner struct {
+	cmds []string
+}
+
+func (c *captureShellRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, error) {
+	c.cmds = append(c.cmds, strings.Join(args, " "))
+	return []byte("Starting: Intent { act=com.driodshadow.companion.ACTION_RESTORE_PERSONAL }"), nil, nil
+}
+
+func (c *captureShellRunner) Stream(ctx context.Context, args ...string) (io.ReadCloser, func() ([]byte, error), error) {
+	return io.NopCloser(bytes.NewReader(nil)), func() ([]byte, error) { return nil, nil }, nil
+}
+
+func TestTriggerCompanionRestore(t *testing.T) {
+	capRunner := &captureShellRunner{}
+	client := NewClientWithRunner(capRunner)
+	ctx := context.Background()
+
+	err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "tok'sec", "snap-001", []string{"contacts", "sms", "contacts"})
+	if err != nil {
+		t.Fatalf("TriggerCompanionRestore failed: %v", err)
+	}
+	if len(capRunner.cmds) != 1 {
+		t.Fatalf("expected 1 adb invocation, got %d", len(capRunner.cmds))
+	}
+	got := capRunner.cmds[0]
+	if !strings.Contains(got, "ACTION_RESTORE_PERSONAL") || !strings.Contains(got, "--es snapshot_id 'snap-001'") || !strings.Contains(got, "--es kinds 'contacts,sms'") {
+		t.Fatalf("unexpected am start command: %s", got)
+	}
+
+	if err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "", "bad;id", []string{"contacts"}); err == nil {
+		t.Fatal("expected invalid snapshot_id to fail")
+	}
+	if err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "", "snap-001", []string{"bogus"}); err == nil {
+		t.Fatal("expected unsupported kind to fail")
+	}
+}

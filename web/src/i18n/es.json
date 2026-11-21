@@ -328,5 +328,11 @@
   "restore.failedGeneric": "Error en la restauración.",
   "restore.cancelJob": "Cancelar restauración",
   "restore.starting": "Iniciando…",
-  "restore.startBtn": "Iniciar restauración"
+  "restore.startBtn": "Iniciar restauración",
+  "structured.restoreAllBtn": "Restaurar todos los datos en el teléfono",
+  "structured.restoreCurrentBtn": "Restaurar este conjunto en el teléfono",
+  "structured.restoreLaunching": "Abriendo Companion…",
+  "structured.restoreNoDevice": "Conecta primero un teléfono por ADB",
+  "structured.restoreLaunched": "Se abrió DriodShadow Companion en {serial} para: {kinds}. Confirma los permisos de escritura en la pantalla del teléfono (SMS requiere rol temporal de app SMS predeterminada).",
+  "structured.restoreCompanionMissing": "DriodShadow Companion aún no está instalado en este teléfono. Instálalo primero desde el panel superior."
 }

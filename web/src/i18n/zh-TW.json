@@ -328,5 +328,11 @@
   "restore.failedGeneric": "還原失敗。",
   "restore.cancelJob": "取消還原",
   "restore.starting": "啟動中…",
-  "restore.startBtn": "開始還原"
+  "restore.startBtn": "開始還原",
+  "structured.restoreAllBtn": "還原全部個人資料到手機",
+  "structured.restoreCurrentBtn": "還原目前資料集到手機",
+  "structured.restoreLaunching": "正在開啟 Companion…",
+  "structured.restoreNoDevice": "請先透過 ADB 連接手機",
+  "structured.restoreLaunched": "已在手機 {serial} 開啟 DriodShadow Companion（項目：{kinds}），請在手機畫面確認寫入權限並開始還原（簡訊需暫時設為預設簡訊應用程式）。",
+  "structured.restoreCompanionMissing": "目標手機尚未安裝 DriodShadow Companion，請先於上方面板安裝 Companion。"
 }

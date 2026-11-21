@@ -328,5 +328,11 @@
   "restore.failedGeneric": "恢复失败。",
   "restore.cancelJob": "取消恢复",
   "restore.starting": "正在启动…",
-  "restore.startBtn": "开始恢复"
+  "restore.startBtn": "开始恢复",
+  "structured.restoreAllBtn": "推送全部个人数据到手机",
+  "structured.restoreCurrentBtn": "恢复当前数据集到手机",
+  "structured.restoreLaunching": "正在拉起 Companion…",
+  "structured.restoreNoDevice": "请先通过 ADB 连接手机",
+  "structured.restoreLaunched": "已在手机 {serial} 打开 DriodShadow Companion（目标：{kinds}），请在手机端确认写入权限与恢复操作（短信需临时设为默认短信应用）。",
+  "structured.restoreCompanionMissing": "目标手机尚未安装 DriodShadow Companion，请先在顶部主舞台点击安装 Companion。"
 }

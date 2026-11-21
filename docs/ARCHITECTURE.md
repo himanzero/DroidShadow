@@ -53,17 +53,19 @@
 - **Core Views**:
   - **Vault Gate & Stage**: Create/unlock vaults, manage/remove Recent Vaults shortcuts without deleting disk files, live SSE-driven USB/Wi-Fi ADB status & backup progress, one-click Companion App install & personal-data sync trigger, clickable scan warnings modal, and interactive **Developer Mode / USB Debugging, Wi-Fi ADB & mTLS QR Pairing Modal** (with mDNS discovery, QR code rendering, and paired device revocation).
   - **Time Machine & File Explorer (`FileExplorer.tsx`, `RestoreModal.tsx`)**: Snapshot ribbon, directory tree browsing, search/type filters, `<dialog>` inline decrypted preview (images, video, audio, PDF, text), multi-select folder/file checkboxes, streaming `.zip` archive download, and an async Restore Modal supporting selective or full-snapshot recovery to a local PC folder or attached phone (`adb push` into `/sdcard` with `skip`/`overwrite` conflict policies and live SSE progress).
-  - **Apps & Device / Personal Datasets Viewer**: Searchable views for `installed_apps`, `device_info`, `contacts` (with full contact card modal and `.vcf` vCard 3.0 / UTF-8 `.csv` export), `sms`, `call_logs`, and `calendar`.
+  - **Apps & Device / Personal Datasets Viewer (`StructuredViewer.tsx`)**: Searchable views for `installed_apps`, `device_info`, `contacts` (with full contact card modal and `.vcf` vCard 3.0 / UTF-8 `.csv` export), `sms`, `call_logs`, and `calendar`, plus one-click Companion restore triggering (`POST /api/v1/adb/restore-companion`) to push personal datasets back onto an attached phone.
 
 ### 3.3 Native macOS Menu Bar Host (`macos/`) — `[Implemented]`
 
 - Pure Swift / AppKit (`LSUIElement=true`) menu bar agent (`DriodShadowMenuBar.swift`) bundled with the 10-size Option A1 `AppIcon.icns` via `scripts/build_macos_app.sh`.
 - Manages the `driodshadow-bin desktop --no-open` lifecycle, surfaces live vault/USB status, provides Finder/log shortcuts, and enforces active-backup quit confirmation.
 
-### 3.4 Android Companion App (`android/`) — `[Implemented: V2]`
+### 3.4 Android Companion App (`android/`) — `[Implemented: V3]`
 
 - Kotlin + Jetpack Compose app (`com.driodshadow.companion`, Prism Dopamine UI, semantic `HapticEngine`, `en` / `zh-rCN` strings).
-- Extracts **Contacts** (including title, nickname, addresses, websites, events, and notes), **SMS Messages**, **Call Logs**, **Calendar Events**, and **Device Profile** via `ContentResolver` after explicit runtime permission grants, uploading them over USB (`adb reverse`) or LAN mTLS (`/api/v1/sessions/*`).
+- **Bidirectional Personal Data Sync & Idempotent Restore (`ContentExtractor`, `ContentRestorer`)**:
+  - **Backup**: Extracts **Contacts** (including title, nickname, addresses, websites, events, and notes), **SMS Messages**, **Call Logs**, **Calendar Events**, and **Device Profile** via `ContentResolver` after explicit runtime permission grants, uploading them over USB (`adb reverse`) or LAN mTLS (`/api/v1/sessions/*`).
+  - **Restore**: Fetches decrypted vault snapshots (`GET /api/v1/snapshots`, `GET /api/v1/snapshots/{id}/structured/{kind}`) manually or via `ACTION_RESTORE_PERSONAL` intent and idempotently writes non-duplicate entries back into Android `ContactsContract`, `CallLog.Calls`, `CalendarContract`, and `Telephony.Sms` (`DefaultSmsHelper` + `RoleManager.ROLE_SMS` temporary Default SMS role flow + post-restore Default Apps reminder).
 - **QR mTLS Pairing (`MTLSStore`, ZXing)**: Scans `driodshadow://pair?...` QR codes (or opens deep links), pins the PC CA's SHA-256 fingerprint, generates an on-device ECDSA P-256 keypair, exchanges for a signed X.509 client certificate, and authenticates seamlessly over HTTPS without manual Bearer tokens.
 - **Background Periodic Sync (`WorkManager`)**: Configurable `PeriodicWorkRequest` (`6h` / `12h` / `24h`, unmetered Wi-Fi + optional charging constraint) via `BackgroundSyncWorker` and `SyncScheduler`.
 
@@ -98,6 +100,7 @@ Desktop UI preferences (last & recent vault paths — **never** passphrases) are
 ### Pending Backlog / TODOs
 
 - [x] **Web UI Batch & Full-Snapshot Restore**: Expose selective/full snapshot extraction (`repo.RestoreWithOptions`), streaming `.zip` download (`repo.WriteZipArchive`), and `/sdcard`-confined `adb push` restoration (`adb.RestoreToDevice`) in the Web UI with SSE progress.
+- [x] **Companion Personal Data Restoration (V3)**: Bidirectional, deduplicated restore of **Contacts**, **SMS** (with guided temporary Default SMS App role via `RoleManager`), **Call Logs**, and **Calendar Events** via Android Companion (`ContentRestorer`) and Web UI `POST /api/v1/adb/restore-companion`.
 - [x] **Android Companion Background Sync & mTLS**: `WorkManager` periodic sync (unmetered Wi-Fi + optional charging constraints), offline ZXing QR pairing (`driodshadow://pair?...`), CA SHA-256 fingerprint pinning, and X.509 mutual TLS (mTLS) client certificate issuance/revocation.
 - [ ] **Optional Shizuku Extension**: Support privileged non-root access to `Android/data` and `Android/obb` via Shizuku.
 - [ ] **Cross-Platform Tray Wrappers**: Native system tray wrappers for Windows and Linux (matching the macOS Menu Bar experience).

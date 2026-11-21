@@ -328,5 +328,11 @@
   "restore.failedGeneric": "復元に失敗しました。",
   "restore.cancelJob": "復元をキャンセル",
   "restore.starting": "開始中…",
-  "restore.startBtn": "復元を開始"
+  "restore.startBtn": "復元を開始",
+  "structured.restoreAllBtn": "すべての個人データを端末に復元",
+  "structured.restoreCurrentBtn": "現在のデータセットを端末に復元",
+  "structured.restoreLaunching": "Companion を起動中…",
+  "structured.restoreNoDevice": "先に ADB で端末を接続してください",
+  "structured.restoreLaunched": "端末 {serial} で DriodShadow Companion を開きました（対象: {kinds}）。端末画面で書き込み権限を許可してください（SMS には一時的なデフォルト SMS アプリ設定が必要です）。",
+  "structured.restoreCompanionMissing": "DriodShadow Companion がこの端末にインストールされていません。上部のバックアップステージから先にインストールしてください。"
 }

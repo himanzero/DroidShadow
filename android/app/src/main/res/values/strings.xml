@@ -66,4 +66,24 @@
     <string name="bg_sync_interval_hours">Every %1$dh</string>
     <string name="bg_sync_last_none">No background runs yet</string>
     <string name="bg_sync_last_status">Last run: %1$s</string>
+
+    <string name="restore_section_title">Restore Personal Data to Phone</string>
+    <string name="restore_section_desc">Pull Contacts, SMS, Call Logs, or Calendar from an unlocked PC Vault snapshot and write non-duplicate entries onto this device.</string>
+    <string name="btn_load_snapshots">Load Vault Snapshots</string>
+    <string name="btn_loading_snapshots">Loading…</string>
+    <string name="restore_snapshots_empty">No vault snapshots contain personal datasets yet (tap Load Vault Snapshots after unlocking).</string>
+    <string name="restore_snapshot_label">Source snapshot</string>
+    <string name="restore_datasets_label">Datasets in snapshot</string>
+    <string name="btn_grant_write_perms">Grant Write Permissions</string>
+    <string name="restore_sms_role_note">Android allows only the current Default SMS App to write into the SMS database.</string>
+    <string name="btn_set_default_sms">Set as Temporary Default SMS</string>
+    <string name="restore_default_sms_ready">Default SMS role active (ready to restore SMS)</string>
+    <string name="restore_sms_switch_back">SMS restored! Switch back to your preferred SMS app in Default Apps settings.</string>
+    <string name="btn_open_default_apps">Open Default Apps Settings</string>
+    <string name="btn_restore_now">Restore Selected to This Phone</string>
+    <string name="btn_restoring">Restoring Personal Data…</string>
+    <string name="restore_progress_item">Downloading &amp; restoring %1$s…</string>
+    <string name="restore_stat_row">%1$s: %2$d restored · %3$d skipped · %4$d failed</string>
+    <string name="restore_err_no_selection">Load a snapshot and select at least one personal dataset to restore.</string>
+    <string name="restore_err_failed">Restore failed: %1$s</string>
 </resources>
