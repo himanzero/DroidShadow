@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -19,6 +21,7 @@ type stubWiFiRunner struct {
 	connectOut    string
 	disconnectOut string
 	devicesOut    string
+	installOut    string
 }
 
 func (r *stubWiFiRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, error) {
@@ -36,6 +39,12 @@ func (r *stubWiFiRunner) Run(ctx context.Context, args ...string) ([]byte, []byt
 	}
 	if len(args) >= 2 && args[0] == "devices" {
 		return []byte(r.devicesOut), nil, nil
+	}
+	if len(args) >= 5 && args[0] == "-s" && args[2] == "install" {
+		return []byte(r.installOut), nil, nil
+	}
+	if len(args) >= 4 && args[0] == "-s" && args[2] == "reverse" {
+		return []byte("8765"), nil, nil
 	}
 	return nil, nil, nil
 }
@@ -114,5 +123,21 @@ adb-x6-conn	_adb-tls-connect._tcp	192.168.1.50:40222
 	srv.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("disconnect expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	// 7. POST /api/v1/adb/install-companion
+	runner.devicesOut = "List of devices attached\n192.168.1.50:40222\tdevice product:x6 model:PGEM10\n"
+	runner.installOut = "Performing Streamed Install\nSuccess"
+	tmpAPK := filepath.Join(t.TempDir(), "DriodShadow-v0.3.1-debug.apk")
+	if err := os.WriteFile(tmpAPK, []byte("PK\x03\x04"), 0o600); err != nil {
+		t.Fatalf("write tmp apk: %v", err)
+	}
+	body, _ := json.Marshal(map[string]any{"apk_path": tmpAPK})
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/adb/install-companion", bytes.NewReader(body))
+	req.Host = "127.0.0.1:8765"
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"reverse_ok":true`) {
+		t.Fatalf("install-companion expected 200 with reverse_ok, got %d (%s)", rec.Code, rec.Body.String())
 	}
 }

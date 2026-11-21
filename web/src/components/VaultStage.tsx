@@ -1,9 +1,10 @@
 import React, { useCallback, useState } from 'react';
 import { useI18n } from '../i18n';
 import type { ADBBackupState, ADBDevicesResponse, Snapshot } from '../lib/api';
+import { installCompanionAPK } from '../lib/api';
 import { formatBytes, formatRelativeTime } from '../lib/format';
 import { EditorialCard } from './EditorialCard';
-import { ShieldVaultIcon, UsbIcon, WifiIcon } from './Icons';
+import { ShieldVaultIcon, SmartphoneIcon, UsbIcon, WifiIcon } from './Icons';
 import { LiquidDot, type DotTone } from './LiquidDot';
 import { SetupGuideModal, type GuideTab } from './SetupGuideModal';
 import { WarningsModal } from './WarningsModal';
@@ -28,6 +29,8 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideTab, setGuideTab] = useState<GuideTab>('coloros');
   const [warningsOpen, setWarningsOpen] = useState(false);
+  const [installingApk, setInstallingApk] = useState(false);
+  const [apkBanner, setApkBanner] = useState<{ ok: boolean; text: string } | null>(null);
 
   const isRunning = adbBackup.state === 'running';
   const readyDevice = adbDevices?.devices.find((d) => d.state === 'device') ?? null;
@@ -50,6 +53,38 @@ export const VaultStage: React.FC<VaultStageProps> = ({
     triggerEmblemBounce();
     openGuideModal('coloros');
   }, [triggerEmblemBounce, openGuideModal]);
+
+  const handleInstallCompanion = useCallback(async () => {
+    if (!readyDevice) {
+      return;
+    }
+    setInstallingApk(true);
+    setApkBanner(null);
+    try {
+      const resp = await installCompanionAPK(readyDevice.serial);
+      setApkBanner({
+        ok: true,
+        text: resp.reverse_ok
+          ? t('stage.installCompanionSuccess', {
+              serial: resp.serial,
+              port: resp.reversed_port,
+            })
+          : t('stage.installCompanionSuccessNoRev', {
+              serial: resp.serial,
+              port: resp.reversed_port,
+            }),
+      });
+    } catch (err) {
+      setApkBanner({
+        ok: false,
+        text: t('stage.installCompanionFailed', {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      });
+    } finally {
+      setInstallingApk(false);
+    }
+  }, [readyDevice, t]);
 
   let dotTone: DotTone = 'idle';
   let statusBadge = t('stage.stateEmpty');
@@ -247,6 +282,15 @@ export const VaultStage: React.FC<VaultStageProps> = ({
             <span>{t('stage.backupFailed', { error: adbBackup.error })}</span>
           </div>
         )}
+
+        {apkBanner && (
+          <div
+            className={`alert-banner ${apkBanner.ok ? 'alert-ok' : 'alert-err'}`}
+            style={{ marginTop: 12 }}
+          >
+            <span>{apkBanner.text}</span>
+          </div>
+        )}
       </div>
 
         <div className="vault-stage-footer">
@@ -255,12 +299,27 @@ export const VaultStage: React.FC<VaultStageProps> = ({
             <button
               type="button"
               className="editorial-btn"
-              disabled={isRunning || !adbDevices?.available}
+              disabled={isRunning || installingApk || !adbDevices?.available}
               onClick={() => openGuideModal('wifi')}
             >
               <WifiIcon size={14} />
               <span>{t('stage.wifiConnectBtn')}</span>
             </button>
+            {readyDevice && (
+              <button
+                type="button"
+                className="editorial-btn"
+                disabled={isRunning || installingApk}
+                onClick={() => void handleInstallCompanion()}
+              >
+                <SmartphoneIcon size={14} />
+                <span>
+                  {installingApk
+                    ? t('stage.installingCompanionBtn')
+                    : t('stage.installCompanionBtn')}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               className="editorial-btn editorial-btn-primary"

@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -368,4 +372,110 @@ func (s *Server) handleADBDisconnect(w http.ResponseWriter, r *http.Request) {
 		"ok":     true,
 		"output": out,
 	})
+}
+
+type adbInstallCompanionReq struct {
+	Serial      string `json:"serial"`
+	APKPath     string `json:"apk_path"`
+	ReversePort int    `json:"reverse_port"`
+}
+
+func (s *Server) handleADBInstallCompanion(w http.ResponseWriter, r *http.Request) {
+	client, err := s.resolveADBClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	var req adbInstallCompanionReq
+	if r.Body != nil {
+		if err := decodeOptionalJSONBody(w, r, &req); err != nil {
+			writeDecodeError(w, err)
+			return
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 75*time.Second)
+	defer cancel()
+
+	dev, err := client.ResolveDevice(ctx, strings.TrimSpace(req.Serial))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	apkPath, err := findCompanionAPK(req.APKPath)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+
+	out, err := client.InstallAPK(ctx, dev.Serial, apkPath)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+
+	reversePort := resolveListenPortFromRequest(r, req.ReversePort)
+	reverseOK := false
+	if reversePort > 0 {
+		if revErr := client.ReversePort(ctx, dev.Serial, reversePort, reversePort); revErr == nil {
+			reverseOK = true
+		} else {
+			log.Printf("adb reverse tcp:%d failed for %s: %v", reversePort, dev.Serial, revErr)
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":            true,
+		"serial":        dev.Serial,
+		"apk_path":      apkPath,
+		"reversed_port": reversePort,
+		"reverse_ok":    reverseOK,
+		"output":        out,
+	})
+}
+
+func resolveListenPortFromRequest(r *http.Request, override int) int {
+	if override > 0 && override <= 65535 {
+		return override
+	}
+	if r != nil && r.Host != "" {
+		if _, portStr, err := net.SplitHostPort(r.Host); err == nil {
+			if p, pErr := strconv.Atoi(portStr); pErr == nil && p > 0 && p <= 65535 {
+				return p
+			}
+		}
+	}
+	return 8765
+}
+
+func findCompanionAPK(override string) (string, error) {
+	if trimmed := strings.TrimSpace(override); trimmed != "" {
+		if info, err := os.Stat(trimmed); err == nil && !info.IsDir() {
+			return trimmed, nil
+		}
+		return "", errors.New("specified companion APK file was not found")
+	}
+
+	const apkName = "DriodShadow-v0.3.1-debug.apk"
+	candidates := []string{
+		filepath.Join("android", "app", "build", "outputs", "apk", "debug", apkName),
+		filepath.Join("..", "android", "app", "build", "outputs", "apk", "debug", apkName),
+	}
+	if exe, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exe)
+		candidates = append(candidates,
+			filepath.Join(exeDir, apkName),
+			filepath.Join(exeDir, "..", "Resources", apkName),
+			filepath.Join(exeDir, "..", "..", "android", "app", "build", "outputs", "apk", "debug", apkName),
+		)
+	}
+
+	for _, cand := range candidates {
+		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+			return cand, nil
+		}
+	}
+	return "", errors.New("companion APK not found; build android/ first with ./gradlew assembleDebug")
 }

@@ -89,4 +89,10 @@ if command -v codesign >/dev/null 2>&1; then
   codesign --force --deep --sign - "$OUT_APP" >/dev/null 2>&1 || true
 fi
 
+APK_SRC="$ROOT_DIR/android/app/build/outputs/apk/debug/DriodShadow-v0.3.1-debug.apk"
+if [[ -f "$APK_SRC" ]]; then
+  cp "$APK_SRC" "$RESOURCES_DIR/DriodShadow-v0.3.1-debug.apk"
+  echo "Bundled companion APK into $RESOURCES_DIR"
+fi
+
 echo "Built $OUT_APP"

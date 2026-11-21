@@ -45,6 +45,7 @@ type mockRunner struct {
 	connectErr    error
 	disconnectOut string
 	mdnsOut       string
+	installOut    string
 }
 
 func (m *mockRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, error) {
@@ -65,6 +66,9 @@ func (m *mockRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, e
 	}
 	if len(args) >= 2 && args[0] == "mdns" && args[1] == "services" {
 		return []byte(m.mdnsOut), nil, nil
+	}
+	if len(args) >= 5 && args[0] == "-s" && args[2] == "install" {
+		return []byte(m.installOut), nil, nil
 	}
 
 	// Strip optional "-s <serial>" prefix.
@@ -498,5 +502,20 @@ adb-findx6-conn	_adb-tls-connect._tcp.	192.168.1.42:37099
 	}
 	if _, err := client.Pair(ctx, "192.168.1.42:41523", "-evil"); err == nil {
 		t.Fatal("expected pairing code starting with '-' to be rejected")
+	}
+
+	// Verify InstallAPK succeeds on valid .apk and rejects missing/failure cases.
+	tmpAPK := filepath.Join(t.TempDir(), "companion.apk")
+	if err := os.WriteFile(tmpAPK, []byte("PK\x03\x04"), 0o600); err != nil {
+		t.Fatalf("write tmp apk: %v", err)
+	}
+	m.mu.Lock()
+	m.installOut = "Performing Streamed Install\nSuccess"
+	m.mu.Unlock()
+	if out, err := client.InstallAPK(ctx, "192.168.1.42:37099", tmpAPK); err != nil || !strings.Contains(out, "Success") {
+		t.Fatalf("InstallAPK failed: out=%q err=%v", out, err)
+	}
+	if _, err := client.InstallAPK(ctx, "192.168.1.42:37099", filepath.Join(t.TempDir(), "missing.apk")); err == nil {
+		t.Fatal("expected error for missing APK")
 	}
 }

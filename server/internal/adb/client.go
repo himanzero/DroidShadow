@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/exec"
 	"path"
 	"sort"
@@ -718,4 +719,37 @@ func (c *Client) DiscoverMDNS(ctx context.Context) ([]MDNSService, error) {
 		})
 	}
 	return services, nil
+}
+
+// InstallAPK installs a local .apk file onto the target Android device (`adb -s <serial> install -r <apkPath>`).
+func (c *Client) InstallAPK(ctx context.Context, serial, apkPath string) (string, error) {
+	cleanSerial := strings.TrimSpace(serial)
+	if cleanSerial == "" || strings.HasPrefix(cleanSerial, "-") {
+		return "", errors.New("invalid device serial")
+	}
+	cleanAPK := strings.TrimSpace(apkPath)
+	if cleanAPK == "" || strings.HasPrefix(cleanAPK, "-") {
+		return "", errors.New("invalid APK path")
+	}
+	info, err := os.Stat(cleanAPK)
+	if err != nil {
+		return "", fmt.Errorf("stat APK %q: %w", cleanAPK, err)
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("APK path %q is a directory", cleanAPK)
+	}
+
+	stdout, stderr, runErr := c.runner.Run(ctx, "-s", cleanSerial, "install", "-r", cleanAPK)
+	combined := combineADBOutput(stdout, stderr)
+	lower := strings.ToLower(combined)
+	if runErr != nil {
+		if combined != "" {
+			return combined, fmt.Errorf("adb install: %s (%w)", combined, runErr)
+		}
+		return "", fmt.Errorf("adb install: %w", runErr)
+	}
+	if (strings.Contains(lower, "failure") || strings.Contains(lower, "failed")) && !strings.Contains(lower, "success") {
+		return combined, fmt.Errorf("adb install: %s", combined)
+	}
+	return combined, nil
 }

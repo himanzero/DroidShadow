@@ -341,6 +341,23 @@ export async function disconnectADBWiFi(address: string): Promise<ADBActionRespo
   });
 }
 
+export interface ADBInstallCompanionResponse {
+  ok: boolean;
+  serial: string;
+  apk_path: string;
+  reversed_port: number;
+  reverse_ok: boolean;
+  output?: string;
+}
+
+export async function installCompanionAPK(serial?: string): Promise<ADBInstallCompanionResponse> {
+  return requestJSON<ADBInstallCompanionResponse>('/api/v1/adb/install-companion', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(serial ? { serial } : {}),
+  });
+}
+
 export async function startADBBackup(serial?: string): Promise<ADBBackupState> {
   return requestJSON<ADBBackupState>('/api/v1/adb/backup', {
     method: 'POST',
