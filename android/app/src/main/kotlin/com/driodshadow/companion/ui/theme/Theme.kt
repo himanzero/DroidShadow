@@ -2,10 +2,14 @@ package com.driodshadow.companion.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 
 val PrismCobalt = Color(0xFF2B44C4)
 val PrismViolet = Color(0xFF7C3AED)
@@ -42,6 +46,43 @@ private val PrismTwilightDark = darkColorScheme(
     outline = Color(0x38D6CEFF),
 )
 
+private val DriodShadowTypography = Typography(
+    headlineSmall = TextStyle(
+        fontSize = 22.sp,
+        lineHeight = 29.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.2).sp,
+    ),
+    titleMedium = TextStyle(
+        fontSize = 16.sp,
+        lineHeight = 23.sp,
+        fontWeight = FontWeight.SemiBold,
+    ),
+    titleSmall = TextStyle(
+        fontSize = 14.5.sp,
+        lineHeight = 20.sp,
+        fontWeight = FontWeight.SemiBold,
+    ),
+    bodyMedium = TextStyle(
+        fontSize = 14.sp,
+        lineHeight = 21.sp,
+    ),
+    bodySmall = TextStyle(
+        fontSize = 12.5.sp,
+        lineHeight = 18.5.sp,
+    ),
+    labelLarge = TextStyle(
+        fontSize = 13.5.sp,
+        lineHeight = 18.sp,
+        fontWeight = FontWeight.Medium,
+    ),
+    labelMedium = TextStyle(
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        fontWeight = FontWeight.Medium,
+    ),
+)
+
 @Composable
 fun DriodShadowTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -49,6 +90,7 @@ fun DriodShadowTheme(
 ) {
     MaterialTheme(
         colorScheme = if (darkTheme) PrismTwilightDark else PrismPearlLight,
+        typography = DriodShadowTypography,
         content = content,
     )
 }

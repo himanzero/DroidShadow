@@ -753,9 +753,14 @@ func (c *Client) InstallAPK(ctx context.Context, serial, apkPath string) (string
 		return "", fmt.Errorf("APK path %q is a directory", cleanAPK)
 	}
 
-	stdout, stderr, runErr := c.runner.Run(ctx, "-s", cleanSerial, "install", "-r", cleanAPK)
+	stdout, stderr, runErr := c.runner.Run(ctx, "-s", cleanSerial, "install", "-r", "--user", "0", cleanAPK)
 	combined := combineADBOutput(stdout, stderr)
 	lower := strings.ToLower(combined)
+	if runErr != nil && (strings.Contains(lower, "unknown option") || strings.Contains(lower, "unrecognized option")) {
+		stdout, stderr, runErr = c.runner.Run(ctx, "-s", cleanSerial, "install", "-r", cleanAPK)
+		combined = combineADBOutput(stdout, stderr)
+		lower = strings.ToLower(combined)
+	}
 	if runErr != nil {
 		if combined != "" {
 			return combined, fmt.Errorf("adb install: %s (%w)", combined, runErr)

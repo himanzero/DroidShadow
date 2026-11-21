@@ -72,6 +72,8 @@ body {
   min-height: 100%;
   background: var(--bg);
   color: var(--fg);
+  font-size: 14px;
+  line-height: 1.58;
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'PingFang SC',
     'Hiragino Sans GB', 'MiSans', 'HarmonyOS Sans SC', 'Noto Sans SC', 'Microsoft YaHei',
     sans-serif;
@@ -144,12 +146,19 @@ body {
 .ds-shell {
   position: relative;
   z-index: 1;
-  max-width: 1220px;
+  max-width: 1280px;
   margin: 0 auto;
-  padding: 24px 24px 48px;
+  padding: 28px 32px 56px;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 22px;
+}
+
+@media (max-width: 680px) {
+  .ds-shell {
+    padding: 16px 14px 40px;
+    gap: 16px;
+  }
 }
 
 /* Typography Helpers */
@@ -207,8 +216,9 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding-bottom: 14px;
+  gap: 18px;
+  flex-wrap: wrap;
+  padding-bottom: 16px;
   border-bottom: 1px solid var(--hairline);
 }
 
@@ -217,23 +227,26 @@ body {
   align-items: baseline;
   gap: 12px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 
 .ds-wordmark {
   margin: 0;
   font-size: 26px;
   font-weight: 700;
-  line-height: 1.1;
+  line-height: 1.15;
 }
 
 .ds-tagline {
-  font-size: 12.5px;
+  font-size: 13px;
+  line-height: 1.45;
   color: var(--fg-muted);
 }
 
 .ds-header-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   flex-wrap: wrap;
 }
@@ -243,11 +256,14 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 11px;
+  padding: 6px 12px;
   border-radius: 999px;
   border: 1px solid var(--hairline);
   background: var(--surface);
   font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--fg-muted);
 }
 
@@ -274,9 +290,12 @@ body {
   background: var(--surface);
   color: var(--fg);
   border-radius: 10px;
-  padding: 8px 13px;
+  padding: 7px 13px;
   font-size: 12.5px;
   font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   user-select: none;
   transition: background-color 180ms ease, border-color 180ms ease, transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
@@ -349,11 +368,17 @@ body {
   background: var(--surface);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  padding: 20px;
+  padding: 22px 24px;
   box-shadow: var(--shadow-card);
   transition: border-color 200ms ease, transform 220ms ease-out;
   --tilt-x: 0deg;
   --tilt-y: 0deg;
+}
+
+@media (max-width: 680px) {
+  .editorial-card {
+    padding: 16px;
+  }
 }
 
 .editorial-card-tilt:hover {
@@ -730,6 +755,9 @@ body {
   padding: 7px 14px;
   font-size: 13px;
   font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease;
 }
@@ -750,15 +778,16 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px 14px;
   flex-wrap: wrap;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .search-box {
   position: relative;
-  flex: 1 1 260px;
-  max-width: 420px;
+  flex: 1 1 200px;
+  min-width: 180px;
+  max-width: 320px;
 }
 
 .search-icon {
@@ -828,19 +857,26 @@ body {
 
 .file-table th {
   text-align: left;
-  padding: 10px 14px;
+  padding: 11px 14px;
   font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--fg-subtle);
+  white-space: nowrap;
   border-bottom: 1px solid var(--hairline);
 }
 
 .file-table td {
-  padding: 10px 14px;
+  padding: 11px 14px;
   border-bottom: 1px solid var(--hairline);
   vertical-align: middle;
+  white-space: nowrap;
+}
+
+.file-table th:first-child,
+.file-table td:first-child {
+  text-align: center;
 }
 
 .file-table tr:last-child td {
@@ -855,7 +891,9 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 180px;
+  min-width: 200px;
+  max-width: 460px;
+  white-space: normal;
 }
 
 .file-link-btn {
@@ -864,6 +902,7 @@ body {
   color: var(--fg);
   font-size: 13px;
   font-weight: 500;
+  line-height: 1.45;
   cursor: pointer;
   padding: 0;
   text-align: left;
@@ -878,12 +917,15 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 9px;
+  padding: 5px 10px;
   border-radius: 7px;
   border: 1px solid var(--hairline);
   background: transparent;
   color: var(--fg-muted);
   font-size: 11.5px;
+  line-height: 1.3;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   text-decoration: none;
 }
@@ -915,9 +957,11 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 8px;
+  padding: 3px 9px;
   border-radius: 999px;
   font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
   border: 1px solid var(--hairline);
   color: var(--fg-muted);
   background: var(--surface);
@@ -994,13 +1038,13 @@ dialog.ds-dialog::backdrop {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 14px 18px;
+  gap: 14px;
+  padding: 16px 22px;
   border-bottom: 1px solid var(--hairline);
 }
 
 .dialog-body {
-  padding: 18px;
+  padding: 20px 22px;
   max-height: calc(100vh - 140px);
   overflow: auto;
 }

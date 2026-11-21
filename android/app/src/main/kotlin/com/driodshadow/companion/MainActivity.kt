@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -55,6 +56,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -230,8 +232,8 @@ fun DriodShadowCompanionScreen(
                 .padding(innerPadding)
                 .safeDrawingPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             HeroCard()
 
@@ -327,32 +329,39 @@ fun DriodShadowCompanionScreen(
             )
 
             Card(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = stringResource(R.string.categories_section_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
                         )
                         val missing = vm.missingPermissions()
                         if (missing.isNotEmpty()) {
                             OutlinedButton(
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                 onClick = {
                                     haptics.tap()
                                     permLauncher.launch(missing)
                                 },
                             ) {
-                                Text(stringResource(R.string.btn_grant_permissions))
+                                Text(
+                                    text = stringResource(R.string.btn_grant_permissions),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
@@ -484,6 +493,7 @@ fun DriodShadowCompanionScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MtlsPairingCard(
     state: MainUiState,
@@ -494,11 +504,11 @@ private fun MtlsPairingCard(
     var manualUri by remember { mutableStateOf("") }
 
     Card(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
@@ -523,14 +533,15 @@ private fun MtlsPairingCard(
                 )
             }
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Button(
                     enabled = !state.pairingInProgress,
                     onClick = onScanQR,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = PrismCobalt),
                 ) {
                     Text(
@@ -539,22 +550,31 @@ private fun MtlsPairingCard(
                         } else {
                             stringResource(R.string.btn_scan_qr)
                         },
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
                 if (state.mtlsPaired) {
                     OutlinedButton(
                         enabled = !state.pairingInProgress,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                         onClick = onUnpair,
                     ) {
-                        Text(stringResource(R.string.btn_unpair))
+                        Text(
+                            text = stringResource(R.string.btn_unpair),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 OutlinedTextField(
@@ -567,9 +587,15 @@ private fun MtlsPairingCard(
                 )
                 OutlinedButton(
                     enabled = !state.pairingInProgress && manualUri.isNotBlank(),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     onClick = { onPairUri(manualUri) },
                 ) {
-                    Text(stringResource(R.string.btn_pair_uri))
+                    Text(
+                        text = stringResource(R.string.btn_pair_uri),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
 
@@ -583,17 +609,18 @@ private fun MtlsPairingCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BackgroundSyncCard(
     state: MainUiState,
     onUpdate: (enabled: Boolean, intervalHours: Long, requireCharging: Boolean) -> Unit,
 ) {
     Card(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
@@ -643,7 +670,10 @@ private fun BackgroundSyncCard(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     listOf(6L, 12L, 24L).forEach { hours ->
                         FilterChip(
                             selected = state.bgIntervalHours == hours,
@@ -652,7 +682,11 @@ private fun BackgroundSyncCard(
                                 onUpdate(state.bgSyncEnabled, hours, state.bgRequireCharging)
                             },
                             label = {
-                                Text(stringResource(R.string.bg_sync_interval_hours, hours))
+                                Text(
+                                    text = stringResource(R.string.bg_sync_interval_hours, hours),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
                             },
                         )
                     }
@@ -683,7 +717,7 @@ private fun HeroCard() {
                     colors = listOf(PrismCobalt, PrismViolet, PrismCoral),
                 ),
             )
-            .padding(20.dp),
+            .padding(22.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
@@ -824,7 +858,7 @@ private fun StatusBox(text: String, accent: Color) {
             color = accent,
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
         )
     }
 }
@@ -851,11 +885,11 @@ private fun RestorePersonalCard(
     val smsSelected = DatasetKind.SMS in state.restoreKinds && DatasetKind.SMS in availableKinds
 
     Card(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
@@ -869,13 +903,14 @@ private fun RestorePersonalCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(
                     enabled = !state.loadingSnapshots && !state.restoring,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
                     onClick = onLoadSnapshots,
                 ) {
                     Text(
@@ -884,15 +919,24 @@ private fun RestorePersonalCard(
                         } else {
                             stringResource(R.string.btn_load_snapshots)
                         },
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
                 if (missingWritePerms.isNotEmpty()) {
                     OutlinedButton(
                         enabled = !state.restoring,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
                         onClick = { onGrantWritePerms(missingWritePerms) },
                     ) {
-                        Text(stringResource(R.string.btn_grant_write_perms))
+                        Text(
+                            text = stringResource(R.string.btn_grant_write_perms),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
