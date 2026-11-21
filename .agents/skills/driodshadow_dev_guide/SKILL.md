@@ -2,8 +2,8 @@
 name: driodshadow_dev_guide
 description: >-
   Project development guide and engineering standards for DriodShadow. Enforces multi-platform i18n
-  standards (Web UI & Android), language conventions (English for code/commits/AI-facing logs,
-  Simplified Chinese for user-facing docs), automated dev_logs/ and key_decisions/ tracking,
+  standards (Web UI & Android), language conventions (English for code/commits/AI-facing logs/README.md,
+  Simplified Chinese for docs/), automated dev_logs/ and key_decisions/ tracking,
   temporary file cleanup hygiene, and strict git commit approval workflows (never auto-commit).
 ---
 
@@ -25,7 +25,8 @@ This skill defines the mandatory engineering practices, localization standards, 
 - **Code & Comments**: All variable names, types, APIs, source code comments, and configuration comments must be written in **English**.
 - **Git Commit Messages**: All commit subjects and bodies must be written in **English** (following Conventional Commits: `feat:`, `fix:`, `docs:`, `chore:`, `refactor:`).
 - **AI-Facing Engineering Artifacts**: `.agents/`, `dev_logs/`, and `key_decisions/` must be written in **English** for consistent cross-session AI context.
-- **Human-Facing Project Docs**: `README.md` and `docs/` must be written in **Simplified Chinese**.
+- **Repository README (`README.md`)**: Must be written in **English only** (single-language English for open-source accessibility).
+- **Other Human-Facing Project Docs (`docs/`)**: Written in **Simplified Chinese**.
 
 ---
 

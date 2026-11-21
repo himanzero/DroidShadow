@@ -1,51 +1,79 @@
 # DriodShadow
 
-**DriodShadow** 是一个面向 **免 Root Android 设备** 的开源全量增量备份系统，支持将手机数据高效、加密、定期地增量备份到个人电脑（macOS / Windows / Linux）或局域网主机，并提供多版本快照回溯与本地 Web 管理界面。
+**DriodShadow** is an open-source, **non-root** encrypted full & incremental backup system for Android devices. It backs up your phone efficiently to a personal computer (**macOS / Linux / Windows**) or LAN host with content-defined deduplication, immutable snapshot timelines, and an embedded local Web UI.
 
-## 核心特性
+## Current Capabilities
 
-- **免 Root 全量覆盖**：
-  - `/sdcard` 全盘文件（DCIM 照片视频、文档、下载、`Android/media` 等）
-  - 结构化个人数据：联系人（vCard/JSON）、短信、通话记录、日历（ICS/JSON）
-  - 已安装应用清单（包名、应用名、版本号、安装来源，不冗余备份 APK）
-  - 可选扩展：支持通过 **Shizuku**（免 Root）额外备份 `Android/data` 与 `Android/obb`，以及通过 PC 端联动目录纳入电脑版微信等外部备份。
-- **FastCDC 内容定义分块 + 增量去重**：
-  - 仅传输和存储发生变化的数据块，结合 **Zstd** 压缩与 **AES-GCM / ChaCha20-Poly1305** 端到端加密。
-  - 每次备份生成不可变快照，支持按时间点浏览与单文件/整机恢复。
-- **双通道传输**：
-  - **有线高速全量**：通过 USB (`adb forward`) 直连，跑满 USB 3.x 带宽。
-  - **无线定期增量**：手机在连接指定家庭 Wi-Fi 且充电时自动通过 mDNS 发现 PC 服务端，TLS 加密静默增量同步。
-- **单二进制跨平台**：
-  - PC 端采用 **Go** 构建，并将 **TypeScript + Vite** 编写的 Web UI 内嵌至单个可执行文件中，零运行时依赖。
+- **Non-Root USB & Wireless ADB Incremental Backup**:
+  - Zero-temp-disk streaming pull of `/sdcard` (DCIM photos/videos, documents, downloads, `Android/media`, etc.), automatically skipping unchanged files on incremental runs.
+  - **Installed App Inventory** (package name, version code, installer metadata — without redundantly storing APK binaries) and **Device Hardware & OS Profile** (including OPPO / ColorOS marketing name detection).
+  - Android 11+ **Wireless Debugging (Wi-Fi ADB)** devices already paired and connected via `adb pair` / `adb connect` are automatically detected and backed up identically to USB.
+- **FastCDC Content-Defined Chunking & Encrypted Vault**:
+  - **FastCDC + BLAKE3** content-addressed deduplication, conditional **Zstd** compression, and **Argon2id + AES-256-GCM** encryption inside self-describing 64 MiB pack files (your passphrase derives the master key in memory and is never written to disk).
+  - Immutable snapshots with timeline browsing, decrypted inline browser preview (images, video, audio, PDF, text), direct file download, and full snapshot restoration via CLI `restore`.
+- **Prism Dopamine Embedded Web UI & Desktop Experience**:
+  - Single-binary Go server embedding a **React + TypeScript + Vite** Web UI (zero runtime dependencies) with **Prism Pearl** (light) / **Prism Twilight** (dark) themes, bilingual UI (`en` / `zh-Hans`), live USB status polling, and an interactive **Developer Mode & USB Debugging setup guide modal**.
+  - **Zero-Argument Desktop Launch**: Run the binary with no flags to initialize/unlock a vault in the browser, bind a local port automatically, and open your default browser. Includes an in-UI **Quit** button for clean shutdown across all platforms.
+  - **Native macOS Menu Bar Host**: Packageable as `DriodShadow.app` (lives in the macOS menu bar without occupying the Dock) with live vault/USB status, one-click Web UI launch, Finder/log shortcuts, and graceful quit.
 
-## 仓库结构
+### Planned Roadmap
+
+- Built-in Web UI pairing & connection flow for Wi-Fi ADB (`adb pair` / `adb connect` + mDNS discovery)
+- Web UI batch / full-snapshot restore & push-back to device (currently available via CLI `restore`)
+- Android Kotlin companion app (non-root Contacts, SMS, Call Logs, Calendar extraction and silent LAN TLS background sync)
+- Optional Shizuku integration (`Android/data`, `Android/obb`) and native Windows / Linux system tray wrappers
+
+## Repository Structure
 
 ```text
 DriodShadow/
 ├── docs/
-│   ├── ARCHITECTURE.md    # 系统架构、存储引擎与增量同步设计
-│   └── PROTOCOL.md        # 手机端与 PC 端通信协议规范
-├── macos/                 # macOS 原生菜单栏常驻宿主（Swift / AppKit）
-├── scripts/               # 跨平台打包脚本（build_macos_app.sh）
-├── server/                # Go 服务端（FastCDC 存储引擎、ADB/TLS 传输、HTTP API）
-├── web/                   # TypeScript + Vite 前端管理界面
-└── android/               # Android Kotlin 伴侣 App
+│   ├── ARCHITECTURE.md    # System architecture, storage engine, and incremental sync design
+│   └── PROTOCOL.md        # HTTP v1 device-to-PC synchronization protocol specification
+├── key_decisions/         # Architecture Decision Records (ADRs)
+├── dev_logs/              # Milestone development and verification logs
+├── macos/                 # Native macOS menu bar host (Swift / AppKit) and AppIcon assets
+├── scripts/               # Packaging scripts (build_macos_app.sh)
+├── server/                # Go server (FastCDC repo, ADB transport, HTTP API, embedded Web UI)
+└── web/                   # React 19 + TypeScript + Vite Web UI
 ```
 
-## 快速开始（零配置桌面启动，推荐）
+---
 
-最简单的方式是**不带任何参数直接启动**，或打包为可双击运行的 macOS `.app`：
+## Prerequisites (macOS / Linux / Windows)
 
-### 方式 A：双击运行的 macOS `.app`（菜单栏常驻，推荐）
+Before building from source and connecting a phone:
+
+1. **Go Toolchain**: Go 1.27+ (pure Go build, zero CGo required; only needed when building from source).
+2. **ADB (Android Platform Tools)** available on your `PATH`:
+   - **macOS**: `brew install android-platform-tools`
+   - **Linux (Debian / Ubuntu)**: `sudo apt update && sudo apt install adb` (or extract official Android Platform Tools and add to `PATH`)
+   - **Windows (PowerShell)**: `winget install Google.PlatformTools` (or extract Android Platform Tools and add its folder to `Path`)
+3. **Enable Debugging on Your Phone** (after launching DriodShadow, you can also click the Shield emblem button or USB status pill in the Web UI to open the interactive setup guide):
+   - Enable Developer Options: `Settings → About device / About phone → Version`, tap **Build number** (or **Version number**) 7 times.
+   - Enable USB Debugging: `Settings → System & updates / Developer options`, turn on **USB debugging** (on OPPO / ColorOS devices, enabling **Disable permission monitoring** near the bottom is also recommended).
+   - Connect a data-capable USB cable, check **Always allow from this computer** on the RSA prompt, and tap **Allow**.
+
+---
+
+## Quick Start by Platform
+
+The easiest way to run DriodShadow is a **zero-argument launch** — it automatically binds a local port, opens your default browser, and lets you create (default `~/DriodShadowVault`, or an external SSD path) or unlock your encrypted vault in the browser.
+
+### macOS
+
+**Option A: Native Menu Bar `.app` (Recommended)**
+
+Requires Xcode Command Line Tools (`swiftc`) and Go:
 
 ```bash
 ./scripts/build_macos_app.sh
 open build/DriodShadow.app
 ```
 
-双击 `DriodShadow.app` 后会在 macOS 顶部**菜单栏**常驻图标（不占 Dock 栏），自动拉起本地服务端并弹出浏览器；点开菜单栏图标可随时查看保险库与手机 USB 状态、**打开管理界面**、**在 Finder 中打开备份目录**、**查看日志**或**安全退出**（网页右上角同样提供跨平台「退出」按钮）。
+Launching `DriodShadow.app` places a DriodShadow icon in the macOS **menu bar** (no Dock icon), starts the local server, and opens the Web UI. Click the menu bar icon anytime to inspect vault/USB status, open the Web UI, reveal the vault folder in Finder, view logs, or quit safely.
 
-### 方式 B：单二进制零参数启动（macOS / Linux / Windows）
+**Option B: Single Binary via Terminal**
 
 ```bash
 cd server
@@ -53,53 +81,109 @@ go build -o ./bin/driodshadow ./cmd/driodshadow
 ./bin/driodshadow
 ```
 
-直接运行 `./bin/driodshadow`（无需 `--repo` 和密码）会自动打开默认浏览器，在网页引导页完成创建、解锁或切换仓库，用完点击网页右上角 **退出** 即可优雅停止服务。
+### Linux
+
+```bash
+cd server
+go build -o ./bin/driodshadow ./cmd/driodshadow
+./bin/driodshadow
+```
+
+DriodShadow automatically opens your default browser via `xdg-open`. When finished, click **Quit** in the top-right corner of the Web UI to lock the vault and stop the server cleanly.
+
+> **Linux USB Permissions Note**: If `adb devices` shows `no permissions`, ensure your user belongs to the `plugdev` group and appropriate Android `udev` rules are installed (or restart the adb daemon with proper permissions).
+
+### Windows (PowerShell)
+
+```powershell
+cd server
+go build -o .\bin\driodshadow.exe .\cmd\driodshadow
+.\bin\driodshadow.exe
+```
+
+DriodShadow opens your default browser automatically. Click **Quit** in the Web UI (or press `Ctrl+C` in PowerShell) to safely close the vault and exit.
+
+### Connecting Over Wi-Fi Debugging (Wireless ADB)
+
+DriodShadow already supports backing up devices connected over LAN via Android 11+ Wireless Debugging:
+
+1. On your phone, go to `Developer options → Wireless debugging` and tap **Pair device with pairing code**.
+2. Pair and connect from your computer terminal using the IP and ports shown on screen:
+   ```bash
+   adb pair <PHONE_IP>:<PAIR_PORT>
+   adb connect <PHONE_IP>:<CONNECT_PORT>
+   ```
+3. Verify `adb devices` lists `<PHONE_IP>:<CONNECT_PORT> device` — DriodShadow's Web UI and menu bar will detect it automatically.
+
+### Desktop Config Location
+
+Recent vault paths are saved (without ever storing your passphrase) in your OS user config directory:
+- **macOS**: `~/Library/Application Support/DriodShadow/app.json`
+- **Linux**: `~/.config/DriodShadow/app.json`
+- **Windows**: `%AppData%\DriodShadow\app.json`
 
 ---
 
-## 命令行高阶用法（脚本 / 定时任务 / 无界面）
+## CLI Usage (Scripts / Cron / Headless)
 
-手机开启“开发者选项 -> USB 调试”并通过数据线连接电脑后，也可纯命令行操作：
+**macOS / Linux (bash / zsh):**
 
 ```bash
 cd server
 go build -o ./bin/driodshadow ./cmd/driodshadow
 
-# 1. 查看已连接的手机
+# 1. List connected ADB devices
 ./bin/driodshadow devices
 
-# 2. 初始化加密备份仓库
+# 2. Initialize an encrypted vault
 export DRIODSHADOW_PASSWORD="your-strong-passphrase"
 ./bin/driodshadow init --repo ~/Backups/FindX6Pro.shadowrepo
 
-# 3. 执行首次全量 / 后续定期增量备份（自动跳过未变更文件并记录已安装 App 清单）
+# 3. Run initial full or subsequent incremental USB/Wi-Fi ADB backup
 ./bin/driodshadow backup-adb --repo ~/Backups/FindX6Pro.shadowrepo
 
-# 4. 查看历史快照与节省空间统计
+# 4. Back up any local PC directory into the same encrypted vault
+./bin/driodshadow backup-dir --repo ~/Backups/FindX6Pro.shadowrepo --src ~/Documents/Notes
+
+# 5. List snapshots and deduplication stats
 ./bin/driodshadow snapshots --repo ~/Backups/FindX6Pro.shadowrepo
 
-# 5. 导出已安装应用清单或设备信息 JSON
+# 6. Export installed app inventory or device info as JSON
 ./bin/driodshadow export-structured --repo ~/Backups/FindX6Pro.shadowrepo --kind installed_apps
 
-# 6. 显式启动 Web UI 与 API 服务（--repo 与密码均为可选）
+# 7. Explicitly start the Web UI & HTTP server (--repo and passphrase are optional)
 ./bin/driodshadow serve --repo ~/Backups/FindX6Pro.shadowrepo --addr 127.0.0.1:8765
 
-# 7. 还原最新快照到指定目录
+# 8. Restore the latest snapshot to a target directory
 ./bin/driodshadow restore --repo ~/Backups/FindX6Pro.shadowrepo --snapshot latest --dest ~/RestoredPhone
 ```
 
-### Web UI 前端开发模式
+**Windows (PowerShell):**
 
-如果需要修改 `web/` 源码并热更新调试：
+```powershell
+$env:DRIODSHADOW_PASSWORD = "your-strong-passphrase"
+.\bin\driodshadow.exe devices
+.\bin\driodshadow.exe init --repo "$HOME\Backups\FindX6Pro.shadowrepo"
+.\bin\driodshadow.exe backup-adb --repo "$HOME\Backups\FindX6Pro.shadowrepo"
+.\bin\driodshadow.exe restore --repo "$HOME\Backups\FindX6Pro.shadowrepo" --snapshot latest --dest "$HOME\RestoredPhone"
+```
+
+---
+
+## Web UI Development Mode
+
+To edit `web/` with live hot-reload:
 
 ```bash
 cd web
 npm install
-npm run dev      # 开发调试（自动代理 /api 到 127.0.0.1:8765）
-npm run build    # 构建生产资源并自动输出至 server/internal/webui/dist/
+npm run dev      # Dev server (proxies /api to 127.0.0.1:8765)
+npm run build    # Builds production assets into server/internal/webui/dist/
 ```
 
-## 文档
+After running `npm run build`, rebuild `server/` to embed the updated Web UI into the Go binary.
 
-- [系统架构设计](docs/ARCHITECTURE.md)
-- [通信协议规范](docs/PROTOCOL.md)
+## Documentation
+
+- [Architecture & Storage Design (ZH)](docs/ARCHITECTURE.md)
+- [HTTP v1 Sync Protocol Specification (ZH)](docs/PROTOCOL.md)
