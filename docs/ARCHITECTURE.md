@@ -1,76 +1,98 @@
-# DriodShadow 系统架构设计
+# DriodShadow System Architecture
 
-## 1. 设计目标
+## 1. Design Goals
 
-1. **无需 Root**：适配现代 Android（Android 11–15+，如 ColorOS / HyperOS / 原生 Android），不破坏系统完整性与保修。
-2. **真增量与多版本快照**：首次全量之后，日常备份仅扫描增量元数据并传输变化的数据块（FastCDC）；支持类似 Time Machine 的多版本快照回溯。
-3. **数据可读性与可迁移性**：结构化数据（联系人、短信、通话记录、日历、App 清单）以开放格式（JSON / vCard / ICS）落盘快照，既可在 PC Web UI 中直接检索浏览，也能跨品牌恢复到新手机。
-4. **零依赖部署**：PC 端编译为单个 Go 二进制文件（内嵌 Web UI 静态资源）。
+1. **Non-Root Compatibility**: Works out of the box on modern Android devices (Android 11–16+, including ColorOS, HyperOS, and AOSP) without unlocking the bootloader or breaking system integrity.
+2. **True Incremental Snapshots**: After the initial baseline, subsequent backups skip unchanged files by `(size, mtime_ns)` and deduplicate modified files at sub-file block boundaries via FastCDC, producing immutable Time Machine-style snapshots.
+3. **Open, Portable Formats**: Structured personal datasets (installed app inventory, device profile, contacts, SMS, call logs, calendar events) are stored as encrypted JSON streams inside the vault, searchable in the Web UI and restorable across device brands.
+4. **Zero-Dependency Single Binary**: The PC server compiles to a single pure-Go binary (`driodshadow`) with the React + TypeScript + Vite Web UI embedded via `go:embed`.
 
 ---
 
-## 2. 总体架构
+## 2. High-Level Architecture
 
 ```text
-+-----------------------------------+           USB (adb forward)           +-----------------------------------------+
-|        Android 伴侣 App           | <=====================================> |          DriodShadow PC Server          |
-|           (Kotlin)                |         或 Wi-Fi (mDNS + TLS)           |                 (Go)                    |
-|                                   |                                         |                                         |
-|  - 存储扫描器 (/sdcard)           |                                         |  - 传输网关 (USB ADB / TLS Server)      |
-|  - 结构化导出 (SMS/联系人/通话)   |                                         |  - FastCDC 分块 + Zstd + 加密存储引擎   |
-|  - App 清单收集 (PackageManager)  |                                         |  - 快照索引与 GC (BoltDB / SQLite)      |
-|  - 增量状态对比 (本地指纹缓存)    |                                         |  - 本地 Web UI (Embed TypeScript/React) |
-|  - [可选] Shizuku 扩展模块        |                                         |  - [可选] PC 外部目录归档 Hook          |
-+-----------------------------------+                                         +-----------------------------------------+
++-----------------------------------+      USB ADB (exec-out / reverse)      +-----------------------------------------+
+|     Android Device & Companion    | <====================================> |          DriodShadow PC Server          |
+|   (ADB + Kotlin Companion V1)     |     or Wi-Fi ADB (mDNS / LAN HTTP)     |                 (Go)                    |
+|                                   |                                        |                                         |
+|  - USB / Wi-Fi ADB /sdcard pull   |                                        |  - ADB Client (devices/mdns/pair/pull)  |
+|  - ContentResolver Extractor:     |                                        |  - FastCDC + BLAKE3 + Zstd + AES-256-GCM|
+|    Contacts, SMS, Calls, Calendar |                                        |  - 64 MiB "DSCK" Packs + NDJSON Index   |
+|  - PackageManager App Inventory   |                                        |  - HTTP v1 API + Embedded React Web UI  |
+|  - [Planned] Shizuku / WorkManager|                                        |  - macOS Swift/AppKit Menu Bar Host     |
++-----------------------------------+                                        +-----------------------------------------+
 ```
 
 ---
 
-## 3. 核心模块职责
+## 3. Core Modules & Current Status
 
-### 3.1 Android 伴侣 App (`android/`)
+### 3.1 Go Server (`server/`) — `[Implemented]`
 
-- **权限模型**：
-  - `MANAGE_EXTERNAL_STORAGE`：全盘读取 `/sdcard`（照片、视频、文档、下载、`Android/media`）。
-  - `READ_CONTACTS`、`READ_SMS`、`READ_CALL_LOG`、`READ_CALENDAR`：通过 `ContentResolver` 读取结构化数据。
-  - `QUERY_ALL_PACKAGES`：获取已安装应用列表元数据（包名、名称、版本、安装来源）。
-  - **可选 Shizuku 集成**：若用户授权 Shizuku，通过 `adb shell`（UID 2000）特权代理读取 `Android/data` 与 `Android/obb`。
-- **本地增量指纹库（Room / SQLite）**：
-  - 记录上次成功备份时的 `(path, size, mtime_ns, fast_hash)`。
-  - 定期备份时，先对比 `size` 与 `mtime_ns`；未变化的文件直接跳过上传，仅在快照中复用旧块引用。
-- **后台调度（WorkManager）**：
-  - 支持用户配置触发条件：例如 **仅限特定 Wi-Fi SSID + 充电中 + 电量 >= 40%** 时自动唤醒执行增量同步。
+- **Content-Addressed Storage Engine (`internal/chunker`, `internal/crypto`, `internal/repo`)**:
+  - **Chunking**: Deterministic Gear-table **FastCDC** (Min `512 KiB`, Avg `1 MiB`, Max `4 MiB`) with **BLAKE3** content hashing.
+  - **Compression & Encryption**: Conditional **Zstd** compression followed by **AES-256-GCM** authenticated encryption with AAD binding. The master key is wrapped with **Argon2id** derived from the user's passphrase (never persisted to disk).
+  - **Pack Layout**: Appends encrypted chunks into self-describing 64 MiB `"DSCK"` pack files indexed via an append-only NDJSON index.
+  - **Snapshots & Restore**: Writes immutable encrypted snapshot manifests (`Snapshot`) and supports full traversal-safe restoration (`repo.RestoreSnapshot` / `driodshadow restore`).
+- **USB & Wireless ADB Transport (`internal/adb`)**:
+  - **Zero-Temp-Disk Pull**: Scans `/sdcard/.` (symlink-safe Toybox `find -exec stat`) and streams changed files directly via `adb exec-out cat` into the FastCDC/crypto pipeline.
+  - **Device & App Metadata**: Captures hardware properties (including ColorOS `ro.vendor.oplus.market.name`) and installed package metadata without storing redundant APK binaries.
+  - **Wireless Debugging**: Built-in `adb mdns services` discovery, `adb pair`, `adb connect`, and `adb disconnect` wrappers with strict host/port and flag-injection validation.
+- **HTTP v1 API & Desktop Launcher (`internal/api`, `internal/launcher`, `cmd/driodshadow`)**:
+  - Zero-argument desktop launch with single-instance detection, port fallback (`+1..+20`), auto-browser opening, dynamic vault lifecycle (`/api/v1/vault/{init,unlock,lock}`), and opt-in graceful shutdown (`POST /api/v1/system/shutdown`).
 
-### 3.2 PC 服务端 (`server/`)
+### 3.2 Embedded Web UI (`web/`) — `[Implemented]`
 
-- **传输与设备管理**：
-  - **有线模式**：调用/管理 `adb forward tcp:<port> tcp:<port>`，将手机端或 PC 端端口映射到本机回环地址，实现高速 USB 3.x 传输。
-  - **无线模式**：通过 mDNS (`_driodshadow._tcp.local`) 在局域网广播服务端地址；首次扫码配对后下发设备证书与会话密钥，后续全程 **mTLS 加密通信**。
-- **内容寻址存储引擎（CAS + FastCDC）**：
-  - **分块**：对上传的文件流使用 **FastCDC**（最小 512KB、平均 1MB、最大 4MB）切分为可变长数据块，计算 `BLAKE3` 哈希作为 Chunk ID。
-  - **去重**：上传前由 PC 端返回已存在的 Chunk ID 集合（或流式查询），相同数据块（哪怕文件被重命名或移动）永不重复传输与存储。
-  - **压缩与加密**：每个新数据块经 `Zstd` 压缩后，使用仓库主密钥派生密钥进行 `AES-256-GCM`（或 `XChaCha20-Poly1305`）加密，落盘为 Pack 文件。
-  - **快照（Snapshot）**：每次备份结束生成一条不可变的 `Snapshot` 记录（包含时间戳、设备信息、备份模式、目录树 Merkle Root、结构化数据索引）。
-- **PC 端联动目录（External Hooks）**：
-  - 允许用户在配置文件中指定额外的本机目录（如电脑版微信备份目录），在手机快照完成后或按独立计划一并纳入同一份加密仓库。
+- Built with **React 19 + TypeScript 5 + Vite 6**, embedded into `server/internal/webui/dist` via `go:embed`.
+- **Prism Dopamine Design System**: **Prism Pearl** (light) and **Prism Twilight** (dark) themes with Circular Iris `startViewTransition` switching, staggered Bento cards, and full `en` / `zh-Hans` localization.
+- **Core Views**:
+  - **Vault Gate & Stage**: Create/unlock vaults, live USB/Wi-Fi ADB status polling, real-time backup progress bar, clickable scan warnings modal, and interactive **Developer Mode / USB Debugging & Wi-Fi ADB Pairing Modal** (with mDNS auto-discovery).
+  - **Time Machine & File Explorer**: Snapshot ribbon, directory tree browsing, search/type filters, and `<dialog>` inline decrypted preview (images, video, audio, PDF, text).
+  - **Apps & Device / Personal Datasets Viewer**: Searchable views for `installed_apps`, `device_info`, `contacts`, `sms`, `call_logs`, and `calendar`.
 
-### 3.3 Web 管理界面 (`web/`)
+### 3.3 Native macOS Menu Bar Host (`macos/`) — `[Implemented]`
 
-- 使用 **TypeScript + Vite + React** 构建，编译后通过 Go `embed.FS` 打入服务端二进制。
-- 提供以下核心视图：
-  - **设备与配对**：二维码无线配对、USB 连接状态、历史备份任务进度。
-  - **时间机器浏览**：按快照时间点浏览手机目录树，预览照片、检索短信与通话记录、查看已安装 App 清单。
-  - **恢复中心**：下载单文件/文件夹到电脑，或推送还原包回手机。
+- Pure Swift / AppKit (`LSUIElement=true`) menu bar agent (`DriodShadowMenuBar.swift`) bundled with the 10-size Option A1 `AppIcon.icns` via `scripts/build_macos_app.sh`.
+- Manages the `driodshadow-bin desktop --no-open` lifecycle, surfaces live vault/USB status, provides Finder/log shortcuts, and enforces active-backup quit confirmation.
+
+### 3.4 Android Companion App (`android/`) — `[Implemented: V1]`
+
+- Kotlin + Jetpack Compose app (`com.driodshadow.companion`, Prism Dopamine UI, semantic `HapticEngine`, `en` / `zh-rCN` strings).
+- Extracts **Contacts**, **SMS Messages**, **Call Logs**, **Calendar Events**, and **Device Profile** via `ContentResolver` after explicit runtime permission grants, uploading them over HTTP v1 (`/api/v1/sessions/*`) via USB (`adb reverse`) or LAN Wi-Fi.
 
 ---
 
-## 4. 仓库目录布局（PC 端存储格式）
+## 4. Vault Directory Layout (On Disk)
 
 ```text
 <BackupRepoRoot>/
-├── config.json            # 仓库配置（分块参数、加密算法、KDF 盐值）
-├── keys/                  # 加密主密钥封装（由用户密码派生 Key 解锁）
-├── index/                 # 本地索引数据库（Chunk ID -> Pack 文件偏移）
-├── data/                  # 加密压缩后的 Pack 数据块文件（按前缀分桶）
-└── snapshots/             # 每次备份的不可变快照清单（树结构 + 元数据）
+├── config.json            # Vault metadata (repo ID, KDF salt/params, wrapped master key, FastCDC config)
+├── index/                 # Append-only NDJSON chunk & pack index
+├── packs/                 # Encrypted & compressed 64 MiB "DSCK" pack files
+└── snapshots/             # Immutable encrypted snapshot manifests
 ```
+
+Desktop UI preferences (last & recent vault paths — **never** passphrases) are stored in `os.UserConfigDir()/DriodShadow/app.json`.
+
+---
+
+## 5. Development Progress & Pending TODOs
+
+### Completed Milestones
+
+- [x] Core FastCDC + BLAKE3 + Zstd + Argon2id/AES-256-GCM pack repository & CLI (`init`, `backup-dir`, `snapshots`, `restore`)
+- [x] Zero-temp-disk USB ADB streaming backup, ColorOS market name detection, and installed apps inventory (`devices`, `backup-adb`, `export-structured`)
+- [x] Embedded Prism Dopamine Web UI with bilingual i18n, snapshot timeline, inline decrypted preview, and Vault Gate
+- [x] Native macOS Menu Bar `.app` host, Option A1 `AppIcon.icns`, and bidirectional graceful quit
+- [x] Interactive Developer Mode & USB Debugging setup guide modal and clickable scan warnings modal
+- [x] V1 Android Companion App (`android/`) for Contacts, SMS, Call Logs, and Calendar + Web UI viewers
+- [x] Built-in Web UI Wi-Fi ADB mDNS discovery, pairing (`adb pair`), and connection (`adb connect`)
+
+### Pending Backlog / TODOs
+
+- [ ] **Web UI Batch & Full-Snapshot Restore**: Expose `repo.RestoreSnapshot` and selective folder download / `adb push` restore flows in the Web UI.
+- [ ] **Android Companion Background Sync & mTLS**: Add `WorkManager` periodic sync (Wi-Fi SSID + charging constraints), QR-code mDNS server discovery, and mutual TLS (mTLS) certificate pinning.
+- [ ] **Optional Shizuku Extension**: Support privileged non-root access to `Android/data` and `Android/obb` via Shizuku.
+- [ ] **Cross-Platform Tray Wrappers**: Native system tray wrappers for Windows and Linux (matching the macOS Menu Bar experience).
+- [ ] **Vault Garbage Collection / Pruning**: Snapshot retention policies and unreferenced chunk compaction inside `internal/repo`.

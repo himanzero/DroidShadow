@@ -1195,3 +1195,61 @@ dialog.ds-dialog-guide {
   color: var(--fg);
   word-break: break-all;
 }
+
+/* Wi-Fi ADB Pairing & mDNS Discovery */
+.wifi-mdns-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wifi-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.wifi-chip-btn:hover {
+  border-color: var(--accent);
+  background: var(--surface-hover);
+}
+
+.wifi-chip-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.wifi-form-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.9fr) auto;
+  gap: 10px;
+  align-items: end;
+  margin-top: 4px;
+}
+
+.wifi-form-grid-connect {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+@media (max-width: 600px) {
+  .wifi-form-grid,
+  .wifi-form-grid-connect {
+    grid-template-columns: 1fr;
+  }
+}
+
+.wifi-field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}

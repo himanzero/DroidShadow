@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os/exec"
 	"path"
 	"sort"
@@ -541,4 +542,180 @@ func (c *Client) ForwardPort(ctx context.Context, serial string, hostPort, devic
 		return fmt.Errorf("adb forward: %w (stderr: %s)", err, strings.TrimSpace(string(stderr)))
 	}
 	return nil
+}
+
+// MDNSService represents a Wireless Debugging endpoint advertised via `adb mdns services`.
+type MDNSService struct {
+	Name        string `json:"name"`
+	ServiceType string `json:"service_type"`
+	Address     string `json:"address"`
+	Role        string `json:"role"` // "pair", "connect", or "other"
+}
+
+func validateHostPort(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", errors.New("address is required")
+	}
+	if strings.HasPrefix(trimmed, "-") {
+		return "", errors.New("invalid address: must not start with '-'")
+	}
+	if strings.ContainsAny(trimmed, " \t\r\n") {
+		return "", errors.New("invalid address: must not contain whitespace")
+	}
+	host, portStr, err := net.SplitHostPort(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid address (expected host:port): %w", err)
+	}
+	host = strings.TrimSpace(host)
+	if host == "" || strings.HasPrefix(host, "-") {
+		return "", errors.New("invalid address host")
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return "", fmt.Errorf("invalid port %q (must be 1..65535)", portStr)
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port)), nil
+}
+
+func validatePairingCode(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", errors.New("pairing code is required")
+	}
+	if strings.HasPrefix(trimmed, "-") {
+		return "", errors.New("invalid pairing code: must not start with '-'")
+	}
+	if strings.ContainsAny(trimmed, " \t\r\n") {
+		return "", errors.New("invalid pairing code: must not contain whitespace")
+	}
+	return trimmed, nil
+}
+
+func combineADBOutput(stdout, stderr []byte) string {
+	out := strings.TrimSpace(string(stdout))
+	errOut := strings.TrimSpace(string(stderr))
+	switch {
+	case out != "" && errOut != "":
+		return out + "\n" + errOut
+	case out != "":
+		return out
+	default:
+		return errOut
+	}
+}
+
+// Pair executes `adb pair <addr> <code>` for Android 11+ Wireless Debugging.
+func (c *Client) Pair(ctx context.Context, addr, code string) (string, error) {
+	cleanAddr, err := validateHostPort(addr)
+	if err != nil {
+		return "", err
+	}
+	cleanCode, err := validatePairingCode(code)
+	if err != nil {
+		return "", err
+	}
+
+	stdout, stderr, runErr := c.runner.Run(ctx, "pair", cleanAddr, cleanCode)
+	combined := combineADBOutput(stdout, stderr)
+	lower := strings.ToLower(combined)
+
+	if runErr != nil {
+		if combined != "" {
+			return combined, fmt.Errorf("adb pair %s: %s (%w)", cleanAddr, combined, runErr)
+		}
+		return "", fmt.Errorf("adb pair %s: %w", cleanAddr, runErr)
+	}
+	if (strings.Contains(lower, "failed") || strings.Contains(lower, "error:")) && !strings.Contains(lower, "successfully paired") {
+		return combined, fmt.Errorf("adb pair %s: %s", cleanAddr, combined)
+	}
+	return combined, nil
+}
+
+// Connect executes `adb connect <addr>` to attach a Wireless Debugging target.
+func (c *Client) Connect(ctx context.Context, addr string) (string, error) {
+	cleanAddr, err := validateHostPort(addr)
+	if err != nil {
+		return "", err
+	}
+
+	stdout, stderr, runErr := c.runner.Run(ctx, "connect", cleanAddr)
+	combined := combineADBOutput(stdout, stderr)
+	lower := strings.ToLower(combined)
+
+	if runErr != nil {
+		if combined != "" {
+			return combined, fmt.Errorf("adb connect %s: %s (%w)", cleanAddr, combined, runErr)
+		}
+		return "", fmt.Errorf("adb connect %s: %w", cleanAddr, runErr)
+	}
+	if !strings.Contains(lower, "connected to") ||
+		strings.Contains(lower, "failed") ||
+		strings.Contains(lower, "unable") ||
+		strings.Contains(lower, "cannot") {
+		msg := combined
+		if msg == "" {
+			msg = "unexpected empty response from adb connect"
+		}
+		return combined, fmt.Errorf("adb connect %s: %s", cleanAddr, msg)
+	}
+	return combined, nil
+}
+
+// Disconnect executes `adb disconnect <addr>` to detach a Wireless Debugging target.
+func (c *Client) Disconnect(ctx context.Context, addr string) (string, error) {
+	cleanAddr, err := validateHostPort(addr)
+	if err != nil {
+		return "", err
+	}
+
+	stdout, stderr, runErr := c.runner.Run(ctx, "disconnect", cleanAddr)
+	combined := combineADBOutput(stdout, stderr)
+	if runErr != nil {
+		if combined != "" {
+			return combined, fmt.Errorf("adb disconnect %s: %s (%w)", cleanAddr, combined, runErr)
+		}
+		return "", fmt.Errorf("adb disconnect %s: %w", cleanAddr, runErr)
+	}
+	return combined, nil
+}
+
+// DiscoverMDNS runs `adb mdns services` and parses advertised LAN Wireless Debugging endpoints.
+func (c *Client) DiscoverMDNS(ctx context.Context) ([]MDNSService, error) {
+	stdout, stderr, err := c.runner.Run(ctx, "mdns", "services")
+	if err != nil {
+		return nil, fmt.Errorf("adb mdns services: %w (stderr: %s)", err, strings.TrimSpace(string(stderr)))
+	}
+
+	services := make([]MDNSService, 0)
+	for _, rawLine := range strings.Split(string(stdout), "\n") {
+		line := strings.TrimSpace(strings.TrimRight(rawLine, "\r"))
+		if line == "" || strings.HasPrefix(line, "*") || strings.HasPrefix(strings.ToLower(line), "list of discovered mdns services") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		serviceType := fields[len(fields)-2]
+		addr := fields[len(fields)-1]
+		name := strings.Join(fields[:len(fields)-2], " ")
+
+		lowerType := strings.ToLower(serviceType)
+		role := "other"
+		switch {
+		case strings.Contains(lowerType, "pairing"):
+			role = "pair"
+		case strings.Contains(lowerType, "connect"):
+			role = "connect"
+		}
+
+		services = append(services, MDNSService{
+			Name:        name,
+			ServiceType: serviceType,
+			Address:     addr,
+			Role:        role,
+		})
+	}
+	return services, nil
 }

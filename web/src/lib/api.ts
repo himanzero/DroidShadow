@@ -295,6 +295,52 @@ export async function fetchADBDevices(): Promise<ADBDevicesResponse> {
   return requestJSON<ADBDevicesResponse>('/api/v1/adb/devices');
 }
 
+export interface ADBMDNSService {
+  name: string;
+  service_type: string;
+  address: string;
+  role: 'pair' | 'connect' | 'other';
+}
+
+export interface ADBMDNSResponse {
+  available: boolean;
+  error?: string;
+  services: ADBMDNSService[];
+}
+
+export interface ADBActionResponse {
+  ok: boolean;
+  output?: string;
+}
+
+export async function fetchADBMDNS(): Promise<ADBMDNSResponse> {
+  return requestJSON<ADBMDNSResponse>('/api/v1/adb/mdns');
+}
+
+export async function pairADBWiFi(address: string, code: string): Promise<ADBActionResponse> {
+  return requestJSON<ADBActionResponse>('/api/v1/adb/pair', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ address, code }),
+  });
+}
+
+export async function connectADBWiFi(address: string): Promise<ADBActionResponse> {
+  return requestJSON<ADBActionResponse>('/api/v1/adb/connect', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ address }),
+  });
+}
+
+export async function disconnectADBWiFi(address: string): Promise<ADBActionResponse> {
+  return requestJSON<ADBActionResponse>('/api/v1/adb/disconnect', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ address }),
+  });
+}
+
 export async function startADBBackup(serial?: string): Promise<ADBBackupState> {
   return requestJSON<ADBBackupState>('/api/v1/adb/backup', {
     method: 'POST',

@@ -3,9 +3,9 @@ import { useI18n } from '../i18n';
 import type { ADBBackupState, ADBDevicesResponse, Snapshot } from '../lib/api';
 import { formatBytes, formatRelativeTime } from '../lib/format';
 import { EditorialCard } from './EditorialCard';
-import { ShieldVaultIcon, UsbIcon } from './Icons';
+import { ShieldVaultIcon, UsbIcon, WifiIcon } from './Icons';
 import { LiquidDot, type DotTone } from './LiquidDot';
-import { SetupGuideModal } from './SetupGuideModal';
+import { SetupGuideModal, type GuideTab } from './SetupGuideModal';
 import { WarningsModal } from './WarningsModal';
 
 interface VaultStageProps {
@@ -13,6 +13,7 @@ interface VaultStageProps {
   adbDevices: ADBDevicesResponse | null;
   adbBackup: ADBBackupState;
   onStartBackup: (serial?: string) => void;
+  onRefreshDevices?: () => void;
 }
 
 export const VaultStage: React.FC<VaultStageProps> = ({
@@ -20,10 +21,12 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   adbDevices,
   adbBackup,
   onStartBackup,
+  onRefreshDevices,
 }) => {
   const { t, locale } = useI18n();
   const [sparkling, setSparkling] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [guideTab, setGuideTab] = useState<GuideTab>('coloros');
   const [warningsOpen, setWarningsOpen] = useState(false);
 
   const isRunning = adbBackup.state === 'running';
@@ -35,10 +38,18 @@ export const VaultStage: React.FC<VaultStageProps> = ({
     window.setTimeout(() => setSparkling(false), 540);
   }, []);
 
+  const openGuideModal = useCallback(
+    (tab: GuideTab) => {
+      setGuideTab(tab);
+      setGuideOpen(true);
+    },
+    [],
+  );
+
   const handleOpenGuide = useCallback(() => {
     triggerEmblemBounce();
-    setGuideOpen(true);
-  }, [triggerEmblemBounce]);
+    openGuideModal('coloros');
+  }, [triggerEmblemBounce, openGuideModal]);
 
   let dotTone: DotTone = 'idle';
   let statusBadge = t('stage.stateEmpty');
@@ -71,7 +82,7 @@ export const VaultStage: React.FC<VaultStageProps> = ({
       <button
         type="button"
         className="pill-badge pill-badge-btn"
-        onClick={() => setGuideOpen(true)}
+        onClick={() => openGuideModal('coloros')}
         title={t('stage.emblemGuideAria')}
       >
         <LiquidDot tone="idle" />
@@ -95,7 +106,7 @@ export const VaultStage: React.FC<VaultStageProps> = ({
       <button
         type="button"
         className="pill-badge pill-badge-btn"
-        onClick={() => setGuideOpen(true)}
+        onClick={() => openGuideModal('coloros')}
         title={t('stage.emblemGuideAria')}
       >
         <LiquidDot tone="warning" pulse />
@@ -107,7 +118,7 @@ export const VaultStage: React.FC<VaultStageProps> = ({
       <button
         type="button"
         className="pill-badge pill-badge-btn"
-        onClick={() => setGuideOpen(true)}
+        onClick={() => openGuideModal('coloros')}
         title={t('stage.emblemGuideAria')}
       >
         <LiquidDot tone="idle" />
@@ -240,15 +251,26 @@ export const VaultStage: React.FC<VaultStageProps> = ({
 
         <div className="vault-stage-footer">
           {usbStatusNode}
-          <button
-            type="button"
-            className="editorial-btn editorial-btn-primary"
-            disabled={isRunning || !readyDevice}
-            onClick={() => onStartBackup(readyDevice?.serial)}
-          >
-            <UsbIcon size={15} />
-            <span>{isRunning ? t('stage.backingUp') : t('stage.backupNow')}</span>
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="editorial-btn"
+              disabled={isRunning || !adbDevices?.available}
+              onClick={() => openGuideModal('wifi')}
+            >
+              <WifiIcon size={14} />
+              <span>{t('stage.wifiConnectBtn')}</span>
+            </button>
+            <button
+              type="button"
+              className="editorial-btn editorial-btn-primary"
+              disabled={isRunning || !readyDevice}
+              onClick={() => onStartBackup(readyDevice?.serial)}
+            >
+              <UsbIcon size={15} />
+              <span>{isRunning ? t('stage.backingUp') : t('stage.backupNow')}</span>
+            </button>
+          </div>
         </div>
       </EditorialCard>
 
@@ -258,6 +280,8 @@ export const VaultStage: React.FC<VaultStageProps> = ({
         adbAvailable={Boolean(adbDevices?.available)}
         hasReadyDevice={Boolean(readyDevice)}
         hasUnauthDevice={Boolean(unauthDevice)}
+        initialTab={guideTab}
+        onDeviceConnected={onRefreshDevices}
       />
 
       <WarningsModal

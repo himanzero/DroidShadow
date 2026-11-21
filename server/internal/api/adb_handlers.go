@@ -234,3 +234,138 @@ func copyADBState(st ADBBackupState) ADBBackupState {
 	}
 	return cp
 }
+
+type adbPairReq struct {
+	Address string `json:"address"`
+	Code    string `json:"code"`
+}
+
+type adbConnectReq struct {
+	Address string `json:"address"`
+}
+
+func (s *Server) handleADBMDNS(w http.ResponseWriter, r *http.Request) {
+	client, err := s.resolveADBClient()
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"available": false,
+			"error":     err.Error(),
+			"services":  []adb.MDNSService{},
+		})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	services, err := client.DiscoverMDNS(ctx)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"available": true,
+			"error":     err.Error(),
+			"services":  []adb.MDNSService{},
+		})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"available": true,
+		"services":  services,
+	})
+}
+
+func (s *Server) handleADBPair(w http.ResponseWriter, r *http.Request) {
+	client, err := s.resolveADBClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	var req adbPairReq
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	out, err := client.Pair(ctx, req.Address, req.Code)
+	if err != nil {
+		if strings.Contains(err.Error(), "is required") || strings.Contains(err.Error(), "invalid ") {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"output": out,
+	})
+}
+
+func (s *Server) handleADBConnect(w http.ResponseWriter, r *http.Request) {
+	client, err := s.resolveADBClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	var req adbConnectReq
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+
+	out, err := client.Connect(ctx, req.Address)
+	if err != nil {
+		if strings.Contains(err.Error(), "is required") || strings.Contains(err.Error(), "invalid ") {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"output": out,
+	})
+}
+
+func (s *Server) handleADBDisconnect(w http.ResponseWriter, r *http.Request) {
+	client, err := s.resolveADBClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	var req adbConnectReq
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+
+	out, err := client.Disconnect(ctx, req.Address)
+	if err != nil {
+		if strings.Contains(err.Error(), "is required") || strings.Contains(err.Error(), "invalid ") {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"output": out,
+	})
+}

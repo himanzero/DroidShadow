@@ -1,6 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
-import { CloseIcon, UsbIcon, WifiIcon } from './Icons';
+import {
+  connectADBWiFi,
+  fetchADBMDNS,
+  pairADBWiFi,
+  type ADBMDNSService,
+} from '../lib/api';
+import { CloseIcon, RefreshIcon, UsbIcon, WifiIcon } from './Icons';
+
+export type GuideTab = 'coloros' | 'generic' | 'wifi';
 
 interface SetupGuideModalProps {
   open: boolean;
@@ -8,9 +16,9 @@ interface SetupGuideModalProps {
   adbAvailable: boolean;
   hasReadyDevice: boolean;
   hasUnauthDevice: boolean;
+  initialTab?: GuideTab;
+  onDeviceConnected?: () => void;
 }
-
-type GuideBrand = 'coloros' | 'generic';
 
 const WIFI_ADB_COMMANDS = 'adb pair <IP>:<PAIR_PORT>\nadb connect <IP>:<CONNECT_PORT>';
 
@@ -20,12 +28,30 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
   adbAvailable,
   hasReadyDevice,
   hasUnauthDevice,
+  initialTab = 'coloros',
+  onDeviceConnected,
 }) => {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const copyTimerRef = useRef<number | null>(null);
-  const [brand, setBrand] = useState<GuideBrand>('coloros');
+
+  const [brand, setBrand] = useState<GuideTab>(initialTab);
   const [copiedWifi, setCopiedWifi] = useState(false);
+
+  const [mdnsLoading, setMdnsLoading] = useState(false);
+  const [mdnsServices, setMdnsServices] = useState<ADBMDNSService[]>([]);
+  const [mdnsError, setMdnsError] = useState<string | null>(null);
+
+  const [pairAddr, setPairAddr] = useState('');
+  const [pairCode, setPairCode] = useState('');
+  const [pairing, setPairing] = useState(false);
+  const [pairMessage, setPairMessage] = useState<string | null>(null);
+  const [pairError, setPairError] = useState<string | null>(null);
+
+  const [connectAddr, setConnectAddr] = useState('');
+  const [connecting, setConnecting] = useState(false);
+  const [connectMessage, setConnectMessage] = useState<string | null>(null);
+  const [connectError, setConnectError] = useState<string | null>(null);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -33,11 +59,12 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
       return;
     }
     if (open && !dialog.open) {
+      setBrand(initialTab);
       dialog.showModal();
     } else if (!open && dialog.open) {
       dialog.close();
     }
-  }, [open]);
+  }, [open, initialTab]);
 
   useEffect(() => {
     return () => {
@@ -46,6 +73,31 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
       }
     };
   }, []);
+
+  const scanMDNS = useCallback(async () => {
+    if (!adbAvailable) {
+      return;
+    }
+    setMdnsLoading(true);
+    setMdnsError(null);
+    try {
+      const resp = await fetchADBMDNS();
+      if (resp.error) {
+        setMdnsError(resp.error);
+      }
+      setMdnsServices(resp.services ?? []);
+    } catch (err) {
+      setMdnsError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setMdnsLoading(false);
+    }
+  }, [adbAvailable]);
+
+  useEffect(() => {
+    if (open && brand === 'wifi' && adbAvailable) {
+      void scanMDNS();
+    }
+  }, [open, brand, adbAvailable, scanMDNS]);
 
   const handleCopyWifiCommands = async () => {
     let copied = false;
@@ -81,6 +133,55 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
         setCopiedWifi(false);
         copyTimerRef.current = null;
       }, 1800);
+    }
+  };
+
+  const handleApplyMdnsService = (svc: ADBMDNSService) => {
+    if (svc.role === 'pair') {
+      setPairAddr(svc.address);
+      setPairError(null);
+      return;
+    }
+    setConnectAddr(svc.address);
+    setConnectError(null);
+  };
+
+  const handlePairSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPairError(null);
+    setPairMessage(null);
+    setPairing(true);
+    try {
+      const resp = await pairADBWiFi(pairAddr.trim(), pairCode.trim());
+      setPairMessage(t('guide.wifiPairSuccess', { output: resp.output || 'OK' }));
+      setPairCode('');
+      if (!connectAddr.trim()) {
+        const idx = pairAddr.trim().lastIndexOf(':');
+        if (idx > 0) {
+          setConnectAddr(pairAddr.trim().slice(0, idx + 1));
+        }
+      }
+      void scanMDNS();
+    } catch (err) {
+      setPairError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPairing(false);
+    }
+  };
+
+  const handleConnectSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setConnectError(null);
+    setConnectMessage(null);
+    setConnecting(true);
+    try {
+      const resp = await connectADBWiFi(connectAddr.trim());
+      setConnectMessage(t('guide.wifiConnectSuccess', { output: resp.output || connectAddr.trim() }));
+      onDeviceConnected?.();
+    } catch (err) {
+      setConnectError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setConnecting(false);
     }
   };
 
@@ -155,7 +256,7 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
       <div className="dialog-head">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
           <span className="guide-head-icon" aria-hidden="true">
-            <UsbIcon size={16} />
+            {brand === 'wifi' ? <WifiIcon size={16} /> : <UsbIcon size={16} />}
           </span>
           <div style={{ minWidth: 0 }}>
             <div className="kicker">{t('guide.kicker')}</div>
@@ -201,54 +302,220 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
           >
             {t('guide.tabGeneric')}
           </button>
-        </div>
-
-        <div className="guide-steps" role="tabpanel">
-          {steps.map((step) => (
-            <div key={step.num} className="guide-step-card">
-              <div className="guide-step-num font-mono-num" aria-hidden="true">
-                {step.num}
-              </div>
-              <div className="guide-step-content">
-                <div className="guide-step-title">{step.title}</div>
-                <div className="guide-path-chip">{step.path}</div>
-                <p className="guide-step-desc">{step.desc}</p>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        <div className="guide-wifi-card">
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              flexWrap: 'wrap',
-            }}
+          <button
+            type="button"
+            role="tab"
+            className="tab-btn"
+            aria-selected={brand === 'wifi'}
+            onClick={() => setBrand('wifi')}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <WifiIcon size={15} />
-              <span style={{ fontSize: 13.5, fontWeight: 600 }}>{t('guide.wifiTitle')}</span>
-              <span className="tag-chip tag-chip-accent">{t('guide.wifiBadge')}</span>
+            <WifiIcon size={13} />
+            <span>{t('guide.tabWifi')}</span>
+          </button>
+        </div>
+
+        {brand === 'wifi' ? (
+          <div className="guide-steps" role="tabpanel">
+            <div className="guide-wifi-card">
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <WifiIcon size={15} />
+                  <span style={{ fontSize: 13.5, fontWeight: 600 }}>{t('guide.wifiMdnsTitle')}</span>
+                  <span className="tag-chip tag-chip-accent">{t('guide.wifiBadge')}</span>
+                </div>
+
+                <button
+                  type="button"
+                  className="file-action-btn"
+                  disabled={!adbAvailable || mdnsLoading}
+                  onClick={() => void scanMDNS()}
+                >
+                  <RefreshIcon size={12} />
+                  <span>
+                    {mdnsLoading ? t('guide.wifiMdnsScanning') : t('guide.wifiMdnsScanBtn')}
+                  </span>
+                </button>
+              </div>
+
+              <p className="guide-step-desc">{t('guide.wifiDesc')}</p>
+
+              {mdnsError && <div className="alert-banner alert-warn">{mdnsError}</div>}
+
+              {mdnsServices.length > 0 ? (
+                <div className="wifi-mdns-chips">
+                  {mdnsServices.map((svc) => (
+                    <button
+                      key={`${svc.role}-${svc.address}`}
+                      type="button"
+                      className="wifi-chip-btn font-mono-num"
+                      onClick={() => handleApplyMdnsService(svc)}
+                    >
+                      <span
+                        className={`tag-chip ${svc.role === 'pair' ? 'tag-chip-accent' : 'tag-chip-ok'}`}
+                      >
+                        {svc.role === 'pair'
+                          ? t('guide.wifiMdnsRolePair')
+                          : t('guide.wifiMdnsRoleConnect')}
+                      </span>
+                      <span>{svc.address}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                !mdnsLoading && <p className="guide-step-desc">{t('guide.wifiMdnsEmpty')}</p>
+              )}
             </div>
 
-            <button
-              type="button"
-              className="file-action-btn"
-              onClick={() => void handleCopyWifiCommands()}
-            >
-              {copiedWifi ? t('guide.wifiCopied') : t('guide.wifiCopy')}
-            </button>
-          </div>
+            <form className="guide-step-card" onSubmit={(e) => void handlePairSubmit(e)}>
+              <div className="guide-step-num font-mono-num" aria-hidden="true">
+                01
+              </div>
+              <div className="guide-step-content" style={{ flex: 1 }}>
+                <div className="guide-step-title">{t('guide.wifiStep1Title')}</div>
+                <p className="guide-step-desc">{t('guide.wifiStep1Desc')}</p>
+                <div className="wifi-form-grid">
+                  <label className="wifi-field-label">
+                    <span>{t('guide.wifiPairAddrLabel')}</span>
+                    <input
+                      type="text"
+                      className="input-field input-field-plain font-mono-num"
+                      value={pairAddr}
+                      onChange={(e) => setPairAddr(e.target.value)}
+                      placeholder={t('guide.wifiPairAddrPlaceholder')}
+                      disabled={!adbAvailable || pairing}
+                      required
+                    />
+                  </label>
+                  <label className="wifi-field-label">
+                    <span>{t('guide.wifiCodeLabel')}</span>
+                    <input
+                      type="text"
+                      className="input-field input-field-plain font-mono-num"
+                      value={pairCode}
+                      onChange={(e) => setPairCode(e.target.value)}
+                      placeholder={t('guide.wifiCodePlaceholder')}
+                      disabled={!adbAvailable || pairing}
+                      required
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    className="editorial-btn"
+                    disabled={!adbAvailable || pairing || !pairAddr.trim() || !pairCode.trim()}
+                  >
+                    {pairing ? t('guide.wifiPairingBtn') : t('guide.wifiPairBtn')}
+                  </button>
+                </div>
+                {pairMessage && <div className="alert-banner alert-ok">{pairMessage}</div>}
+                {pairError && <div className="alert-banner alert-err">{pairError}</div>}
+              </div>
+            </form>
 
-          <p className="guide-step-desc">{t('guide.wifiDesc')}</p>
-
-          <div className="guide-code-wrap">
-            <pre className="guide-code-pre font-mono-num">{WIFI_ADB_COMMANDS}</pre>
+            <form className="guide-step-card" onSubmit={(e) => void handleConnectSubmit(e)}>
+              <div className="guide-step-num font-mono-num" aria-hidden="true">
+                02
+              </div>
+              <div className="guide-step-content" style={{ flex: 1 }}>
+                <div className="guide-step-title">{t('guide.wifiStep2Title')}</div>
+                <p className="guide-step-desc">{t('guide.wifiStep2Desc')}</p>
+                <div className="wifi-form-grid wifi-form-grid-connect">
+                  <label className="wifi-field-label">
+                    <span>{t('guide.wifiConnectAddrLabel')}</span>
+                    <input
+                      type="text"
+                      className="input-field input-field-plain font-mono-num"
+                      value={connectAddr}
+                      onChange={(e) => setConnectAddr(e.target.value)}
+                      placeholder={t('guide.wifiConnectAddrPlaceholder')}
+                      disabled={!adbAvailable || connecting}
+                      required
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    className="editorial-btn editorial-btn-primary"
+                    disabled={!adbAvailable || connecting || !connectAddr.trim()}
+                  >
+                    <WifiIcon size={14} />
+                    <span>
+                      {connecting ? t('guide.wifiConnectingBtn') : t('guide.wifiConnectBtn')}
+                    </span>
+                  </button>
+                </div>
+                {connectMessage && <div className="alert-banner alert-ok">{connectMessage}</div>}
+                {connectError && <div className="alert-banner alert-err">{connectError}</div>}
+              </div>
+            </form>
           </div>
-        </div>
+        ) : (
+          <>
+            <div className="guide-steps" role="tabpanel">
+              {steps.map((step) => (
+                <div key={`${brand}-${step.num}`} className="guide-step-card">
+                  <div className="guide-step-num font-mono-num" aria-hidden="true">
+                    {step.num}
+                  </div>
+                  <div className="guide-step-content">
+                    <div className="guide-step-title">{step.title}</div>
+                    <div className="guide-path-chip">{step.path}</div>
+                    <p className="guide-step-desc">{step.desc}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="guide-wifi-card">
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <WifiIcon size={15} />
+                  <span style={{ fontSize: 13.5, fontWeight: 600 }}>{t('guide.wifiTitle')}</span>
+                  <span className="tag-chip tag-chip-accent">{t('guide.wifiBadge')}</span>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="file-action-btn"
+                    onClick={() => void handleCopyWifiCommands()}
+                  >
+                    {copiedWifi ? t('guide.wifiCopied') : t('guide.wifiCopy')}
+                  </button>
+                  <button
+                    type="button"
+                    className="editorial-btn"
+                    style={{ padding: '5px 11px', fontSize: 12 }}
+                    onClick={() => setBrand('wifi')}
+                  >
+                    <WifiIcon size={13} />
+                    <span>{t('guide.tabWifi')}</span>
+                  </button>
+                </div>
+              </div>
+
+              <p className="guide-step-desc">{t('guide.wifiDesc')}</p>
+
+              <div className="guide-code-wrap">
+                <pre className="guide-code-pre font-mono-num">{WIFI_ADB_COMMANDS}</pre>
+              </div>
+            </div>
+          </>
+        )}
 
         <div className="guide-footer">
           <button

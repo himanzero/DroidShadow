@@ -7,7 +7,7 @@
 - **Non-Root USB & Wireless ADB Incremental Backup**:
   - Zero-temp-disk streaming pull of `/sdcard` (DCIM photos/videos, documents, downloads, `Android/media`, etc.), automatically skipping unchanged files on incremental runs.
   - **Installed App Inventory** (package name, version code, installer metadata — without redundantly storing APK binaries) and **Device Hardware & OS Profile** (including OPPO / ColorOS marketing name detection).
-  - Android 11+ **Wireless Debugging (Wi-Fi ADB)** devices already paired and connected via `adb pair` / `adb connect` are automatically detected and backed up identically to USB.
+  - Android 11+ **Wireless Debugging (Wi-Fi ADB)** is built directly into the Web UI (**Wi-Fi ADB** button / Connection Guide modal) with LAN mDNS auto-discovery, 6-digit pairing (`adb pair`), and one-click connect (`adb connect`).
 - **FastCDC Content-Defined Chunking & Encrypted Vault**:
   - **FastCDC + BLAKE3** content-addressed deduplication, conditional **Zstd** compression, and **Argon2id + AES-256-GCM** encryption inside self-describing 64 MiB pack files (your passphrase derives the master key in memory and is never written to disk).
   - Immutable snapshots with timeline browsing, decrypted inline browser preview (images, video, audio, PDF, text), direct file download, and full snapshot restoration via CLI `restore`.
@@ -21,7 +21,6 @@
 
 ### Planned Roadmap
 
-- Built-in Web UI pairing & connection flow for Wi-Fi ADB (`adb pair` / `adb connect` + mDNS discovery)
 - Web UI batch / full-snapshot restore & push-back to device (currently available via CLI `restore`)
 - Silent background scheduling & mTLS pairing for the Android companion app
 - Optional Shizuku integration (`Android/data`, `Android/obb`) and native Windows / Linux system tray wrappers
@@ -112,12 +111,8 @@ DriodShadow opens your default browser automatically. Click **Quit** in the Web 
 DriodShadow already supports backing up devices connected over LAN via Android 11+ Wireless Debugging:
 
 1. On your phone, go to `Developer options → Wireless debugging` and tap **Pair device with pairing code**.
-2. Pair and connect from your computer terminal using the IP and ports shown on screen:
-   ```bash
-   adb pair <PHONE_IP>:<PAIR_PORT>
-   adb connect <PHONE_IP>:<CONNECT_PORT>
-   ```
-3. Verify `adb devices` lists `<PHONE_IP>:<CONNECT_PORT> device` — DriodShadow's Web UI and menu bar will detect it automatically.
+2. In the DriodShadow Web UI, click **Wi-Fi ADB** (or open the Connection Guide → **Wi-Fi Pair** tab): click a discovered LAN mDNS endpoint or enter the `IP:Port` + 6-digit code to pair and connect (or run `adb pair` / `adb connect` from Terminal).
+3. Once connected, DriodShadow's Web UI and menu bar detect the wireless device automatically.
 
 ### Desktop Config Location
 
@@ -207,5 +202,5 @@ After running `npm run build`, rebuild `server/` to embed the updated Web UI int
 
 ## Documentation
 
-- [Architecture & Storage Design (ZH)](docs/ARCHITECTURE.md)
-- [HTTP v1 Sync Protocol Specification (ZH)](docs/PROTOCOL.md)
+- [Architecture & Storage Design](docs/ARCHITECTURE.md)
+- [HTTP v1 Sync Protocol Specification](docs/PROTOCOL.md)

@@ -35,10 +35,16 @@ type mockRunner struct {
 	pmLegacyOut  string
 	pmLegacyErr  error
 	pmSystemOut  string
-	scanWarnings string
-	scanErr      error
-	files        map[string]*virtualFile
-	streamCount  int
+	scanWarnings  string
+	scanErr       error
+	files         map[string]*virtualFile
+	streamCount   int
+	pairOut       string
+	pairErr       error
+	connectOut    string
+	connectErr    error
+	disconnectOut string
+	mdnsOut       string
 }
 
 func (m *mockRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, error) {
@@ -47,6 +53,18 @@ func (m *mockRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, e
 
 	if len(args) >= 2 && args[0] == "devices" {
 		return []byte(m.devicesOut), nil, nil
+	}
+	if len(args) >= 3 && args[0] == "pair" {
+		return []byte(m.pairOut), nil, m.pairErr
+	}
+	if len(args) >= 2 && args[0] == "connect" {
+		return []byte(m.connectOut), nil, m.connectErr
+	}
+	if len(args) >= 2 && args[0] == "disconnect" {
+		return []byte(m.disconnectOut), nil, nil
+	}
+	if len(args) >= 2 && args[0] == "mdns" && args[1] == "services" {
+		return []byte(m.mdnsOut), nil, nil
 	}
 
 	// Strip optional "-s <serial>" prefix.
@@ -420,4 +438,65 @@ func makeRandomPayload(size int, seed int64) []byte {
 	b := make([]byte, size)
 	_, _ = rng.Read(b)
 	return b
+}
+
+func TestWiFiADBPairConnectDisconnectAndMDNS(t *testing.T) {
+	m := &mockRunner{
+		pairOut:       "Successfully paired to 192.168.1.42:41523 [guid=adb-findx6]",
+		connectOut:    "connected to 192.168.1.42:37099",
+		disconnectOut: "disconnected 192.168.1.42:37099",
+		mdnsOut: `List of discovered mdns services
+adb-findx6-pair	_adb-tls-pairing._tcp	192.168.1.42:41523
+adb-findx6-conn	_adb-tls-connect._tcp.	192.168.1.42:37099
+`,
+	}
+	client := NewClientWithRunner(m)
+	ctx := context.Background()
+
+	services, err := client.DiscoverMDNS(ctx)
+	if err != nil {
+		t.Fatalf("DiscoverMDNS failed: %v", err)
+	}
+	if len(services) != 2 {
+		t.Fatalf("expected 2 mdns services, got %d (%+v)", len(services), services)
+	}
+	if services[0].Role != "pair" || services[0].Address != "192.168.1.42:41523" {
+		t.Fatalf("unexpected pair service: %+v", services[0])
+	}
+	if services[1].Role != "connect" || services[1].Address != "192.168.1.42:37099" {
+		t.Fatalf("unexpected connect service: %+v", services[1])
+	}
+
+	pairOut, err := client.Pair(ctx, " 192.168.1.42:41523 ", " 482910 ")
+	if err != nil || !strings.Contains(pairOut, "Successfully paired") {
+		t.Fatalf("Pair failed: out=%q err=%v", pairOut, err)
+	}
+
+	connOut, err := client.Connect(ctx, "192.168.1.42:37099")
+	if err != nil || !strings.Contains(connOut, "connected to") {
+		t.Fatalf("Connect failed: out=%q err=%v", connOut, err)
+	}
+
+	discOut, err := client.Disconnect(ctx, "192.168.1.42:37099")
+	if err != nil || !strings.Contains(discOut, "disconnected") {
+		t.Fatalf("Disconnect failed: out=%q err=%v", discOut, err)
+	}
+
+	// Verify adb connect exit-0 failure text quirk is caught as an error.
+	m.mu.Lock()
+	m.connectOut = "failed to connect to '192.168.1.42:37099': Connection refused"
+	m.mu.Unlock()
+	if _, err := client.Connect(ctx, "192.168.1.42:37099"); err == nil {
+		t.Fatal("expected error when adb connect returns exit 0 with failure text")
+	}
+
+	// Verify flag injection and invalid addresses/codes are rejected before spawning adb.
+	for _, badAddr := range []string{"", "192.168.1.42", "--help:5555", "-s:5555", "192.168.1.42:99999"} {
+		if _, err := client.Connect(ctx, badAddr); err == nil {
+			t.Fatalf("expected invalid address %q to be rejected", badAddr)
+		}
+	}
+	if _, err := client.Pair(ctx, "192.168.1.42:41523", "-evil"); err == nil {
+		t.Fatal("expected pairing code starting with '-' to be rejected")
+	}
 }

@@ -418,6 +418,15 @@ export const App: React.FC = () => {
                 adbDevices={adbDevices}
                 adbBackup={adbBackup}
                 onStartBackup={handleStartBackup}
+                onRefreshDevices={() => {
+                  fetchADBDevices()
+                    .then((devs) => setAdbDevices(devs))
+                    .catch((err: unknown) => {
+                      if (err instanceof UnauthorizedError) {
+                        setAuthNeeded(true);
+                      }
+                    });
+                }}
               />
               <DedupVictoryCard snapshot={selectedSnapshot} health={health} />
             </div>

@@ -6,8 +6,7 @@ These rules must be followed for all development tasks in this repository:
    - Never hardcode user-visible strings in `web/` or `android/`. Maintain `en` (default fallback) and `zh-Hans` (`values-zh-rCN`) locales.
 
 2. **Language Standards**:
-   - `README.md`, code, comments, git commit messages, `.agents/`, `dev_logs/`, and `key_decisions/` must be in **English** (`README.md` must be English-only).
-   - Detailed design docs under `docs/` must be in **Simplified Chinese**.
+   - All repository files (`README.md`, `docs/`, code, comments, git commit messages, `.agents/`, `dev_logs/`, and `key_decisions/`) must be written in **English**.
 
 3. **Development Logs (`dev_logs/`)**:
    - Document key development steps and architectural updates under `dev_logs/YYYY-MM-DD_<topic>.md`.
