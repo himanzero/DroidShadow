@@ -449,12 +449,12 @@ func (s *Server) probeStaleWirelessADB(ctx context.Context, hideThreshold int) {
 		return
 	}
 
-	activeHostPorts := make(map[string]struct{})
+	activeWifi := make(map[string]struct{})
 	for _, d := range devices {
-		if !adb.IsHostPortSerial(d.Serial) {
+		if d.Transport != "wifi" && !adb.IsWirelessSerial(d.Serial) {
 			continue
 		}
-		activeHostPorts[d.Serial] = struct{}{}
+		activeWifi[d.Serial] = struct{}{}
 
 		if d.State == "offline" {
 			s.incStaleWifiFail(d.Serial)
@@ -469,7 +469,7 @@ func (s *Server) probeStaleWirelessADB(ctx context.Context, hideThreshold int) {
 		cancel()
 
 		if probeErr == nil {
-			s.clearStaleWifiFail(d.Serial)
+			s.markWifiVerified(d.Serial)
 		} else {
 			fails := s.incStaleWifiFail(d.Serial)
 			if fails == hideThreshold {
@@ -481,21 +481,45 @@ func (s *Server) probeStaleWirelessADB(ctx context.Context, hideThreshold int) {
 	// Clean up counters for endpoints no longer present.
 	s.staleWifiMu.Lock()
 	for serial := range s.staleWifiFails {
-		if _, ok := activeHostPorts[serial]; !ok {
+		if _, ok := activeWifi[serial]; !ok {
 			delete(s.staleWifiFails, serial)
+		}
+	}
+	for serial := range s.wifiVerified {
+		if _, ok := activeWifi[serial]; !ok {
+			delete(s.wifiVerified, serial)
 		}
 	}
 	s.staleWifiMu.Unlock()
 }
 
 func (s *Server) isZombieWifiHidden(serial string) bool {
-	if !adb.IsHostPortSerial(serial) {
+	if !adb.IsWirelessSerial(serial) {
 		return false
 	}
 	s.staleWifiMu.Lock()
 	fails := s.staleWifiFails[serial]
 	s.staleWifiMu.Unlock()
 	return fails >= defaultZombieHideThreshold
+}
+
+func (s *Server) markWifiVerified(serial string) {
+	s.staleWifiMu.Lock()
+	if s.wifiVerified == nil {
+		s.wifiVerified = make(map[string]bool)
+	}
+	s.wifiVerified[serial] = true
+	if s.staleWifiFails != nil {
+		delete(s.staleWifiFails, serial)
+	}
+	s.staleWifiMu.Unlock()
+}
+
+func (s *Server) isWifiVerified(serial string) bool {
+	s.staleWifiMu.Lock()
+	verified := s.wifiVerified[serial]
+	s.staleWifiMu.Unlock()
+	return verified
 }
 
 func (s *Server) incStaleWifiFail(serial string) int {

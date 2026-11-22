@@ -105,6 +105,7 @@ type Server struct {
 
 	staleWifiMu    sync.Mutex
 	staleWifiFails map[string]int
+	wifiVerified   map[string]bool
 
 	mdnsReachable func(addr string) bool
 }
@@ -130,6 +131,7 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 		restoreState:  RestoreJobState{State: "idle"},
 		wirelessState:  WirelessSyncState{State: "idle"},
 		staleWifiFails: make(map[string]int),
+		wifiVerified:   make(map[string]bool),
 		hub:            newSSEHub(),
 		sseStop:       make(chan struct{}),
 	}
@@ -177,6 +179,7 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 	mux.HandleFunc("POST /api/v1/adb/sync-companion", s.handleADBSyncCompanion)
 	mux.HandleFunc("POST /api/v1/adb/restore-companion", s.handleADBRestoreCompanion)
 	mux.HandleFunc("POST /api/v1/adb/backup", s.handleADBBackupStart)
+	mux.HandleFunc("POST /api/v1/adb/backup/cancel", s.handleADBBackupCancel)
 	mux.HandleFunc("GET /api/v1/adb/backup/status", s.handleADBBackupStatus)
 	mux.HandleFunc("GET /api/v1/adb/excludes", s.handleADBExcludesGet)
 	mux.HandleFunc("PUT /api/v1/adb/excludes", s.handleADBExcludesPut)

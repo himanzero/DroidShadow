@@ -427,6 +427,10 @@ export async function fetchADBBackupStatus(): Promise<ADBBackupState> {
   return requestJSON<ADBBackupState>('/api/v1/adb/backup/status');
 }
 
+export async function cancelADBBackup(): Promise<ADBBackupState> {
+  return requestJSON<ADBBackupState>('/api/v1/adb/backup/cancel', { method: 'POST' });
+}
+
 export interface ADBExcludesResp {
   serial: string;
   exists: boolean;

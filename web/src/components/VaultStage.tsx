@@ -9,6 +9,7 @@ import type {
   WirelessSyncState,
 } from '../lib/api';
 import {
+  cancelADBBackup,
   fetchADBExcludes,
   fetchPairedDevices,
   installCompanionAPK,
@@ -207,6 +208,22 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   }, [wirelessSync?.state, wirelessSync?.session_id, wirelessSync?.updated_at]);
 
   const isRunning = adbBackup.state === 'running';
+  const [cancelingBackup, setCancelingBackup] = useState(false);
+
+  useEffect(() => {
+    if (!isRunning) {
+      setCancelingBackup(false);
+    }
+  }, [isRunning]);
+
+  const handleCancelBackup = useCallback(async () => {
+    setCancelingBackup(true);
+    try {
+      await cancelADBBackup();
+    } catch {
+      setCancelingBackup(false);
+    }
+  }, []);
   const readyDevices = (adbDevices?.devices ?? []).filter((d) => d.state === 'device');
   const readyDevice = readyDevices.find((d) => !isWifiDevice(d)) ?? readyDevices[0] ?? null;
   const unauthDevices = (adbDevices?.devices ?? []).filter((d) => d.state === 'unauthorized');
@@ -374,6 +391,9 @@ export const VaultStage: React.FC<VaultStageProps> = ({
       case 'commit':
         phaseText = t('stage.phaseCommit');
         break;
+      case 'canceling':
+        phaseText = t('stage.phaseCanceling');
+        break;
       default:
         phaseText = t('stage.phaseScan');
         break;
@@ -464,7 +484,9 @@ export const VaultStage: React.FC<VaultStageProps> = ({
             <div
               style={{
                 display: 'flex',
+                alignItems: 'center',
                 justifyContent: 'space-between',
+                gap: 10,
                 fontSize: 12,
                 color: 'var(--fg-muted)',
                 marginBottom: 6,
@@ -473,11 +495,21 @@ export const VaultStage: React.FC<VaultStageProps> = ({
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {phaseText}
               </span>
-              {adbBackup.total > 0 && (
-                <span className="font-mono-num" style={{ marginLeft: 10 }}>
-                  {pct}%
-                </span>
-              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+                {adbBackup.total > 0 && (
+                  <span className="font-mono-num">{pct}%</span>
+                )}
+                <button
+                  type="button"
+                  className="file-action-btn"
+                  disabled={cancelingBackup || adbBackup.phase === 'canceling'}
+                  onClick={() => void handleCancelBackup()}
+                >
+                  {cancelingBackup || adbBackup.phase === 'canceling'
+                    ? t('stage.cancelingBackupBtn')
+                    : t('stage.cancelBackupBtn')}
+                </button>
+              </div>
             </div>
             <div className="usb-progress-track">
               {adbBackup.total > 0 ? (

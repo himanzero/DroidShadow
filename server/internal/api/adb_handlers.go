@@ -88,7 +88,11 @@ func (s *Server) currentADBDevicesPayload(ctx context.Context) map[string]any {
 
 	views := make([]ADBDeviceView, 0, len(rawDevices))
 	for _, d := range rawDevices {
-		if s.isZombieWifiHidden(d.Serial) {
+		isWifi := d.Transport == "wifi" || adb.IsWirelessSerial(d.Serial)
+		if isWifi && s.isZombieWifiHidden(d.Serial) {
+			continue
+		}
+		if isWifi && d.State != "device" && !s.isWifiVerified(d.Serial) {
 			continue
 		}
 		view := ADBDeviceView{
@@ -106,6 +110,9 @@ func (s *Server) currentADBDevicesPayload(ctx context.Context) map[string]any {
 			info, infoErr := client.GetDeviceInfo(infoCtx, d.Serial)
 			infoCancel()
 			if infoErr == nil {
+				if isWifi {
+					s.markWifiVerified(d.Serial)
+				}
 				if info.MarketName != "" {
 					view.MarketName = info.MarketName
 				}
@@ -113,6 +120,9 @@ func (s *Server) currentADBDevicesPayload(ctx context.Context) map[string]any {
 					view.Model = info.Model
 				}
 				view.AndroidVersion = info.AndroidVersion
+			} else if isWifi && !s.isWifiVerified(d.Serial) {
+				// Never expose an unverified wireless endpoint that fails its initial info probe.
+				continue
 			}
 		}
 		views = append(views, view)
@@ -292,6 +302,21 @@ func (s *Server) handleADBBackupStatus(w http.ResponseWriter, r *http.Request) {
 	s.adbMu.Lock()
 	snapshot := copyADBState(s.adbState)
 	s.adbMu.Unlock()
+	writeJSON(w, http.StatusOK, snapshot)
+}
+
+func (s *Server) handleADBBackupCancel(w http.ResponseWriter, r *http.Request) {
+	s.adbMu.Lock()
+	cancel := s.adbCancel
+	if cancel != nil && s.adbState.State == "running" {
+		s.adbState.Phase = "canceling"
+	}
+	snapshot := copyADBState(s.adbState)
+	s.adbMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
 	writeJSON(w, http.StatusOK, snapshot)
 }
 

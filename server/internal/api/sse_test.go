@@ -379,6 +379,57 @@ func TestHideUnreachableZombieWirelessADB(t *testing.T) {
 	}
 }
 
+func TestUnverifiedZombieWirelessHiddenOnStartup(t *testing.T) {
+	r := openTestRepo(t)
+	runner := &zombieProbeRunner{}
+	srv := NewServerWithOptions(r, "", WithADBClient(adb.NewClientWithRunner(runner)))
+	defer srv.Close()
+
+	// On startup before any probe succeeds, an unreachable wireless endpoint failing GetDeviceInfo
+	// must be omitted immediately instead of appearing with an empty Android version.
+	payload := srv.currentADBDevicesPayload(context.Background())
+	devs, _ := payload["devices"].([]ADBDeviceView)
+	var seenTLS, seenUSB bool
+	for _, d := range devs {
+		if d.Serial == "192.168.5.205:41607" {
+			t.Fatalf("expected unverified zombie 192.168.5.205:41607 to be hidden on startup, got %+v", devs)
+		}
+		if d.Serial == "adb-12345._adb-tls-connect._tcp" {
+			seenTLS = true
+		}
+		if d.Serial == "USB123" {
+			seenUSB = true
+		}
+	}
+	if !seenTLS || !seenUSB {
+		t.Fatalf("expected healthy TLS and USB devices to remain visible, got %+v", devs)
+	}
+}
+
+func TestHandleADBBackupCancel(t *testing.T) {
+	r := openTestRepo(t)
+	srv := NewServer(r, "")
+	defer srv.Close()
+
+	canceled := false
+	srv.adbMu.Lock()
+	srv.adbState = ADBBackupState{State: "running", Phase: "scan"}
+	srv.adbCancel = func() { canceled = true }
+	srv.adbMu.Unlock()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	var resp ADBBackupState
+	doJSONReq(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/adb/backup/cancel", "", nil, http.StatusOK, &resp)
+	if !canceled {
+		t.Fatal("expected handleADBBackupCancel to invoke adbCancel")
+	}
+	if resp.Phase != "canceling" {
+		t.Fatalf("expected phase canceling, got %q", resp.Phase)
+	}
+}
+
 func TestWirelessCommitInheritsSandboxFilesFromBaseline(t *testing.T) {
 	r := openTestRepo(t)
 	sm := NewSessionManager()
