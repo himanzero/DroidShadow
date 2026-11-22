@@ -117,4 +117,21 @@
     <string name="restore_err_failed">Restore failed: %1$s</string>
     <string name="restore_filter_active">Filtered mode: restoring %1$d selected item(s) chosen in PC Web UI.</string>
     <string name="restore_filter_clear">Switch to full dataset</string>
+    <string name="tab_backup">Backup</string>
+    <string name="tab_restore">Restore</string>
+    <string name="tab_settings">Settings</string>
+
+    <string name="mode_wireless_title">Wireless Backup (App Direct)</string>
+    <string name="mode_wireless_notice">No cable or Wireless Debugging needed. Backs up personal datasets and shared /sdcard files via mTLS. Due to Android sandbox rules, the app does not export installed_apps and cannot read Android/data, Android/obb, or ROM-restricted Android/media/&lt;pkg&gt; / non-app-UID folders (Android/data &amp; obb from your latest PC ADB snapshot are automatically preserved).</string>
+    <string name="mode_pc_adb_title">Trigger PC ADB Backup</string>
+    <string name="mode_pc_adb_notice">Asks your PC server to pull full storage via USB or Wi-Fi ADB, including Android/data &amp; Android/obb. Requires a USB cable or Wireless Debugging enabled &amp; paired on this phone.</string>
+    <string name="btn_trigger_pc_adb">Start PC ADB Backup</string>
+    <string name="pc_adb_starting">Requesting PC ADB backup…</string>
+    <string name="pc_adb_progress_scan">PC scanning device via ADB…</string>
+    <string name="pc_adb_progress_pull">PC pulling files: %1$d / %2$d</string>
+    <string name="pc_adb_progress_apps">PC exporting installed apps…</string>
+    <string name="pc_adb_progress_commit">PC sealing snapshot…</string>
+    <string name="pc_adb_success">PC ADB snapshot %1$s completed!</string>
+    <string name="pc_adb_failed">PC ADB backup failed: %1$s</string>
+    <string name="conn_prefill_mtls_hint">Pre-filled from paired mTLS server (%1$s).</string>
 </resources>

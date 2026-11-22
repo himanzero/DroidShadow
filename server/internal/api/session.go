@@ -211,8 +211,27 @@ func (s *Session) CommitIncomplete(r *repo.Repo, reason string) (*repo.Snapshot,
 }
 
 func (s *Session) buildAndWriteSnapshotLocked(r *repo.Repo, tags []string, incomplete bool, interruptReason string) (*repo.Snapshot, error) {
-	paths := make([]string, 0, len(s.Files))
-	for p := range s.Files {
+	mergedFiles := make(map[string]repo.FileEntry, len(s.Files))
+	inheritedSandbox := make(map[string]bool)
+	for p, entry := range s.Files {
+		mergedFiles[p] = entry
+	}
+	// Preserve Android/data and Android/obb entries from the baseline when a non-interrupted
+	// wireless session commits files, since non-root Android apps cannot read those sandbox dirs.
+	if !incomplete && len(s.Files) > 0 {
+		for p, prev := range s.BaselineFiles {
+			if _, present := mergedFiles[p]; present {
+				continue
+			}
+			if isAndroidSandboxPath(p) {
+				mergedFiles[p] = prev
+				inheritedSandbox[p] = true
+			}
+		}
+	}
+
+	paths := make([]string, 0, len(mergedFiles))
+	for p := range mergedFiles {
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
@@ -238,12 +257,12 @@ func (s *Session) buildAndWriteSnapshotLocked(r *repo.Repo, tags []string, incom
 	}
 
 	for _, p := range paths {
-		entry := s.Files[p]
+		entry := mergedFiles[p]
 		files = append(files, entry)
 		stats.TotalFiles++
 		stats.TotalBytes += entry.Size
 
-		if s.Unchanged[p] {
+		if s.Unchanged[p] || inheritedSandbox[p] {
 			stats.UnchangedFiles++
 			stats.ReusedChunks += len(entry.Chunks)
 			continue
@@ -314,4 +333,9 @@ func (s *Session) buildAndWriteSnapshotLocked(r *repo.Repo, tags []string, incom
 	}
 	s.Committed = true
 	return snap, nil
+}
+
+func isAndroidSandboxPath(relPath string) bool {
+	lower := strings.ToLower(relPath)
+	return strings.HasPrefix(lower, "android/data/") || strings.HasPrefix(lower, "android/obb/")
 }

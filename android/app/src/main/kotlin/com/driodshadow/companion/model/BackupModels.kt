@@ -211,3 +211,14 @@ data class DatasetRestoreStats(
     val failed: Int = 0,
     val error: String = "",
 )
+
+@Serializable
+data class PcAdbBackupStatusResp(
+    val state: String = "idle",
+    val phase: String = "",
+    val current: Int = 0,
+    val total: Int = 0,
+    val path: String = "",
+    val error: String = "",
+    val snapshot: SnapshotSummary? = null,
+)

@@ -41,6 +41,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -188,11 +190,13 @@ fun DriodShadowCompanionScreen(
     val lastHandledSeq = remember { mutableIntStateOf(0) }
     val lastHandledPairSeq = remember { mutableIntStateOf(0) }
     val lastHandledRestoreSeq = remember { mutableIntStateOf(0) }
+    var selectedTab by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(remoteSyncRequest) {
         val req = remoteSyncRequest ?: return@LaunchedEffect
         if (req.seq > lastHandledSeq.intValue) {
             lastHandledSeq.intValue = req.seq
+            selectedTab = 0
             vm.handleRemoteSyncIntent(req.port, req.token, req.structuredOnly)
         }
     }
@@ -201,6 +205,7 @@ fun DriodShadowCompanionScreen(
         val req = deepLinkPairRequest ?: return@LaunchedEffect
         if (req.seq > lastHandledPairSeq.intValue) {
             lastHandledPairSeq.intValue = req.seq
+            selectedTab = 2
             vm.pairWithUri(req.uri) {
                 view.post { haptics.success() }
             }
@@ -211,6 +216,7 @@ fun DriodShadowCompanionScreen(
         val req = remoteRestoreRequest ?: return@LaunchedEffect
         if (req.seq > lastHandledRestoreSeq.intValue) {
             lastHandledRestoreSeq.intValue = req.seq
+            selectedTab = 1
             vm.handleRemoteRestoreIntent(
                 serverPort = req.port,
                 token = req.token,
@@ -264,318 +270,452 @@ fun DriodShadowCompanionScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .safeDrawingPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .safeDrawingPadding(),
         ) {
-            HeroCard()
-
-            MtlsPairingCard(
-                state = state,
-                onScanQR = {
-                    haptics.tap()
-                    val opts = ScanOptions().apply {
-                        setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                        setPrompt(scanPrompt)
-                        setBeepEnabled(false)
-                        setOrientationLocked(false)
-                    }
-                    qrLauncher.launch(opts)
-                },
-                onPairUri = { uri ->
-                    haptics.toggle()
-                    vm.pairWithUri(uri) {
-                        view.post { haptics.success() }
-                    }
-                },
-                onUnpair = {
-                    haptics.tap()
-                    vm.unpairMtls()
-                },
+            val tabTitles = listOf(
+                stringResource(R.string.tab_backup),
+                stringResource(R.string.tab_restore),
+                stringResource(R.string.tab_settings),
             )
-
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            TabRow(
+                selectedTabIndex = selectedTab,
+                containerColor = MaterialTheme.colorScheme.surface,
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.server_section_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-
-                    OutlinedTextField(
-                        value = state.serverUrl,
-                        onValueChange = vm::updateServerUrl,
-                        label = { Text(stringResource(R.string.server_url_label)) },
-                        placeholder = { Text(stringResource(R.string.server_url_hint)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    OutlinedTextField(
-                        value = state.token,
-                        onValueChange = vm::updateToken,
-                        label = { Text(stringResource(R.string.server_token_label)) },
-                        placeholder = { Text(stringResource(R.string.server_token_hint)) },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OutlinedButton(
-                            enabled = !state.checkingHealth && !state.syncing,
-                            onClick = {
-                                haptics.tap()
-                                vm.testConnection()
-                            },
-                        ) {
+                tabTitles.forEachIndexed { idx, title ->
+                    Tab(
+                        selected = selectedTab == idx,
+                        onClick = {
+                            haptics.tap()
+                            selectedTab = idx
+                        },
+                        text = {
                             Text(
-                                text = if (state.checkingHealth) {
-                                    stringResource(R.string.btn_testing_connection)
-                                } else {
-                                    stringResource(R.string.btn_test_connection)
-                                },
+                                text = title,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (selectedTab == idx) FontWeight.SemiBold else FontWeight.Normal,
                             )
-                        }
-                    }
-
-                    ConnectionStatusBanner(state.connectionBanner)
+                        },
+                    )
                 }
             }
 
-            BackgroundSyncCard(
-                state = state,
-                onUpdate = { enabled, hours, charging ->
-                    haptics.snap()
-                    vm.updateBackgroundSync(enabled, hours, charging)
-                },
-            )
-
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.categories_section_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f),
-                        )
-                        val missing = vm.missingPermissions()
-                        if (missing.isNotEmpty()) {
-                            OutlinedButton(
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                onClick = {
-                                    haptics.tap()
-                                    permLauncher.launch(missing)
-                                },
+                when (selectedTab) {
+                    0 -> {
+                        HeroCard()
+
+                        // Mode 1: App Direct Wireless Backup (mTLS)
+                        Card(
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Text(
-                                    text = stringResource(R.string.btn_grant_permissions),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
+                                    text = stringResource(R.string.mode_wireless_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
+                                Text(
+                                    text = stringResource(R.string.mode_wireless_notice),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.categories_section_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    val missing = vm.missingPermissions()
+                                    if (missing.isNotEmpty()) {
+                                        OutlinedButton(
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                            onClick = {
+                                                haptics.tap()
+                                                permLauncher.launch(missing)
+                                            },
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.btn_grant_permissions),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                state.categories.forEach { cat ->
+                                    CategoryRow(
+                                        cat = cat,
+                                        enabled = !state.syncing,
+                                        onToggle = { checked ->
+                                            haptics.snap()
+                                            vm.toggleCategory(cat.kind, checked)
+                                        },
+                                    )
+                                }
+
+                                if (state.syncing) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (state.progressText.isNotBlank()) {
+                                            Text(
+                                                text = state.progressText,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    }
+                                }
+
+                                when (val res = state.syncResult) {
+                                    SyncResult.None -> Unit
+                                    is SyncResult.Success -> {
+                                        val successText = if (res.fileBackupIncluded) {
+                                            stringResource(
+                                                R.string.sync_success_with_files,
+                                                res.snapshotId,
+                                                res.datasetsCount,
+                                                res.filesUploaded,
+                                                res.filesUnchanged,
+                                            )
+                                        } else {
+                                            stringResource(R.string.sync_success, res.snapshotId, res.datasetsCount)
+                                        }
+                                        StatusBox(
+                                            text = successText,
+                                            accent = PrismEmerald,
+                                        )
+                                    }
+                                    is SyncResult.Failure -> {
+                                        StatusBox(
+                                            text = res.message,
+                                            accent = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
+
+                                Button(
+                                    enabled = !state.syncing,
+                                    onClick = {
+                                        haptics.toggle()
+                                        vm.syncSelected {
+                                            view.post { haptics.success() }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = PrismViolet),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp),
+                                ) {
+                                    Text(
+                                        text = if (state.syncing) {
+                                            stringResource(R.string.btn_syncing)
+                                        } else {
+                                            stringResource(R.string.btn_sync_now)
+                                        },
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
+
+                        // Mode 2: Trigger PC-side ADB Backup remotely
+                        Card(
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.mode_pc_adb_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = stringResource(R.string.mode_pc_adb_notice),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+
+                                if (state.pcAdbRunning) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (state.pcAdbStatusText.isNotBlank()) {
+                                            Text(
+                                                text = state.pcAdbStatusText,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    }
+                                }
+
+                                if (state.pcAdbSuccessId.isNotBlank()) {
+                                    StatusBox(
+                                        text = stringResource(R.string.pc_adb_success, state.pcAdbSuccessId),
+                                        accent = PrismEmerald,
+                                    )
+                                } else if (state.pcAdbError.isNotBlank()) {
+                                    StatusBox(
+                                        text = stringResource(R.string.pc_adb_failed, state.pcAdbError),
+                                        accent = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    enabled = !state.pcAdbRunning && !state.syncing,
+                                    onClick = {
+                                        haptics.toggle()
+                                        vm.triggerPcAdbBackup {
+                                            view.post { haptics.success() }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp),
+                                ) {
+                                    Text(
+                                        text = if (state.pcAdbRunning) {
+                                            state.pcAdbStatusText.ifBlank { stringResource(R.string.pc_adb_starting) }
+                                        } else {
+                                            stringResource(R.string.btn_trigger_pc_adb)
+                                        },
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
 
-                    state.categories.forEach { cat ->
-                        CategoryRow(
-                            cat = cat,
-                            enabled = !state.syncing,
-                            onToggle = { checked ->
+                    1 -> {
+                        RestorePersonalCard(
+                            state = state,
+                            missingWritePerms = vm.missingWritePermissions(),
+                            onLoadSnapshots = {
+                                haptics.tap()
+                                vm.loadVaultSnapshots()
+                            },
+                            onSelectSnapshot = { id ->
                                 haptics.snap()
-                                vm.toggleCategory(cat.kind, checked)
+                                vm.selectRestoreSnapshot(id)
+                            },
+                            onToggleKind = { kind ->
+                                haptics.snap()
+                                vm.toggleRestoreKind(kind)
+                            },
+                            onGrantWritePerms = { missing ->
+                                haptics.tap()
+                                writePermLauncher.launch(missing)
+                            },
+                            onRequestDefaultSms = {
+                                haptics.tap()
+                                val intent = DefaultSmsHelper.createRequestDefaultSmsIntent(context)
+                                if (intent != null) {
+                                    defaultSmsLauncher.launch(intent)
+                                }
+                            },
+                            onOpenDefaultApps = {
+                                haptics.tap()
+                                context.startActivity(DefaultSmsHelper.createManageDefaultAppsIntent())
+                            },
+                            onClearFilter = {
+                                haptics.snap()
+                                vm.clearRestoreFilter()
+                            },
+                            onRestoreNow = {
+                                haptics.toggle()
+                                vm.restoreSelectedPersonalData {
+                                    view.post { haptics.success() }
+                                }
                             },
                         )
                     }
-                }
-            }
 
-            FileBackupCard(
-                state = state,
-                onToggleEnabled = { checked ->
-                    haptics.snap()
-                    vm.toggleFileBackup(checked)
-                },
-                onGrantStorage = {
-                    haptics.tap()
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        val intent = Intent(
-                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                            Uri.parse("package:${context.packageName}"),
+                    else -> {
+                        MtlsPairingCard(
+                            state = state,
+                            onScanQR = {
+                                haptics.tap()
+                                val opts = ScanOptions().apply {
+                                    setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                                    setPrompt(scanPrompt)
+                                    setBeepEnabled(false)
+                                    setOrientationLocked(false)
+                                }
+                                qrLauncher.launch(opts)
+                            },
+                            onPairUri = { uri ->
+                                haptics.toggle()
+                                vm.pairWithUri(uri) {
+                                    view.post { haptics.success() }
+                                }
+                            },
+                            onUnpair = {
+                                haptics.tap()
+                                vm.unpairMtls()
+                            },
                         )
-                        try {
-                            storagePermLauncher.launch(intent)
-                        } catch (_: Exception) {
-                            storagePermLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.server_section_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+
+                                if (state.mtlsPaired && state.mtlsServerUrl.isNotBlank()) {
+                                    Text(
+                                        text = stringResource(R.string.conn_prefill_mtls_hint, state.mtlsServerUrl),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PrismEmerald,
+                                    )
+                                }
+
+                                OutlinedTextField(
+                                    value = state.serverUrl,
+                                    onValueChange = vm::updateServerUrl,
+                                    label = { Text(stringResource(R.string.server_url_label)) },
+                                    placeholder = { Text(stringResource(R.string.server_url_hint)) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+
+                                OutlinedTextField(
+                                    value = state.token,
+                                    onValueChange = vm::updateToken,
+                                    label = { Text(stringResource(R.string.server_token_label)) },
+                                    placeholder = { Text(stringResource(R.string.server_token_hint)) },
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    OutlinedButton(
+                                        enabled = !state.checkingHealth && !state.syncing,
+                                        onClick = {
+                                            haptics.tap()
+                                            vm.testConnection()
+                                        },
+                                    ) {
+                                        Text(
+                                            text = if (state.checkingHealth) {
+                                                stringResource(R.string.btn_testing_connection)
+                                            } else {
+                                                stringResource(R.string.btn_test_connection)
+                                            },
+                                        )
+                                    }
+                                }
+
+                                ConnectionStatusBanner(state.connectionBanner)
+                            }
                         }
-                    } else {
-                        permLauncher.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE))
-                    }
-                },
-                onAddExclude = { pat ->
-                    haptics.snap()
-                    vm.addExcludePattern(pat)
-                },
-                onRemoveExclude = { pat ->
-                    haptics.tap()
-                    vm.removeExcludePattern(pat)
-                },
-                onResetExcludes = {
-                    haptics.snap()
-                    vm.resetDefaultExcludes()
-                },
-                onClearExcludes = {
-                    haptics.tap()
-                    vm.clearAllExcludes()
-                },
-            )
 
-            if (state.syncing) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (state.progressText.isNotBlank()) {
-                        Text(
-                            text = state.progressText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        FileBackupCard(
+                            state = state,
+                            onToggleEnabled = { checked ->
+                                haptics.snap()
+                                vm.toggleFileBackup(checked)
+                            },
+                            onGrantStorage = {
+                                haptics.tap()
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                    val intent = Intent(
+                                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                        Uri.parse("package:${context.packageName}"),
+                                    )
+                                    try {
+                                        storagePermLauncher.launch(intent)
+                                    } catch (_: Exception) {
+                                        storagePermLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                                    }
+                                } else {
+                                    permLauncher.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE))
+                                }
+                            },
+                            onAddExclude = { pat ->
+                                haptics.snap()
+                                vm.addExcludePattern(pat)
+                            },
+                            onRemoveExclude = { pat ->
+                                haptics.tap()
+                                vm.removeExcludePattern(pat)
+                            },
+                            onResetExcludes = {
+                                haptics.snap()
+                                vm.resetDefaultExcludes()
+                            },
+                            onClearExcludes = {
+                                haptics.tap()
+                                vm.clearAllExcludes()
+                            },
                         )
-                    }
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-            }
 
-            when (val res = state.syncResult) {
-                SyncResult.None -> Unit
-                is SyncResult.Success -> {
-                    val successText = if (res.fileBackupIncluded) {
-                        stringResource(
-                            R.string.sync_success_with_files,
-                            res.snapshotId,
-                            res.datasetsCount,
-                            res.filesUploaded,
-                            res.filesUnchanged,
+                        BackgroundSyncCard(
+                            state = state,
+                            onUpdate = { enabled, hours, charging ->
+                                haptics.snap()
+                                vm.updateBackgroundSync(enabled, hours, charging)
+                            },
                         )
-                    } else {
-                        stringResource(R.string.sync_success, res.snapshotId, res.datasetsCount)
-                    }
-                    StatusBox(
-                        text = successText,
-                        accent = PrismEmerald,
-                    )
-                }
-                is SyncResult.Failure -> {
-                    StatusBox(
-                        text = res.message,
-                        accent = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
 
-            Button(
-                enabled = !state.syncing,
-                onClick = {
-                    haptics.toggle()
-                    vm.syncSelected {
-                        view.post { haptics.success() }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Text(
+                                    text = stringResource(R.string.usb_tip_title),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = stringResource(R.string.usb_tip_body),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
-                },
-                shape = RoundedCornerShape(999.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = PrismViolet),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
-            ) {
-                Text(
-                    text = if (state.syncing) {
-                        stringResource(R.string.btn_syncing)
-                    } else {
-                        stringResource(R.string.btn_sync_now)
-                    },
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-
-            RestorePersonalCard(
-                state = state,
-                missingWritePerms = vm.missingWritePermissions(),
-                onLoadSnapshots = {
-                    haptics.tap()
-                    vm.loadVaultSnapshots()
-                },
-                onSelectSnapshot = { id ->
-                    haptics.snap()
-                    vm.selectRestoreSnapshot(id)
-                },
-                onToggleKind = { kind ->
-                    haptics.snap()
-                    vm.toggleRestoreKind(kind)
-                },
-                onGrantWritePerms = { missing ->
-                    haptics.tap()
-                    writePermLauncher.launch(missing)
-                },
-                onRequestDefaultSms = {
-                    haptics.tap()
-                    val intent = DefaultSmsHelper.createRequestDefaultSmsIntent(context)
-                    if (intent != null) {
-                        defaultSmsLauncher.launch(intent)
-                    }
-                },
-                onOpenDefaultApps = {
-                    haptics.tap()
-                    context.startActivity(DefaultSmsHelper.createManageDefaultAppsIntent())
-                },
-                onClearFilter = {
-                    haptics.snap()
-                    vm.clearRestoreFilter()
-                },
-                onRestoreNow = {
-                    haptics.toggle()
-                    vm.restoreSelectedPersonalData {
-                        view.post { haptics.success() }
-                    }
-                },
-            )
-
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text(
-                        text = stringResource(R.string.usb_tip_title),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(R.string.usb_tip_body),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
         }

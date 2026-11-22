@@ -89,6 +89,11 @@ data class MainUiState(
     val mtlsPaired: Boolean = false,
     val mtlsDeviceId: String = "",
     val mtlsCaFingerprint: String = "",
+    val mtlsServerUrl: String = "",
+    val pcAdbRunning: Boolean = false,
+    val pcAdbStatusText: String = "",
+    val pcAdbError: String = "",
+    val pcAdbSuccessId: String = "",
     val pairingInProgress: Boolean = false,
     val pairingMessage: String = "",
     val pairingError: String = "",
@@ -133,8 +138,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun buildInitialState(): MainUiState {
         val ctx = getApplication<Application>()
         val mtls = mtlsStore.state()
+        val savedUrl = prefs.getString("server_url", null)?.trim().orEmpty()
+        val initialUrl = when {
+            savedUrl.isNotEmpty() && !(savedUrl == "http://127.0.0.1:8765" && mtls.paired && mtls.serverUrl.isNotBlank()) -> savedUrl
+            mtls.paired && mtls.serverUrl.isNotBlank() -> mtls.serverUrl
+            else -> "http://127.0.0.1:8765"
+        }
         return MainUiState(
-            serverUrl = prefs.getString("server_url", "http://127.0.0.1:8765") ?: "http://127.0.0.1:8765",
+            serverUrl = initialUrl,
             token = prefs.getString("token", "") ?: "",
             categories = listOf(
                 CategoryState(
@@ -165,6 +176,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             mtlsPaired = mtls.paired,
             mtlsDeviceId = mtls.deviceId,
             mtlsCaFingerprint = mtls.caFingerprint,
+            mtlsServerUrl = mtls.serverUrl,
             bgSyncEnabled = prefs.getBoolean("bg_sync_enabled", false),
             bgIntervalHours = prefs.getLong("bg_interval_hours", 12L),
             bgRequireCharging = prefs.getBoolean("bg_require_charging", true),
@@ -254,6 +266,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         mtlsPaired = true,
                         mtlsDeviceId = resp.deviceId,
                         mtlsCaFingerprint = fp,
+                        mtlsServerUrl = serverUrl,
                         pairingInProgress = false,
                         pairingMessage = ctx.getString(R.string.mtls_pair_success, resp.deviceId),
                         pairingError = "",
@@ -362,6 +375,76 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearAllExcludes() {
         ExcludesStore.save(getApplication(), emptyList(), System.currentTimeMillis())
         _uiState.update { it.copy(excludePatterns = emptyList()) }
+    }
+
+    fun triggerPcAdbBackup(onSuccessHaptic: () -> Unit = {}) {
+        val state = _uiState.value
+        if (state.pcAdbRunning) return
+        val ctx = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update {
+                it.copy(
+                    pcAdbRunning = true,
+                    pcAdbStatusText = ctx.getString(R.string.pc_adb_starting),
+                    pcAdbError = "",
+                    pcAdbSuccessId = "",
+                )
+            }
+            try {
+                var status = DriodShadowClient.triggerPcAdbBackup(
+                    baseUrl = state.serverUrl,
+                    token = state.token,
+                    mtlsStore = mtlsStore,
+                )
+                while (status.state == "running") {
+                    val text = when {
+                        status.phase == "pull" && status.total > 0 ->
+                            ctx.getString(R.string.pc_adb_progress_pull, status.current, status.total)
+                        status.phase == "apps" ->
+                            ctx.getString(R.string.pc_adb_progress_apps)
+                        status.phase == "commit" ->
+                            ctx.getString(R.string.pc_adb_progress_commit)
+                        else ->
+                            ctx.getString(R.string.pc_adb_progress_scan)
+                    }
+                    _uiState.update { it.copy(pcAdbStatusText = text) }
+                    kotlinx.coroutines.delay(1200)
+                    status = DriodShadowClient.fetchPcAdbBackupStatus(
+                        baseUrl = state.serverUrl,
+                        token = state.token,
+                        mtlsStore = mtlsStore,
+                    )
+                }
+                if (status.state == "succeeded") {
+                    val snapId = status.snapshot?.id.orEmpty()
+                    _uiState.update {
+                        it.copy(
+                            pcAdbRunning = false,
+                            pcAdbStatusText = "",
+                            pcAdbSuccessId = snapId,
+                            pcAdbError = "",
+                        )
+                    }
+                    onSuccessHaptic()
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            pcAdbRunning = false,
+                            pcAdbStatusText = "",
+                            pcAdbError = status.error.ifBlank { status.state },
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        pcAdbRunning = false,
+                        pcAdbStatusText = "",
+                        pcAdbError = e.message ?: e.javaClass.simpleName,
+                    )
+                }
+            }
+        }
     }
 
     fun toggleFileBackup(enabled: Boolean) {

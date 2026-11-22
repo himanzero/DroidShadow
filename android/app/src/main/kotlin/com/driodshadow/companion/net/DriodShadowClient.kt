@@ -11,6 +11,7 @@ import com.driodshadow.companion.model.ManifestReq
 import com.driodshadow.companion.model.ManifestResp
 import com.driodshadow.companion.model.PairExchangeReq
 import com.driodshadow.companion.model.PairExchangeResp
+import com.driodshadow.companion.model.PcAdbBackupStatusResp
 import com.driodshadow.companion.model.SessionFilesReq
 import com.driodshadow.companion.model.SessionFilesResp
 import com.driodshadow.companion.model.SnapshotResp
@@ -216,6 +217,43 @@ object DriodShadowClient {
             hostnameVerifier = mtls?.hostnameVerifier,
         )
         return json.decodeFromString(SnapshotResp.serializer(), raw)
+    }
+
+    fun triggerPcAdbBackup(
+        baseUrl: String,
+        token: String,
+        mtlsStore: MTLSStore? = null,
+    ): PcAdbBackupStatusResp {
+        val mtls = mtlsConfigIfNeeded(baseUrl, mtlsStore)
+        val body = """{"include_companion":false}""".toByteArray(StandardCharsets.UTF_8)
+        val raw = request(
+            method = "POST",
+            url = "${normalizeBase(baseUrl)}/api/v1/adb/backup",
+            token = token,
+            bodyBytes = body,
+            contentType = "application/json",
+            sslSocketFactory = mtls?.sslSocketFactory,
+            hostnameVerifier = mtls?.hostnameVerifier,
+        )
+        return json.decodeFromString(PcAdbBackupStatusResp.serializer(), raw)
+    }
+
+    fun fetchPcAdbBackupStatus(
+        baseUrl: String,
+        token: String,
+        mtlsStore: MTLSStore? = null,
+    ): PcAdbBackupStatusResp {
+        val mtls = mtlsConfigIfNeeded(baseUrl, mtlsStore)
+        val raw = request(
+            method = "GET",
+            url = "${normalizeBase(baseUrl)}/api/v1/adb/backup/status",
+            token = token,
+            bodyBytes = null,
+            contentType = null,
+            sslSocketFactory = mtls?.sslSocketFactory,
+            hostnameVerifier = mtls?.hostnameVerifier,
+        )
+        return json.decodeFromString(PcAdbBackupStatusResp.serializer(), raw)
     }
 
     fun listSnapshots(

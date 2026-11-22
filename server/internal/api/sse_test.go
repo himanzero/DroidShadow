@@ -368,3 +368,31 @@ func TestPruneStaleWirelessADB(t *testing.T) {
 		t.Fatalf("expected only zombie 192.168.5.205:41607 disconnected, got %v", got)
 	}
 }
+
+func TestWirelessCommitInheritsSandboxFilesFromBaseline(t *testing.T) {
+	r := openTestRepo(t)
+	sm := NewSessionManager()
+
+	baseline := map[string]repo.FileEntry{
+		"DCIM/a.jpg":                        {Path: "DCIM/a.jpg", Size: 100},
+		"Android/data/com.app/files/db.bin": {Path: "Android/data/com.app/files/db.bin", Size: 5000, Chunks: []string{"c1"}},
+		"Android/obb/com.game/main.obb":     {Path: "Android/obb/com.game/main.obb", Size: 9000, Chunks: []string{"c2"}},
+	}
+	sess, err := sm.Create("dev-1", "Pixel", "15", "base-snap", baseline, 0)
+	if err != nil {
+		t.Fatalf("Create session failed: %v", err)
+	}
+	sess.Files["DCIM/a.jpg"] = baseline["DCIM/a.jpg"]
+	sess.Unchanged["DCIM/a.jpg"] = true
+
+	snap, err := sess.Commit(r, []string{"android-companion"})
+	if err != nil {
+		t.Fatalf("Commit failed: %v", err)
+	}
+	if len(snap.Files) != 3 {
+		t.Fatalf("expected 3 files (1 wireless + 2 inherited sandbox), got %d (%+v)", len(snap.Files), snap.Files)
+	}
+	if snap.Stats.TotalFiles != 3 || snap.Stats.UnchangedFiles != 3 || snap.Stats.TotalBytes != 14100 {
+		t.Fatalf("unexpected stats after sandbox inheritance: %+v", snap.Stats)
+	}
+}

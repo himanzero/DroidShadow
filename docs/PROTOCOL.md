@@ -54,7 +54,7 @@
     ]
   }
   ```
-- **Response (`200 OK`)**: `{ "unchanged": [...], "need_upload": [...] }` — entries matching the baseline snapshot's `(size, mtime_ns)` are reused automatically.
+- **Response (`200 OK`)**: `{ "unchanged": [...], "need_upload": [...] }` — entries matching the baseline snapshot's `(size, mtime_ns)` are reused automatically (also matching second-precision ADB `mtime_ns` against millisecond-precision Android `mtime_ns` when whole seconds match).
 
 ### Phase 3: Chunk Deduplication & Upload
 1. **Check Existing Chunks (`POST /api/v1/chunks/exists`)**:
@@ -77,7 +77,10 @@
 
 ### Phase 5: Commit Snapshot (`POST /api/v1/sessions/{id}/commit`)
 - **Request**: `{ "tags": ["android-companion", "personal-data"] }`
-- **Response (`200 OK`)**: Immutable `repo.Snapshot` object with `id`, `stats` (`total_files`, `new_chunks`, `reused_chunks`, `dedup_saved_bytes`, `duration_ms`), and `structured` blob references.
+- **Response (`200 OK`)**: Immutable `repo.Snapshot` object with `id`, `stats` (`total_files`, `new_chunks`, `reused_chunks`, `dedup_saved_bytes`, `duration_ms`), `structured` blob references, and optional interruption metadata (`incomplete`, `skipped_files`, `interrupt_reason`).
+- **Inheritance & Safety**:
+  - When a non-interrupted wireless session commits files, it automatically preserves `Android/data/` and `Android/obb/` entries plus prior personal `structured` datasets (`contacts`, `sms`, `call_logs`, `calendar`) from the latest complete baseline snapshot so sandboxed data is never dropped.
+  - `GetSnapshot("latest")` skips `incomplete: true` snapshots, while ADB `resolveBaseline` merges the latest complete snapshot with newer incomplete snapshots to avoid re-pulling already-transferred files.
 
 ---
 
@@ -98,13 +101,14 @@
 | `POST /api/v1/snapshots/{id}/restore` | Start async full or selective restore to a loopback local PC folder (`local`) or attached phone (`adb`, `/sdcard` confined), with size pre-filtered BLAKE3 hash deduplication and `skip`/`overwrite` conflict policy | Implemented |
 | `GET /api/v1/restore/status` & `POST .../cancel` | Poll or cancel the active background restore job (also pushed over SSE `restore_state`) | Implemented |
 | `GET /api/v1/snapshots/{id}/structured/{kind}` | Decrypt & stream structured JSON dataset | Implemented |
-| `GET /api/v1/adb/devices` | List attached USB / Wireless ADB devices with model info | Implemented |
+| `GET /api/v1/adb/devices` | List attached USB / Wireless ADB devices (USB sorted first) with `transport`, model info, and `default_excludes` | Implemented |
 | `GET /api/v1/adb/mdns` | Discover LAN Wireless Debugging endpoints via `adb mdns services` | Implemented |
 | `POST /api/v1/adb/{pair,connect,disconnect}` | Pair (`IP:Port` + code), connect, or disconnect Wireless ADB | Implemented |
+| `GET / PUT /api/v1/adb/excludes` | Read or push unified Glob exclude rules (`excludes.json`) with millisecond `updated_at` sync to Companion | Implemented |
 | `POST /api/v1/adb/install-companion` | Install bundled companion APK and configure `adb reverse` tunnel | Implemented |
-| `POST /api/v1/adb/sync-companion` | Configure `adb reverse` and launch Companion `ACTION_SYNC_NOW` over ADB | Implemented |
+| `POST /api/v1/adb/sync-companion` | Configure `adb reverse` and launch Companion `ACTION_SYNC_NOW` over ADB (`--ez structured_only true` on post-ADB auto-sync) | Implemented |
 | `POST /api/v1/adb/restore-companion` | Configure `adb reverse` and launch Companion `ACTION_RESTORE_PERSONAL` for selected snapshot/datasets (`contacts`, `sms`, `call_logs`, `calendar`) | Implemented |
-| `POST /api/v1/adb/backup` & `GET .../status` | Start async ADB incremental backup (auto-triggers Companion sync if installed) | Implemented |
+| `POST /api/v1/adb/backup` & `GET .../status` | Start async ADB incremental backup with optional `excludes` override, fatal disconnect abort, and stream size verification | Implemented |
 | `POST /api/v1/pair/start` | Generate a 5-minute single-use mTLS QR pairing URI (`driodshadow://pair?...`) | Implemented |
 | `POST /api/v1/pair/exchange` | Exchange a pairing token + client SPKI public key for a signed X.509 client cert | Implemented |
 | `GET /api/v1/pair/devices` | List paired mTLS companion devices, CA fingerprint, and LAN IPs | Implemented |
@@ -117,7 +121,7 @@
 
 - [x] **mTLS & QR Pairing**: Implemented ephemeral pairing token exchange (`POST /api/v1/pair/{start,exchange}`), CA fingerprint pinning, and X.509 client certificate issuance/revocation.
 - [x] **WebSocket / SSE Progress Stream**: `GET /api/v1/events` streams live `adb_backup`, `restore_state`, `adb_devices`, `wireless_sync`, and `snapshot_committed` events.
-  - **`wireless_sync` Event Schema**: Broadcast whenever a companion / protocol-v1 backup session starts, diffs a manifest, uploads chunks/files/structured datasets, or commits:
+  - **`wireless_sync` Event Schema**: Broadcast whenever a companion / protocol-v1 backup session starts, diffs a manifest, uploads chunks/files/structured datasets, commits, or times out into `"interrupted"` (5m inactivity watchdog persists an `incomplete: true` partial snapshot via `CommitIncomplete`, while `SessionManager` evicts stale sessions after 30m uncommitted / 10m committed TTL):
     ```json
     {
       "state": "syncing",

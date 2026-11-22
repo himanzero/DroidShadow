@@ -117,4 +117,21 @@
     <string name="restore_err_failed">恢复失败：%1$s</string>
     <string name="restore_filter_active">精选模式：仅恢复电脑网页端勾选的 %1$d 条记录。</string>
     <string name="restore_filter_clear">改为恢复全部条目</string>
+    <string name="tab_backup">备份</string>
+    <string name="tab_restore">恢复</string>
+    <string name="tab_settings">设置与配对</string>
+
+    <string name="mode_wireless_title">方式一：手机端全无线备份 (mTLS)</string>
+    <string name="mode_wireless_notice">无需数据线与无线调试。直接通过 mTLS 上传个人数据与共享存储 (/sdcard) 文件。受 Android 沙盒与 ROM 隔离限制，手机端不会导出已安装应用列表 (installed_apps)，且无法读取 Android/data、Android/obb 以及部分受限的 Android/media/&lt;包名&gt; 或非本应用 UID 创建的受限目录（Android/data 与 obb 会自动继承电脑端最近一次 ADB 快照的数据）。</string>
+    <string name="mode_pc_adb_title">方式二：通知电脑端拉起 ADB 备份</string>
+    <string name="mode_pc_adb_notice">通知电脑端通过 USB 或 Wi-Fi ADB 主动拉取全盘数据，可完整覆盖 Android/data 与 Android/obb。前提：手机已插数据线，或已开启「无线调试」并与电脑完成配对。</string>
+    <string name="btn_trigger_pc_adb">通知电脑执行 ADB 备份</string>
+    <string name="pc_adb_starting">正在请求电脑端拉起 ADB 备份…</string>
+    <string name="pc_adb_progress_scan">电脑端正在通过 ADB 扫描目录…</string>
+    <string name="pc_adb_progress_pull">电脑端正在拉取文件：%1$d / %2$d</string>
+    <string name="pc_adb_progress_apps">电脑端正在导出应用列表…</string>
+    <string name="pc_adb_progress_commit">电脑端正在加密封存快照…</string>
+    <string name="pc_adb_success">电脑端 ADB 备份已完成！快照 ID：%1$s</string>
+    <string name="pc_adb_failed">电脑端 ADB 备份失败：%1$s</string>
+    <string name="conn_prefill_mtls_hint">已自动预填已配对的 mTLS 服务端地址（%1$s）。</string>
 </resources>
