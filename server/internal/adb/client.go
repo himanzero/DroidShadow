@@ -68,10 +68,26 @@ func (e *ExecRunner) Stream(ctx context.Context, args ...string) (io.ReadCloser,
 type Device struct {
 	Serial      string `json:"serial"`
 	State       string `json:"state"`
+	Transport   string `json:"transport,omitempty"`
 	Product     string `json:"product,omitempty"`
 	Model       string `json:"model,omitempty"`
 	DeviceName  string `json:"device,omitempty"`
 	TransportID string `json:"transport_id,omitempty"`
+}
+
+// IsWirelessSerial reports whether an adb serial represents a Wi-Fi / TCP or mDNS endpoint.
+func IsWirelessSerial(serial string) bool {
+	s := strings.TrimSpace(serial)
+	if s == "" {
+		return false
+	}
+	if strings.Contains(s, "._tcp") {
+		return true
+	}
+	if host, port, err := net.SplitHostPort(s); err == nil && host != "" && port != "" {
+		return true
+	}
+	return strings.Contains(s, ":")
 }
 
 // DeviceInfo holds Android build properties queried via `getprop`.
@@ -153,9 +169,14 @@ func (c *Client) ListDevices(ctx context.Context) ([]Device, error) {
 		if len(fields) < 2 {
 			continue
 		}
+		transport := "usb"
+		if IsWirelessSerial(fields[0]) {
+			transport = "wifi"
+		}
 		d := Device{
-			Serial: fields[0],
-			State:  fields[1],
+			Serial:    fields[0],
+			State:     fields[1],
+			Transport: transport,
 		}
 		for _, kv := range fields[2:] {
 			k, v, ok := strings.Cut(kv, ":")
@@ -175,6 +196,9 @@ func (c *Client) ListDevices(ctx context.Context) ([]Device, error) {
 		}
 		devices = append(devices, d)
 	}
+	sort.SliceStable(devices, func(i, j int) bool {
+		return devices[i].Transport != "wifi" && devices[j].Transport == "wifi"
+	})
 	return devices, nil
 }
 
@@ -211,6 +235,15 @@ func (c *Client) ResolveDevice(ctx context.Context, preferredSerial string) (Dev
 		return ready[0], nil
 	}
 	if len(ready) > 1 {
+		var usbReady []Device
+		for _, d := range ready {
+			if d.Transport != "wifi" {
+				usbReady = append(usbReady, d)
+			}
+		}
+		if len(usbReady) == 1 {
+			return usbReady[0], nil
+		}
 		serials := make([]string, len(ready))
 		for i, d := range ready {
 			serials[i] = d.Serial

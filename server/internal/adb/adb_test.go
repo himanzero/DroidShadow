@@ -921,3 +921,78 @@ func TestScanRemoteFilesUsesXargsBatchedStat(t *testing.T) {
 		t.Fatalf("unexpected partial error scan result: files=%d warnings=%v", len(files2), warnings2)
 	}
 }
+
+func TestListAndResolveDevicesPreferUSB(t *testing.T) {
+	// 1. IsWirelessSerial checks
+	for _, tc := range []struct {
+		serial string
+		want   bool
+	}{
+		{"R3CN90ABCDE", false},
+		{"192.168.2.170:37399", true},
+		{"adb-R3CN90ABCDE-xyz._adb-tls-connect._tcp", true},
+		{"[::1]:5555", true},
+		{"", false},
+	} {
+		if got := IsWirelessSerial(tc.serial); got != tc.want {
+			t.Fatalf("IsWirelessSerial(%q) = %v, want %v", tc.serial, got, tc.want)
+		}
+	}
+
+	// 2. ListDevices orders USB ahead of Wi-Fi stably and populates Transport;
+	//    ResolveDevice("") auto-selects the single USB device when Wi-Fi devices are also attached.
+	m := &mockRunner{
+		devicesOut: strings.Join([]string{
+			"List of devices attached",
+			"192.168.2.170:37399    device product:PGEM10 model:PGEM10 device:OP5913L1 transport_id:4",
+			"adb-R3CN90ABCDE-xyz._adb-tls-connect._tcp device product:PGEM10 model:PGEM10 device:OP5913L1 transport_id:5",
+			"R3CN90ABCDE            device product:PGEM10 model:PGEM10 device:OP5913L1 transport_id:2",
+		}, "\n"),
+	}
+	client := NewClientWithRunner(m)
+
+	devs, err := client.ListDevices(context.Background())
+	if err != nil {
+		t.Fatalf("ListDevices failed: %v", err)
+	}
+	if len(devs) != 3 {
+		t.Fatalf("expected 3 devices, got %d", len(devs))
+	}
+	if devs[0].Serial != "R3CN90ABCDE" || devs[0].Transport != "usb" {
+		t.Fatalf("expected USB device first, got %+v", devs[0])
+	}
+	if devs[1].Serial != "192.168.2.170:37399" || devs[1].Transport != "wifi" {
+		t.Fatalf("expected first Wi-Fi device second, got %+v", devs[1])
+	}
+	if devs[2].Serial != "adb-R3CN90ABCDE-xyz._adb-tls-connect._tcp" || devs[2].Transport != "wifi" {
+		t.Fatalf("expected second Wi-Fi device third, got %+v", devs[2])
+	}
+
+	resolved, err := client.ResolveDevice(context.Background(), "")
+	if err != nil {
+		t.Fatalf("ResolveDevice should prefer single USB over Wi-Fi, got err: %v", err)
+	}
+	if resolved.Serial != "R3CN90ABCDE" || resolved.Transport != "usb" {
+		t.Fatalf("expected USB device resolved, got %+v", resolved)
+	}
+
+	// 3. Two USB devices still return --serial ambiguity error.
+	m.devicesOut = strings.Join([]string{
+		"List of devices attached",
+		"USB_A device model:Pixel_8 transport_id:1",
+		"USB_B device model:Pixel_9 transport_id:2",
+	}, "\n")
+	if _, err := client.ResolveDevice(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "--serial") {
+		t.Fatalf("expected --serial ambiguity error for 2 USB devices, got: %v", err)
+	}
+
+	// 4. Two Wi-Fi devices with 0 USB devices still return --serial ambiguity error.
+	m.devicesOut = strings.Join([]string{
+		"List of devices attached",
+		"192.168.2.170:37399 device model:PGEM10 transport_id:3",
+		"adb-R3CN90ABCDE-xyz._adb-tls-connect._tcp device model:PGEM10 transport_id:4",
+	}, "\n")
+	if _, err := client.ResolveDevice(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "--serial") {
+		t.Fatalf("expected --serial ambiguity error for 2 Wi-Fi devices, got: %v", err)
+	}
+}

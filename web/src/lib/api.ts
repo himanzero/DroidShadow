@@ -79,6 +79,7 @@ export interface Snapshot {
 export interface ADBDeviceView {
   serial: string;
   state: string;
+  transport?: 'usb' | 'wifi';
   product?: string;
   model?: string;
   market_name?: string;

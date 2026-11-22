@@ -21,6 +21,7 @@ import (
 type ADBDeviceView struct {
 	Serial         string `json:"serial"`
 	State          string `json:"state"`
+	Transport      string `json:"transport,omitempty"`
 	Product        string `json:"product,omitempty"`
 	Model          string `json:"model,omitempty"`
 	MarketName     string `json:"market_name,omitempty"`
@@ -86,6 +87,7 @@ func (s *Server) currentADBDevicesPayload(ctx context.Context) map[string]any {
 		view := ADBDeviceView{
 			Serial:      d.Serial,
 			State:       d.State,
+			Transport:   d.Transport,
 			Product:     d.Product,
 			Model:       d.Model,
 			MarketName:  d.Model,

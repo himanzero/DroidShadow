@@ -3,6 +3,7 @@ import { type TranslationKey, useI18n } from '../i18n';
 import type {
   ADBBackupState,
   ADBDevicesResponse,
+  ADBDeviceView,
   PairedDevicesResponse,
   Snapshot,
   WirelessSyncState,
@@ -19,6 +20,16 @@ import { RefreshIcon, ShieldVaultIcon, SmartphoneIcon, UsbIcon, WifiIcon } from 
 import { LiquidDot, type DotTone } from './LiquidDot';
 import { SetupGuideModal, type GuideTab } from './SetupGuideModal';
 import { WarningsModal } from './WarningsModal';
+
+function isWifiSerial(serial: string): boolean {
+  return serial.includes('._tcp') || serial.includes(':');
+}
+
+function isWifiDevice(d: ADBDeviceView): boolean {
+  if (d.transport === 'wifi') return true;
+  if (d.transport === 'usb') return false;
+  return isWifiSerial(d.serial);
+}
 
 interface VaultStageProps {
   latestSnapshot: Snapshot | null;
@@ -83,8 +94,12 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   }, [wirelessSync?.state, wirelessSync?.session_id, wirelessSync?.updated_at]);
 
   const isRunning = adbBackup.state === 'running';
-  const readyDevice = adbDevices?.devices.find((d) => d.state === 'device') ?? null;
-  const unauthDevice = adbDevices?.devices.find((d) => d.state === 'unauthorized') ?? null;
+  const readyDevices = (adbDevices?.devices ?? []).filter((d) => d.state === 'device');
+  const readyDevice = readyDevices.find((d) => !isWifiDevice(d)) ?? readyDevices[0] ?? null;
+  const unauthDevices = (adbDevices?.devices ?? []).filter((d) => d.state === 'unauthorized');
+  const unauthDevice = unauthDevices.find((d) => !isWifiDevice(d)) ?? unauthDevices[0] ?? null;
+  const readyIsWifi = readyDevice ? isWifiDevice(readyDevice) : false;
+  const unauthIsWifi = unauthDevice ? isWifiDevice(unauthDevice) : false;
 
   const triggerEmblemBounce = useCallback(() => {
     setSparkling(true);
@@ -177,7 +192,8 @@ export const VaultStage: React.FC<VaultStageProps> = ({
     dotTone = 'active';
     statusBadge = t('stage.stateSyncing');
     headline = t('stage.headlineSyncing');
-    subtitle = t('stage.subtitleSyncing', {
+    const syncingIsWifi = adbBackup.serial ? isWifiSerial(adbBackup.serial) : readyIsWifi;
+    subtitle = t(syncingIsWifi ? 'stage.subtitleSyncingWifi' : 'stage.subtitleSyncing', {
       current: adbBackup.current,
       total: adbBackup.total,
     });
@@ -210,8 +226,9 @@ export const VaultStage: React.FC<VaultStageProps> = ({
     usbStatusNode = (
       <span className="pill-badge">
         <LiquidDot tone="protected" pulse={isRunning} />
+        {readyIsWifi ? <WifiIcon size={13} /> : <UsbIcon size={13} />}
         <span>
-          {t('stage.deviceConnected', {
+          {t(readyIsWifi ? 'stage.deviceConnectedWifi' : 'stage.deviceConnected', {
             model: readyDevice.market_name || readyDevice.model || readyDevice.serial,
             android: readyDevice.android_version || '—',
           })}
@@ -223,11 +240,16 @@ export const VaultStage: React.FC<VaultStageProps> = ({
       <button
         type="button"
         className="pill-badge pill-badge-btn"
-        onClick={() => openGuideModal('coloros')}
+        onClick={() => openGuideModal(unauthIsWifi ? 'wifi' : 'coloros')}
         title={t('stage.emblemGuideAria')}
       >
         <LiquidDot tone="warning" pulse />
-        <span>{t('stage.deviceUnauthorized', { serial: unauthDevice.serial })}</span>
+        {unauthIsWifi ? <WifiIcon size={13} /> : <UsbIcon size={13} />}
+        <span>
+          {t(unauthIsWifi ? 'stage.deviceUnauthorizedWifi' : 'stage.deviceUnauthorized', {
+            serial: unauthDevice.serial,
+          })}
+        </span>
       </button>
     );
   } else {
@@ -460,8 +482,12 @@ export const VaultStage: React.FC<VaultStageProps> = ({
               disabled={isRunning || !readyDevice}
               onClick={() => onStartBackup(readyDevice?.serial)}
             >
-              <UsbIcon size={15} />
-              <span>{isRunning ? t('stage.backingUp') : t('stage.backupNow')}</span>
+              {readyIsWifi ? <WifiIcon size={15} /> : <UsbIcon size={15} />}
+              <span>
+                {isRunning
+                  ? t('stage.backingUp')
+                  : t(readyIsWifi ? 'stage.backupNowWifi' : 'stage.backupNow')}
+              </span>
             </button>
           </div>
         </div>
