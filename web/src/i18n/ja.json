@@ -379,5 +379,13 @@
   "structured.emptyDevice": "このスナップショットには端末情報がありません。",
   "timeline.interruptedBadge": "バックアップ中断",
   "stage.wirelessInterruptedTitle": "{device} のバックアップが中断されました",
-  "stage.wirelessInterruptedHint": "アップロード済みチャンクは保存されており、次回自動的に再開されます。"
+  "stage.wirelessInterruptedHint": "アップロード済みチャンクは保存されており、次回自動的に再開されます。",
+  "warnings.tabApps": "制限されたアプリ ({count})",
+  "warnings.tabRaw": "すべての生ログ ({count})",
+  "warnings.appsSummary": "{apps} 個のアプリが Android のスコープ付きストレージで制限されており、他に {other} 件の警告があります。項目をクリックすると詳細が表示されます。",
+  "warnings.searchAppsPlaceholder": "アプリ名またはパッケージ名を検索...",
+  "warnings.appCountBadge": "{count} 件",
+  "warnings.otherGroupTitle": "その他のパス警告",
+  "warnings.otherGroupDesc": "アプリ以外のフォルダ権限、消失した一時ファイルなど",
+  "warnings.backToApps": "← アプリ一覧に戻る"
 }

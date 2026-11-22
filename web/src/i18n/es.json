@@ -379,5 +379,13 @@
   "structured.emptyDevice": "Esta instantánea aún no contiene la información del dispositivo.",
   "timeline.interruptedBadge": "Respaldo interrumpido",
   "stage.wirelessInterruptedTitle": "Respaldo de {device} interrumpido",
-  "stage.wirelessInterruptedHint": "Los fragmentos subidos se conservaron y se reanudarán automáticamente."
+  "stage.wirelessInterruptedHint": "Los fragmentos subidos se conservaron y se reanudarán automáticamente.",
+  "warnings.tabApps": "Apps restringidas ({count})",
+  "warnings.tabRaw": "Logs sin procesar ({count})",
+  "warnings.appsSummary": "{apps} app(s) restringida(s) por almacenamiento de Android, más {other} otra(s) advertencia(s). Haz clic para ver detalles.",
+  "warnings.searchAppsPlaceholder": "Buscar nombre de app o paquete...",
+  "warnings.appCountBadge": "{count}",
+  "warnings.otherGroupTitle": "Otras advertencias",
+  "warnings.otherGroupDesc": "Carpetas externas, archivos temporales o avisos",
+  "warnings.backToApps": "← Volver a apps"
 }

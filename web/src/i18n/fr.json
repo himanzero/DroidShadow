@@ -379,5 +379,13 @@
   "structured.emptyDevice": "Cet instantané ne contient pas encore d’informations sur l’appareil.",
   "timeline.interruptedBadge": "Sauvegarde interrompue",
   "stage.wirelessInterruptedTitle": "Sauvegarde de {device} interrompue",
-  "stage.wirelessInterruptedHint": "Les blocs envoyés sont conservés et reprendront automatiquement."
+  "stage.wirelessInterruptedHint": "Les blocs envoyés sont conservés et reprendront automatiquement.",
+  "warnings.tabApps": "Apps restreintes ({count})",
+  "warnings.tabRaw": "Logs bruts ({count})",
+  "warnings.appsSummary": "{apps} application(s) restreinte(s) par le stockage Android, plus {other} autre(s) avertissement(s). Cliquez sur un élément pour les détails.",
+  "warnings.searchAppsPlaceholder": "Rechercher une app ou un package...",
+  "warnings.appCountBadge": "{count}",
+  "warnings.otherGroupTitle": "Autres avertissements",
+  "warnings.otherGroupDesc": "Dossiers hors app, fichiers temporaires disparus ou avis",
+  "warnings.backToApps": "← Retour aux apps"
 }

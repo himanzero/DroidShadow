@@ -379,5 +379,13 @@
   "structured.emptyDevice": "此快照尚未包含裝置資訊。",
   "timeline.interruptedBadge": "備份中斷",
   "stage.wirelessInterruptedTitle": "{device} 備份中斷",
-  "stage.wirelessInterruptedHint": "已上傳分塊已保留，下次備份將自動續傳。"
+  "stage.wirelessInterruptedHint": "已上傳分塊已保留，下次備份將自動續傳。",
+  "warnings.tabApps": "受限應用程式 ({count})",
+  "warnings.tabRaw": "全部原始警告 ({count})",
+  "warnings.appsSummary": "共有 {apps} 個應用程式的私有目錄受 Android 沙盒限制無法存取，另有 {other} 條其他警告。點擊任一項目檢視原始錯誤。",
+  "warnings.searchAppsPlaceholder": "搜尋應用程式名稱或套件名稱...",
+  "warnings.appCountBadge": "{count} 條",
+  "warnings.otherGroupTitle": "其他路徑警告",
+  "warnings.otherGroupDesc": "非應用程式目錄權限、傳輸前消失的暫存檔或掃描提示",
+  "warnings.backToApps": "← 返回應用程式摘要"
 }

@@ -606,6 +606,7 @@ export const VaultStage: React.FC<VaultStageProps> = ({
       <WarningsModal
         open={warningsOpen}
         warnings={adbBackup.warnings ?? []}
+        snapshotId={adbBackup.snapshot?.id ?? latestSnapshot?.id ?? null}
         onClose={() => setWarningsOpen(false)}
       />
     </>

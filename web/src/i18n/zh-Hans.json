@@ -379,5 +379,13 @@
   "structured.emptyDevice": "当前快照暂未包含设备硬件信息。",
   "timeline.interruptedBadge": "备份中断",
   "stage.wirelessInterruptedTitle": "{device} 备份中断",
-  "stage.wirelessInterruptedHint": "已上传分块已保留，下次备份将自动续传。"
+  "stage.wirelessInterruptedHint": "已上传分块已保留，下次备份将自动续传。",
+  "warnings.tabApps": "受限应用 ({count})",
+  "warnings.tabRaw": "全部原始告警 ({count})",
+  "warnings.appsSummary": "共有 {apps} 个应用的私有目录受 Android 沙盒限制无法访问，另有 {other} 条其他告警。点击任意项查看原始报错。",
+  "warnings.searchAppsPlaceholder": "搜索应用名称或包名...",
+  "warnings.appCountBadge": "{count} 条",
+  "warnings.otherGroupTitle": "其他路径告警",
+  "warnings.otherGroupDesc": "非应用目录权限、传输前消失的临时文件或扫描提示",
+  "warnings.backToApps": "← 返回应用摘要"
 }
