@@ -5,6 +5,7 @@ import type {
   ADBDevicesResponse,
   PairedDevicesResponse,
   Snapshot,
+  WirelessSyncState,
 } from '../lib/api';
 import {
   APIError,
@@ -23,6 +24,7 @@ interface VaultStageProps {
   latestSnapshot: Snapshot | null;
   adbDevices: ADBDevicesResponse | null;
   adbBackup: ADBBackupState;
+  wirelessSync?: WirelessSyncState | null;
   onStartBackup: (serial?: string) => void;
   onRefreshDevices?: () => void;
 }
@@ -31,6 +33,7 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   latestSnapshot,
   adbDevices,
   adbBackup,
+  wirelessSync,
   onStartBackup,
   onRefreshDevices,
 }) => {
@@ -42,6 +45,7 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   const [installingApk, setInstallingApk] = useState(false);
   const [syncingCompanion, setSyncingCompanion] = useState(false);
   const [pairedInfo, setPairedInfo] = useState<PairedDevicesResponse | null>(null);
+  const [dismissedSyncKey, setDismissedSyncKey] = useState<string | null>(null);
   const [apkBanner, setApkBanner] = useState<{
     ok: boolean;
     key: TranslationKey;
@@ -66,6 +70,17 @@ export const VaultStage: React.FC<VaultStageProps> = ({
       void loadPairedDevices();
     }
   }, [guideOpen, loadPairedDevices]);
+
+  useEffect(() => {
+    if (wirelessSync?.state !== 'committed') {
+      return;
+    }
+    const key = `${wirelessSync.session_id || ''}:${wirelessSync.updated_at || ''}`;
+    const timer = window.setTimeout(() => {
+      setDismissedSyncKey(key);
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [wirelessSync?.state, wirelessSync?.session_id, wirelessSync?.updated_at]);
 
   const isRunning = adbBackup.state === 'running';
   const readyDevice = adbDevices?.devices.find((d) => d.state === 'device') ?? null;
@@ -256,6 +271,43 @@ export const VaultStage: React.FC<VaultStageProps> = ({
       ? Math.min(100, Math.round((adbBackup.current / adbBackup.total) * 100))
       : 0;
 
+  const wirelessSyncing = wirelessSync?.state === 'syncing';
+  const wirelessSyncKey = `${wirelessSync?.session_id || ''}:${wirelessSync?.updated_at || ''}`;
+  const wirelessCommitted =
+    wirelessSync?.state === 'committed' && dismissedSyncKey !== wirelessSyncKey;
+  const wirelessDeviceName =
+    wirelessSync?.device_model?.trim() || wirelessSync?.device_id?.trim() || 'Android';
+  const wirelessPct =
+    wirelessSyncing && wirelessSync && wirelessSync.files_total > 0
+      ? Math.min(100, Math.round((wirelessSync.files_done / wirelessSync.files_total) * 100))
+      : 0;
+
+  let wirelessPhaseText = '';
+  if (wirelessSyncing && wirelessSync) {
+    switch (wirelessSync.phase) {
+      case 'manifest':
+        wirelessPhaseText = t('stage.wirelessPhaseManifest', {
+          total: wirelessSync.files_total,
+        });
+        break;
+      case 'chunks':
+        wirelessPhaseText = t('stage.wirelessPhaseChunks');
+        break;
+      case 'files':
+        wirelessPhaseText = t('stage.wirelessPhaseFiles', {
+          done: wirelessSync.files_done,
+          total: wirelessSync.files_total,
+        });
+        break;
+      case 'structured':
+        wirelessPhaseText = t('stage.wirelessPhaseStructured');
+        break;
+      default:
+        wirelessPhaseText = t('stage.wirelessPhaseStart');
+        break;
+    }
+  }
+
   return (
     <>
       <EditorialCard stagger={0} className="vault-stage">
@@ -418,8 +470,17 @@ export const VaultStage: React.FC<VaultStageProps> = ({
           <div className="vault-wireless-info">
             <div className="vault-wireless-title-row">
               <LiquidDot
-                tone={pairedInfo && pairedInfo.enabled && pairedInfo.devices.length > 0 ? 'protected' : 'idle'}
-                pulse={Boolean(pairedInfo && pairedInfo.enabled && pairedInfo.devices.length > 0)}
+                tone={
+                  wirelessSyncing
+                    ? 'active'
+                    : pairedInfo && pairedInfo.enabled && pairedInfo.devices.length > 0
+                      ? 'protected'
+                      : 'idle'
+                }
+                pulse={
+                  wirelessSyncing ||
+                  Boolean(pairedInfo && pairedInfo.enabled && pairedInfo.devices.length > 0)
+                }
               />
               <span>{t('stage.wirelessTitle')}</span>
               <span className="tag-chip tag-chip-accent">{t('stage.wirelessBadge')}</span>
@@ -452,6 +513,45 @@ export const VaultStage: React.FC<VaultStageProps> = ({
                 : t('stage.wirelessPairBtn')}
             </span>
           </button>
+
+          {wirelessSyncing && wirelessSync && (
+            <div className="vault-wireless-progress" role="status" aria-live="polite">
+              <div className="vault-wireless-progress-meta">
+                <div className="vault-wireless-progress-left">
+                  <span className="vault-wireless-progress-title">
+                    {t('stage.wirelessSyncingTitle', { device: wirelessDeviceName })}
+                  </span>
+                  <span className="vault-wireless-progress-phase">{wirelessPhaseText}</span>
+                </div>
+                <span className="vault-wireless-progress-stats font-mono-num">
+                  {t('stage.wirelessProgressStats', {
+                    chunks: wirelessSync.chunks_uploaded,
+                    bytes: formatBytes(wirelessSync.bytes_uploaded),
+                  })}
+                  {wirelessSync.files_total > 0 ? ` · ${wirelessPct}%` : ''}
+                </span>
+              </div>
+              <div className="usb-progress-track">
+                {wirelessSync.files_total > 0 && wirelessSync.files_done > 0 ? (
+                  <div className="usb-progress-fill" style={{ width: `${wirelessPct}%` }} />
+                ) : (
+                  <div className="usb-progress-indeterminate" />
+                )}
+              </div>
+            </div>
+          )}
+
+          {wirelessCommitted && wirelessSync && (
+            <div className="vault-wireless-done" role="status" aria-live="polite">
+              <LiquidDot tone="protected" />
+              <span>
+                {t('stage.wirelessCommitted', {
+                  device: wirelessDeviceName,
+                  bytes: formatBytes(wirelessSync.bytes_uploaded),
+                })}
+              </span>
+            </div>
+          )}
         </div>
       </EditorialCard>
 

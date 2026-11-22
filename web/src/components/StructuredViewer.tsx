@@ -94,6 +94,7 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [appSearch, setAppSearch] = useState('');
+  const [smsTypeFilter, setSmsTypeFilter] = useState<'all' | 'inbox' | 'sent'>('all');
   const [visibleLimit, setVisibleLimit] = useState(200);
   const [copiedPkg, setCopiedPkg] = useState<string | null>(null);
   const [selectedContact, setSelectedContact] = useState<ContactRecord | null>(null);
@@ -111,13 +112,14 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
   useEffect(() => {
     setVisibleLimit(200);
     setSelectedContact(null);
-  }, [snapshot?.id, selectedKind, appSearch]);
+  }, [snapshot?.id, selectedKind, appSearch, smsTypeFilter]);
 
   useEffect(() => {
     setCompanionBanner(null);
     setCompanionError(null);
     setSelectedIdsByKind({});
     setPendingRestoreReq(null);
+    setSmsTypeFilter('all');
   }, [snapshot?.id]);
 
   useEffect(() => {
@@ -256,16 +258,31 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
     );
   }, [contacts, appSearch]);
 
+  const smsCounts = useMemo(() => {
+    let inbox = 0;
+    let sent = 0;
+    for (const m of smsList ?? []) {
+      const typ = (m.type ?? '').toLowerCase();
+      if (typ === 'inbox') inbox++;
+      else if (typ === 'sent') sent++;
+    }
+    return { all: smsList?.length ?? 0, inbox, sent };
+  }, [smsList]);
+
   const filteredSms = useMemo(() => {
     if (!smsList) return [];
     const q = appSearch.trim().toLowerCase();
-    if (!q) return smsList;
-    return smsList.filter(
-      (m) =>
+    return smsList.filter((m) => {
+      if (smsTypeFilter !== 'all' && (m.type ?? '').toLowerCase() !== smsTypeFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         (m.address ?? '').toLowerCase().includes(q) ||
-        (m.body ?? '').toLowerCase().includes(q),
-    );
-  }, [smsList, appSearch]);
+        (m.body ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [smsList, appSearch, smsTypeFilter]);
 
   const filteredCalls = useMemo(() => {
     if (!callLogs) return [];
@@ -847,9 +864,38 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
       {!loading && !error && smsList && (
         <div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 10, flexWrap: 'wrap' }}>
-            <h4 className="font-serif-display" style={{ margin: 0, fontSize: 18 }}>
-              {t('structured.datasetTabSms')}
-            </h4>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <h4 className="font-serif-display" style={{ margin: 0, fontSize: 18 }}>
+                {t('structured.datasetTabSms')}
+              </h4>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                {(['all', 'inbox', 'sent'] as const).map((filterKey) => {
+                  const active = smsTypeFilter === filterKey;
+                  const label =
+                    filterKey === 'all'
+                      ? t('structured.smsFilterAll', { count: smsCounts.all })
+                      : filterKey === 'inbox'
+                        ? t('structured.smsFilterInbox', { count: smsCounts.inbox })
+                        : t('structured.smsFilterSent', { count: smsCounts.sent });
+                  return (
+                    <button
+                      key={filterKey}
+                      type="button"
+                      className="file-action-btn"
+                      aria-pressed={active}
+                      style={
+                        active
+                          ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)', color: 'var(--fg)' }
+                          : undefined
+                      }
+                      onClick={() => setSmsTypeFilter(filterKey)}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span className="font-mono-num" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
                 {t('structured.recordsCount', { shown: filteredSms.length, total: smsList.length })}

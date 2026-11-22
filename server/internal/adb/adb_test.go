@@ -39,6 +39,7 @@ type mockRunner struct {
 	pmSystemOut  string
 	scanWarnings  string
 	scanErr       error
+	lastScanCmd   string
 	files         map[string]*virtualFile
 	streamCount   int
 	pairOut       string
@@ -115,6 +116,7 @@ func (m *mockRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, e
 		case strings.Contains(cmdStr, "pm list packages"):
 			return []byte(m.pmLegacyOut), nil, m.pmLegacyErr
 		case strings.HasPrefix(cmdStr, "find "):
+			m.lastScanCmd = cmdStr
 			scanRoot := "/sdcard"
 			if afterFind, ok := strings.CutPrefix(cmdStr, "find "); ok {
 				if idx := strings.Index(afterFind, " -type f"); idx > 0 {
@@ -880,5 +882,42 @@ func TestRestoreToDeviceHashDedup(t *testing.T) {
 	}
 	if !bytes.Equal(m.files["/sdcard/Restored/Documents/mod.txt"].data, docBytes) {
 		t.Fatalf("expected mod.txt to be overwritten with restored bytes")
+	}
+}
+
+func TestScanRemoteFilesUsesXargsBatchedStat(t *testing.T) {
+	m := &mockRunner{
+		scanWarnings: "find: /sdcard/./Android/data: Permission denied\n",
+		files: map[string]*virtualFile{
+			"/sdcard/Download/report.pdf": {data: []byte("pdf-bytes"), mtimeSec: 1700001000, mode: "660"},
+			"/sdcard/DCIM/photo 1.jpg":    {data: []byte("jpg-bytes"), mtimeSec: 1700002000, mode: "660"},
+		},
+	}
+	client := NewClientWithRunner(m)
+
+	// 1. Even when xargs exits 0 (scanErr == nil), partial stderr warnings from find are still surfaced.
+	files, warnings, err := client.ScanRemoteFiles(context.Background(), "SER123", "/sdcard", nil)
+	if err != nil {
+		t.Fatalf("ScanRemoteFiles failed: %v", err)
+	}
+	wantCmd := "find '/sdcard/.' -type f -print0 | xargs -0 -n 100 stat -c '%s %Y %a %n'"
+	if m.lastScanCmd != wantCmd {
+		t.Fatalf("unexpected scan command:\n got: %s\nwant: %s", m.lastScanCmd, wantCmd)
+	}
+	if len(files) != 2 {
+		t.Fatalf("expected 2 scanned files, got %d", len(files))
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "Permission denied") {
+		t.Fatalf("expected permission warning to be preserved on exit 0, got: %v", warnings)
+	}
+
+	// 2. When the pipeline exits non-zero with non-empty stdout, ScanRemoteFiles still returns files + warnings.
+	m.scanErr = errors.New("exit status 1")
+	files2, warnings2, err := client.ScanRemoteFiles(context.Background(), "SER123", "/sdcard", nil)
+	if err != nil {
+		t.Fatalf("ScanRemoteFiles should tolerate partial error with stdout: %v", err)
+	}
+	if len(files2) != 2 || len(warnings2) != 1 {
+		t.Fatalf("unexpected partial error scan result: files=%d warnings=%v", len(files2), warnings2)
 	}
 }

@@ -2,7 +2,10 @@ package com.driodshadow.companion
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -61,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.driodshadow.companion.data.FileBackupScanner
 import com.driodshadow.companion.model.DatasetKind
 import com.driodshadow.companion.sms.DefaultSmsHelper
 import com.driodshadow.companion.ui.CategoryState
@@ -224,6 +228,12 @@ fun DriodShadowCompanionScreen(
         contract = ActivityResultContracts.StartActivityForResult(),
     ) {
         vm.refreshWritePermissions()
+    }
+
+    val storagePermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) {
+        vm.refreshPermissionsAndCounts()
     }
 
     val scanPrompt = stringResource(R.string.mtls_scan_prompt)
@@ -392,6 +402,34 @@ fun DriodShadowCompanionScreen(
                 }
             }
 
+            FileBackupCard(
+                state = state,
+                onToggleEnabled = { checked ->
+                    haptics.snap()
+                    vm.toggleFileBackup(checked)
+                },
+                onGrantStorage = {
+                    haptics.tap()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        val intent = Intent(
+                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:${context.packageName}"),
+                        )
+                        try {
+                            storagePermLauncher.launch(intent)
+                        } catch (_: Exception) {
+                            storagePermLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                        }
+                    } else {
+                        permLauncher.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE))
+                    }
+                },
+                onToggleDir = { dir ->
+                    haptics.snap()
+                    vm.toggleBackupDir(dir)
+                },
+            )
+
             if (state.syncing) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (state.progressText.isNotBlank()) {
@@ -408,8 +446,19 @@ fun DriodShadowCompanionScreen(
             when (val res = state.syncResult) {
                 SyncResult.None -> Unit
                 is SyncResult.Success -> {
+                    val successText = if (res.fileBackupIncluded) {
+                        stringResource(
+                            R.string.sync_success_with_files,
+                            res.snapshotId,
+                            res.datasetsCount,
+                            res.filesUploaded,
+                            res.filesUnchanged,
+                        )
+                    } else {
+                        stringResource(R.string.sync_success, res.snapshotId, res.datasetsCount)
+                    }
                     StatusBox(
-                        text = stringResource(R.string.sync_success, res.snapshotId, res.datasetsCount),
+                        text = successText,
                         accent = PrismEmerald,
                     )
                 }
@@ -719,6 +768,124 @@ private fun BackgroundSyncCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FileBackupCard(
+    state: MainUiState,
+    onToggleEnabled: (Boolean) -> Unit,
+    onGrantStorage: () -> Unit,
+    onToggleDir: (String) -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.file_backup_section_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = stringResource(R.string.file_backup_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.file_backup_enable),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = state.fileBackupEnabled,
+                    enabled = !state.syncing,
+                    onCheckedChange = onToggleEnabled,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.file_backup_perm_label),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = if (state.storagePermissionGranted) {
+                            stringResource(R.string.perm_granted)
+                        } else {
+                            stringResource(R.string.perm_missing)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (state.storagePermissionGranted) PrismEmerald else PrismCoral,
+                    )
+                }
+                if (!state.storagePermissionGranted) {
+                    OutlinedButton(
+                        enabled = !state.syncing,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        onClick = onGrantStorage,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.btn_grant_all_files),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.file_backup_dirs_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FileBackupScanner.DEFAULT_DIRECTORIES.forEach { dir ->
+                        val labelRes = when (dir) {
+                            "DCIM" -> R.string.dir_dcim
+                            "Pictures" -> R.string.dir_pictures
+                            "Documents" -> R.string.dir_documents
+                            "Download" -> R.string.dir_download
+                            else -> R.string.dir_documents
+                        }
+                        FilterChip(
+                            selected = dir in state.selectedBackupDirs,
+                            enabled = !state.syncing && state.fileBackupEnabled,
+                            onClick = { onToggleDir(dir) },
+                            label = {
+                                Text(
+                                    text = stringResource(labelRes),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 }

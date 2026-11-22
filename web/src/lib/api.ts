@@ -594,11 +594,26 @@ export async function triggerCompanionRestore(
   });
 }
 
+export interface WirelessSyncState {
+  state: 'idle' | 'syncing' | 'committed';
+  session_id?: string;
+  device_id?: string;
+  device_model?: string;
+  phase?: string;
+  files_total: number;
+  files_done: number;
+  chunks_uploaded: number;
+  bytes_uploaded: number;
+  snapshot_id?: string;
+  updated_at?: string;
+}
+
 export interface SSEHandlers {
   onADBBackup?: (state: ADBBackupState) => void;
   onRestoreState?: (state: RestoreJobState) => void;
   onADBDevices?: (devices: ADBDevicesResponse) => void;
   onSnapshotCommitted?: (snapshot: Snapshot) => void;
+  onWirelessSync?: (state: WirelessSyncState) => void;
   onUnauthorized?: () => void;
 }
 
@@ -622,6 +637,8 @@ export function subscribeEvents(handlers: SSEHandlers): () => void {
         handlers.onADBDevices?.(parsed as ADBDevicesResponse);
       } else if (eventName === 'snapshot_committed') {
         handlers.onSnapshotCommitted?.(parsed as Snapshot);
+      } else if (eventName === 'wireless_sync') {
+        handlers.onWirelessSync?.(parsed as WirelessSyncState);
       }
     } catch {
       // Ignore malformed SSE JSON frames.

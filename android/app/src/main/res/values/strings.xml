@@ -38,9 +38,30 @@
     <string name="sync_progress_reading">Reading %1$s from device…</string>
     <string name="sync_progress_uploading">Uploading %1$s (%2$d records)…</string>
     <string name="sync_progress_committing">Sealing encrypted snapshot…</string>
+    <string name="sync_progress_scanning_files">Scanning selected folders for changed files…</string>
+    <string name="sync_progress_files">Uploading files (%1$d/%2$d) · %3$d new chunks…</string>
     <string name="sync_success">Snapshot %1$s sealed! Synced %2$d dataset(s).</string>
-    <string name="sync_err_no_category">Select at least one granted dataset to sync.</string>
+    <string name="sync_success_with_files">Snapshot %1$s sealed! %2$d dataset(s), %3$d file(s) uploaded (%4$d unchanged).</string>
+    <string name="sync_err_no_category">Enable at least one granted dataset or file backup folder to sync.</string>
     <string name="sync_err_failed">Sync failed: %1$s</string>
+
+    <string name="file_backup_section_title">Photos &amp; Files Backup</string>
+    <string name="file_backup_desc">Incrementally chunk and deduplicate photos, documents, and downloads using FastCDC + BLAKE3.</string>
+    <string name="file_backup_enable">Include photos &amp; files in sync</string>
+    <string name="file_backup_perm_label">All Files Access</string>
+    <string name="btn_grant_all_files">Grant All Files Access</string>
+    <string name="file_backup_dirs_label">Folders to back up</string>
+    <string name="dir_dcim">DCIM (Camera)</string>
+    <string name="dir_pictures">Pictures</string>
+    <string name="dir_documents">Documents</string>
+    <string name="dir_download">Download</string>
+
+    <string name="notif_sync_channel_name">Background Vault Sync</string>
+    <string name="notif_sync_channel_desc">Shows live progress while backing up datasets and files to your PC vault.</string>
+    <string name="notif_sync_title">DriodShadow Sync</string>
+    <string name="notif_sync_starting">Connecting to DriodShadow PC vault…</string>
+    <string name="notif_sync_files_progress">Backing up files: %1$d / %2$d (%3$d chunks)</string>
+    <string name="notif_sync_committing">Sealing encrypted snapshot…</string>
 
     <string name="usb_tip_title">USB Reverse Tunnel Tip</string>
     <string name="usb_tip_body">When using USB (http://127.0.0.1:8765), run "adb reverse tcp:8765 tcp:8765" on your PC or use your PC\'s LAN IP over Wi-Fi.</string>

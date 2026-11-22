@@ -1,0 +1,226 @@
+package api
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"driodshadow/server/internal/chunker"
+	"driodshadow/server/internal/repo"
+)
+
+type parsedSSEFrame struct {
+	Event string
+	Data  string
+}
+
+func startSSECollector(t *testing.T, url, token string) (<-chan parsedSSEFrame, func()) {
+	t.Helper()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		cancel()
+		t.Fatalf("new SSE request: %v", err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	req.Header.Set("Accept", "text/event-stream")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		cancel()
+		t.Fatalf("GET %s failed: %v", url, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		cancel()
+		t.Fatalf("expected 200 on SSE, got %d", resp.StatusCode)
+	}
+
+	ch := make(chan parsedSSEFrame, 64)
+	go func() {
+		defer close(ch)
+		defer resp.Body.Close()
+
+		scanner := bufio.NewScanner(resp.Body)
+		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		eventName := "message"
+		var dataLines []string
+		for scanner.Scan() {
+			line := scanner.Text()
+			if line == "" {
+				if len(dataLines) > 0 {
+					ch <- parsedSSEFrame{
+						Event: eventName,
+						Data:  strings.Join(dataLines, "\n"),
+					}
+				}
+				eventName = "message"
+				dataLines = nil
+				continue
+			}
+			if strings.HasPrefix(line, ":") {
+				continue
+			}
+			if strings.HasPrefix(line, "event:") {
+				eventName = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
+			} else if strings.HasPrefix(line, "data:") {
+				dataLines = append(dataLines, strings.TrimSpace(strings.TrimPrefix(line, "data:")))
+			}
+		}
+	}()
+
+	return ch, func() {
+		cancel()
+		_ = resp.Body.Close()
+	}
+}
+
+func waitForWirelessEvent(t *testing.T, ch <-chan parsedSSEFrame, wantPhase string) WirelessSyncState {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case frame, ok := <-ch:
+			if !ok {
+				t.Fatalf("SSE stream closed before receiving wireless_sync phase %q", wantPhase)
+			}
+			if frame.Event != "wireless_sync" {
+				continue
+			}
+			var st WirelessSyncState
+			if err := json.Unmarshal([]byte(frame.Data), &st); err != nil {
+				t.Fatalf("unmarshal wireless_sync frame %q: %v", frame.Data, err)
+			}
+			if st.Phase == wantPhase {
+				return st
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for wireless_sync phase %q", wantPhase)
+		}
+	}
+}
+
+func TestWirelessSyncSSELifecycle(t *testing.T) {
+	r := openTestRepo(t)
+	const token = "sse-test-token"
+	srv := NewServer(r, token)
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	events, stopSSE := startSSECollector(t, ts.URL+"/api/v1/events", token)
+	defer stopSSE()
+
+	// Wait until the initial SSE handshake frame (adb_backup) is received so the client is subscribed.
+	deadline := time.After(3 * time.Second)
+	for subscribed := false; !subscribed; {
+		select {
+		case frame, ok := <-events:
+			if !ok {
+				t.Fatalf("SSE stream closed during handshake")
+			}
+			if frame.Event == "adb_backup" {
+				subscribed = true
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for initial SSE handshake")
+		}
+	}
+
+	client := ts.Client()
+
+	// 1. Start session
+	var startResp startSessionResp
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/start", token, map[string]any{
+		"device_id":       "pixel-9-pro",
+		"device_model":    "Pixel 9 Pro",
+		"android_version": "15",
+	}, http.StatusOK, &startResp)
+
+	evStart := waitForWirelessEvent(t, events, "start")
+	if evStart.State != "syncing" || evStart.SessionID != startResp.SessionID || evStart.DeviceID != "pixel-9-pro" || evStart.DeviceModel != "Pixel 9 Pro" {
+		t.Fatalf("unexpected start event: %+v", evStart)
+	}
+	if evStart.UpdatedAt.IsZero() {
+		t.Fatalf("expected non-zero updated_at on start event")
+	}
+
+	// 2. Manifest
+	fileA := makeDeterministicPayload(32*1024, 7)
+	fileB := []byte("wireless sync note payload")
+	var manResp manifestResp
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/"+startResp.SessionID+"/manifest", token, map[string]any{
+		"files": []map[string]any{
+			{"path": "DCIM/wireless_a.bin", "size": len(fileA), "mtime_ns": 1000, "mode": "0644"},
+			{"path": "Documents/wireless_b.txt", "size": len(fileB), "mtime_ns": 2000, "mode": "0644"},
+		},
+	}, http.StatusOK, &manResp)
+
+	evManifest := waitForWirelessEvent(t, events, "manifest")
+	if evManifest.State != "syncing" || evManifest.FilesTotal != 2 || evManifest.FilesDone != 0 {
+		t.Fatalf("unexpected manifest event: %+v", evManifest)
+	}
+
+	// Verify late-joining SSE client immediately receives the active syncing state.
+	lateEvents, stopLate := startSSECollector(t, ts.URL+"/api/v1/events", token)
+	defer stopLate()
+	lateState := waitForWirelessEvent(t, lateEvents, "manifest")
+	if lateState.State != "syncing" || lateState.SessionID != startResp.SessionID || lateState.FilesTotal != 2 {
+		t.Fatalf("unexpected late-join wireless_sync state: %+v", lateState)
+	}
+
+	// 3. Upload chunks
+	chk, err := chunker.New(startResp.Chunker)
+	if err != nil {
+		t.Fatalf("chunker.New failed: %v", err)
+	}
+	entryA := uploadFileChunks(t, client, ts.URL, token, chk, "DCIM/wireless_a.bin", 1000, fileA)
+	entryB := uploadFileChunks(t, client, ts.URL, token, chk, "Documents/wireless_b.txt", 2000, fileB)
+
+	evChunks := waitForWirelessEvent(t, events, "chunks")
+	if evChunks.State != "syncing" || evChunks.ChunksUploaded < 1 || evChunks.BytesUploaded <= 0 {
+		t.Fatalf("unexpected chunks event: %+v", evChunks)
+	}
+
+	// 4. Record files
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/"+startResp.SessionID+"/files", token, map[string]any{
+		"files": []repo.FileEntry{entryA, entryB},
+	}, http.StatusOK, nil)
+
+	evFiles := waitForWirelessEvent(t, events, "files")
+	if evFiles.State != "syncing" || evFiles.FilesDone != 2 || evFiles.FilesTotal != 2 {
+		t.Fatalf("unexpected files event: %+v", evFiles)
+	}
+
+	// 5. Upload structured dataset
+	contactsPayload := []byte(`[{"id":"1","display_name":"Ada","phones":["+1234567890"],"emails":[]}]`)
+	doRawReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/"+startResp.SessionID+"/structured/contacts", token, "application/json", contactsPayload, http.StatusOK)
+
+	evStructured := waitForWirelessEvent(t, events, "structured")
+	if evStructured.State != "syncing" || evStructured.BytesUploaded < int64(len(fileA)+len(fileB)+len(contactsPayload)) {
+		t.Fatalf("unexpected structured event: %+v", evStructured)
+	}
+
+	// 6. Commit session
+	var snap repo.Snapshot
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/"+startResp.SessionID+"/commit", token, map[string]any{
+		"tags": []string{"wireless-test"},
+	}, http.StatusOK, &snap)
+
+	evCommit := waitForWirelessEvent(t, events, "committed")
+	if evCommit.State != "committed" || evCommit.SnapshotID != snap.ID || evCommit.SessionID != startResp.SessionID {
+		t.Fatalf("unexpected commit event: %+v", evCommit)
+	}
+	if evCommit.FilesDone != 2 || evCommit.FilesTotal != 2 || evCommit.ChunksUploaded < 1 {
+		t.Fatalf("unexpected final counters on commit event: %+v", evCommit)
+	}
+}

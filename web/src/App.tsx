@@ -46,6 +46,7 @@ import {
   type Snapshot,
   type StartRestoreReq,
   type VaultStatus,
+  type WirelessSyncState,
   UnauthorizedError,
 } from './lib/api';
 import { shortHash } from './lib/format';
@@ -80,6 +81,7 @@ export const App: React.FC = () => {
   const [adbDevices, setAdbDevices] = useState<ADBDevicesResponse | null>(null);
   const [adbBackup, setAdbBackup] = useState<ADBBackupState>(INITIAL_ADB_STATE);
   const [restoreState, setRestoreState] = useState<RestoreJobState>(INITIAL_RESTORE_STATE);
+  const [wirelessSync, setWirelessSync] = useState<WirelessSyncState | null>(null);
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('files');
   const [authNeeded, setAuthNeeded] = useState(false);
@@ -116,6 +118,7 @@ export const App: React.FC = () => {
         setAdbDevices(null);
         setAdbBackup(INITIAL_ADB_STATE);
         setRestoreState(INITIAL_RESTORE_STATE);
+        setWirelessSync(null);
         return;
       }
 
@@ -173,6 +176,16 @@ export const App: React.FC = () => {
             setSelectedSnapshotId(snap.id);
           }
         });
+      },
+      onWirelessSync: (next) => {
+        setWirelessSync(next.state === 'idle' ? null : next);
+        if (next.state === 'committed') {
+          void refreshAll().then(() => {
+            if (next.snapshot_id) {
+              setSelectedSnapshotId(next.snapshot_id);
+            }
+          });
+        }
       },
       onUnauthorized: () => {
         setAuthNeeded(true);
@@ -248,6 +261,7 @@ export const App: React.FC = () => {
       setAdbDevices(null);
       setAdbBackup(INITIAL_ADB_STATE);
       setRestoreState(INITIAL_RESTORE_STATE);
+      setWirelessSync(null);
       setHealth((prev) =>
         prev ? { ...prev, vault_state: next.state, repo_id: undefined, snapshots: 0, chunks: 0 } : prev,
       );
@@ -461,6 +475,7 @@ export const App: React.FC = () => {
                 latestSnapshot={snapshots[0] ?? null}
                 adbDevices={adbDevices}
                 adbBackup={adbBackup}
+                wirelessSync={wirelessSync}
                 onStartBackup={handleStartBackup}
                 onRefreshDevices={() => {
                   fetchADBDevices()

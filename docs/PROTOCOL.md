@@ -86,7 +86,7 @@
 | Method & Path | Purpose | Status |
 | :--- | :--- | :--- |
 | `GET /api/v1/health` | Server version, vault state, `can_shutdown`, cipher/chunker config | Implemented |
-| `GET /api/v1/events` | Server-Sent Events (SSE) stream for `adb_backup`, `restore_state`, `adb_devices`, and `snapshot_committed` | Implemented |
+| `GET /api/v1/events` | Server-Sent Events (SSE) stream for `adb_backup`, `restore_state`, `adb_devices`, `wireless_sync`, and `snapshot_committed` | Implemented |
 | `GET /api/v1/vault/status` & `inspect` | Desktop vault state, recent vaults, path inspection | Implemented |
 | `POST /api/v1/vault/{init,unlock,lock}` | Initialize, unlock, or lock the encrypted vault | Implemented |
 | `DELETE /api/v1/vault/recent` | Remove a path from the `recent_repos` list without deleting disk files | Implemented |
@@ -116,7 +116,24 @@
 ## 4. Protocol TODOs
 
 - [x] **mTLS & QR Pairing**: Implemented ephemeral pairing token exchange (`POST /api/v1/pair/{start,exchange}`), CA fingerprint pinning, and X.509 client certificate issuance/revocation.
-- [x] **WebSocket / SSE Progress Stream**: `GET /api/v1/events` streams live `adb_backup`, `restore_state`, `adb_devices`, and `snapshot_committed` events.
+- [x] **WebSocket / SSE Progress Stream**: `GET /api/v1/events` streams live `adb_backup`, `restore_state`, `adb_devices`, `wireless_sync`, and `snapshot_committed` events.
+  - **`wireless_sync` Event Schema**: Broadcast whenever a companion / protocol-v1 backup session starts, diffs a manifest, uploads chunks/files/structured datasets, or commits:
+    ```json
+    {
+      "state": "syncing",
+      "session_id": "<24-char-hex>",
+      "device_id": "pixel-9-pro",
+      "device_model": "Pixel 9 Pro",
+      "phase": "chunks",
+      "files_total": 42,
+      "files_done": 18,
+      "chunks_uploaded": 64,
+      "bytes_uploaded": 50331648,
+      "snapshot_id": "<snapshot-id-on-commit>",
+      "updated_at": "2026-11-22T00:20:00Z"
+    }
+    ```
+    `state` is `"idle"`, `"syncing"`, or `"committed"`; `phase` progresses through `"start"`, `"manifest"`, `"chunks"`, `"files"`, `"structured"`, and `"committed"`. Phase transitions, file completion, structured uploads, and commits emit immediately; repeated chunk/file uploads are throttled to `250ms` to avoid flooding SSE consumers. Late-joining SSE clients immediately receive the active `wireless_sync` payload if a session is currently `"syncing"`.
 - [x] **Server-Triggered Companion Sync**: `POST /api/v1/adb/sync-companion` (and `include_companion` on ADB backup) configures `adb reverse` and launches `ACTION_SYNC_NOW`.
 - [x] **Companion Personal Data Restore Flow**: `POST /api/v1/adb/restore-companion` triggers `ACTION_RESTORE_PERSONAL` with `snapshot_id`, `kinds`, and optional per-dataset `record_ids` (registered as a short-lived `filter_id`); Companion fetches `GET /api/v1/snapshots` and `GET /api/v1/snapshots/{id}/structured/{kind}[?filter_id=...]` over `adb reverse` or mTLS and writes deduplicated Contacts, Call Logs, Calendar Events, and SMS (`RoleManager.ROLE_SMS` temporary default app flow) back into Android ContentProviders.
 - [x] **Selective & Full-Snapshot Restore + ZIP Stream**: `POST /api/v1/snapshots/{id}/{restore,zip}` and `GET/POST /api/v1/restore/{status,cancel}` support loopback-confined local extraction and `/sdcard`-confined `adb push` recovery with `skip`/`overwrite` conflict handling and backup/GC concurrency locks (`409`).

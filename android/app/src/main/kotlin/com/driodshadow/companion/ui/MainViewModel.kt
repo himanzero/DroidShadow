@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Environment
 import android.provider.CalendarContract
 import android.provider.CallLog
 import android.provider.ContactsContract
@@ -15,6 +16,8 @@ import androidx.lifecycle.viewModelScope
 import com.driodshadow.companion.R
 import com.driodshadow.companion.data.ContentExtractor
 import com.driodshadow.companion.data.ContentRestorer
+import com.driodshadow.companion.data.FileBackupScanner
+import com.driodshadow.companion.data.FileBackupUploader
 import com.driodshadow.companion.model.CalendarEventRecord
 import com.driodshadow.companion.model.CallLogRecord
 import com.driodshadow.companion.model.ContactRecord
@@ -59,7 +62,13 @@ sealed interface ConnectionBanner {
 
 sealed interface SyncResult {
     data object None : SyncResult
-    data class Success(val snapshotId: String, val datasetsCount: Int) : SyncResult
+    data class Success(
+        val snapshotId: String,
+        val datasetsCount: Int,
+        val filesUploaded: Int = 0,
+        val filesUnchanged: Int = 0,
+        val fileBackupIncluded: Boolean = false,
+    ) : SyncResult
     data class Failure(val message: String) : SyncResult
 }
 
@@ -69,6 +78,9 @@ data class MainUiState(
     val checkingHealth: Boolean = false,
     val connectionBanner: ConnectionBanner = ConnectionBanner.Idle,
     val categories: List<CategoryState> = emptyList(),
+    val fileBackupEnabled: Boolean = false,
+    val storagePermissionGranted: Boolean = false,
+    val selectedBackupDirs: Set<String> = FileBackupScanner.DEFAULT_DIRECTORIES.toSet(),
     val syncing: Boolean = false,
     val progressText: String = "",
     val syncResult: SyncResult = SyncResult.None,
@@ -117,6 +129,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun buildInitialState(): MainUiState {
+        val ctx = getApplication<Application>()
         val mtls = mtlsStore.state()
         return MainUiState(
             serverUrl = prefs.getString("server_url", "http://127.0.0.1:8765") ?: "http://127.0.0.1:8765",
@@ -143,6 +156,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     enabled = prefs.getBoolean("cat_enabled_calendar", true),
                 ),
             ),
+            fileBackupEnabled = FileBackupUploader.isFileBackupEnabled(prefs),
+            storagePermissionGranted = FileBackupUploader.hasStoragePermission(ctx),
+            selectedBackupDirs = FileBackupUploader.getSelectedDirs(prefs),
             mtlsPaired = mtls.paired,
             mtlsDeviceId = mtls.deviceId,
             mtlsCaFingerprint = mtls.caFingerprint,
@@ -300,12 +316,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val granted = ContextCompat.checkSelfPermission(ctx, cat.permission) == PackageManager.PERMISSION_GRANTED
             cat.copy(granted = granted)
         }
-        _uiState.update { it.copy(categories = refreshed) }
+        val storageGranted = FileBackupUploader.hasStoragePermission(ctx)
+        _uiState.update { it.copy(categories = refreshed, storagePermissionGranted = storageGranted) }
         refreshPermissionsAndCounts()
 
         val state = _uiState.value
-        if (!state.syncing && state.categories.any { it.granted && it.enabled }) {
+        val hasCategories = state.categories.any { it.granted && it.enabled }
+        val hasFiles = state.fileBackupEnabled && storageGranted && state.selectedBackupDirs.isNotEmpty()
+        if (!state.syncing && (hasCategories || hasFiles)) {
             syncSelected {}
+        }
+    }
+
+    fun toggleFileBackup(enabled: Boolean) {
+        FileBackupUploader.setFileBackupEnabled(prefs, enabled)
+        _uiState.update { it.copy(fileBackupEnabled = enabled) }
+    }
+
+    fun toggleBackupDir(dir: String) {
+        _uiState.update { state ->
+            val next = if (dir in state.selectedBackupDirs) {
+                state.selectedBackupDirs - dir
+            } else {
+                state.selectedBackupDirs + dir
+            }
+            FileBackupUploader.setSelectedDirs(prefs, next)
+            state.copy(selectedBackupDirs = next)
         }
     }
 
@@ -345,9 +381,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 cat.copy(granted = granted, count = count)
             }
+            val storageGranted = FileBackupUploader.hasStoragePermission(ctx)
             _uiState.update {
                 it.copy(
                     categories = updated,
+                    storagePermissionGranted = storageGranted,
                     lastBgSyncSummary = formatBgSummary(),
                 )
             }
@@ -377,16 +415,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val ctx = getApplication<Application>()
         val state = _uiState.value
         val selected = state.categories.filter { it.granted && it.enabled }
-        if (selected.isEmpty()) {
+        val storageGranted = FileBackupUploader.hasStoragePermission(ctx)
+        val orderedDirs = FileBackupScanner.DEFAULT_DIRECTORIES.filter { it in state.selectedBackupDirs }
+        val doFileBackup = state.fileBackupEnabled && storageGranted && orderedDirs.isNotEmpty()
+
+        if (selected.isEmpty() && !doFileBackup) {
             _uiState.update {
-                it.copy(syncResult = SyncResult.Failure(ctx.getString(R.string.sync_err_no_category)))
+                it.copy(
+                    storagePermissionGranted = storageGranted,
+                    syncResult = SyncResult.Failure(ctx.getString(R.string.sync_err_no_category)),
+                )
             }
             return
         }
 
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.update {
-                it.copy(syncing = true, syncResult = SyncResult.None, progressText = "")
+                it.copy(
+                    syncing = true,
+                    storagePermissionGranted = storageGranted,
+                    syncResult = SyncResult.None,
+                    progressText = "",
+                )
             }
 
             try {
@@ -401,6 +451,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         deviceId = devId,
                         deviceModel = profile.marketName,
                         androidVersion = profile.androidVersion,
+                        lastSnapshotId = "latest",
                     ),
                     mtlsStore = mtlsStore,
                 )
@@ -462,14 +513,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     uploadedCount++
                 }
 
+                var fileResult: FileBackupUploader.FileSyncResult? = null
+                if (doFileBackup) {
+                    _uiState.update {
+                        it.copy(progressText = ctx.getString(R.string.sync_progress_scanning_files))
+                    }
+                    fileResult = FileBackupUploader.syncFiles(
+                        baseUrl = state.serverUrl,
+                        token = state.token,
+                        sessionId = session.sessionId,
+                        mtlsStore = mtlsStore,
+                        rootDir = Environment.getExternalStorageDirectory(),
+                        selectedDirs = orderedDirs,
+                        chunkerConfig = session.chunker,
+                    ) { progress ->
+                        if (progress.filesTotal > 0) {
+                            _uiState.update {
+                                it.copy(
+                                    progressText = ctx.getString(
+                                        R.string.sync_progress_files,
+                                        progress.filesDone,
+                                        progress.filesTotal,
+                                        progress.chunksUploaded,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+
                 _uiState.update {
                     it.copy(progressText = ctx.getString(R.string.sync_progress_committing))
+                }
+                val tags = buildList {
+                    add("android-companion")
+                    if (selected.isNotEmpty()) add("personal-data")
+                    if (doFileBackup) add("files")
                 }
                 val snap = DriodShadowClient.commitSession(
                     baseUrl = state.serverUrl,
                     token = state.token,
                     sessionId = session.sessionId,
-                    tags = listOf("android-companion", "personal-data"),
+                    tags = tags,
                     mtlsStore = mtlsStore,
                 )
 
@@ -477,7 +562,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         syncing = false,
                         progressText = "",
-                        syncResult = SyncResult.Success(snap.id, uploadedCount),
+                        syncResult = SyncResult.Success(
+                            snapshotId = snap.id,
+                            datasetsCount = uploadedCount,
+                            filesUploaded = fileResult?.uploadedFiles ?: 0,
+                            filesUnchanged = fileResult?.unchangedFiles ?: 0,
+                            fileBackupIncluded = doFileBackup,
+                        ),
                     )
                 }
                 refreshPermissionsAndCounts()

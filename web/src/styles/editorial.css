@@ -653,6 +653,62 @@ body {
   color: var(--fg-muted);
 }
 
+.vault-wireless-progress {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-subtle, rgba(127, 127, 127, 0.06));
+  border: 1px solid var(--hairline);
+}
+
+.vault-wireless-progress-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.vault-wireless-progress-left {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.vault-wireless-progress-title {
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.vault-wireless-progress-phase {
+  color: var(--fg-muted);
+}
+
+.vault-wireless-progress-stats {
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.vault-wireless-done {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  color: var(--fg);
+  background: var(--surface-subtle, rgba(127, 127, 127, 0.06));
+  border: 1px solid var(--hairline);
+}
+
 .usb-progress-track {
   width: 100%;
   height: 5px;
@@ -879,6 +935,8 @@ body {
 /* Table */
 .file-table-wrap {
   overflow-x: auto;
+  overflow-y: auto;
+  max-height: 60vh;
   border: 1px solid var(--hairline);
   border-radius: 12px;
   background: var(--surface-elevated);
@@ -891,6 +949,10 @@ body {
 }
 
 .file-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface-elevated);
   text-align: left;
   padding: 11px 14px;
   font-size: 11px;

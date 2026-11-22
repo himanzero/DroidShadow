@@ -1,9 +1,18 @@
 package com.driodshadow.companion.net
 
+import com.driodshadow.companion.model.ChunkPutResp
+import com.driodshadow.companion.model.ChunksExistsReq
+import com.driodshadow.companion.model.ChunksExistsResp
 import com.driodshadow.companion.model.CommitReq
+import com.driodshadow.companion.model.FileEntryReq
 import com.driodshadow.companion.model.HealthResp
+import com.driodshadow.companion.model.ManifestItem
+import com.driodshadow.companion.model.ManifestReq
+import com.driodshadow.companion.model.ManifestResp
 import com.driodshadow.companion.model.PairExchangeReq
 import com.driodshadow.companion.model.PairExchangeResp
+import com.driodshadow.companion.model.SessionFilesReq
+import com.driodshadow.companion.model.SessionFilesResp
 import com.driodshadow.companion.model.SnapshotResp
 import com.driodshadow.companion.model.SnapshotSummary
 import com.driodshadow.companion.model.SnapshotsListResp
@@ -79,6 +88,93 @@ object DriodShadowClient {
             hostnameVerifier = mtls?.hostnameVerifier,
         )
         return json.decodeFromString(StartSessionResp.serializer(), raw)
+    }
+
+    fun sendManifest(
+        baseUrl: String,
+        token: String,
+        sessionId: String,
+        files: List<ManifestItem>,
+        mtlsStore: MTLSStore? = null,
+    ): ManifestResp {
+        val mtls = mtlsConfigIfNeeded(baseUrl, mtlsStore)
+        val payload = json.encodeToString(ManifestReq.serializer(), ManifestReq(files = files))
+        val raw = request(
+            method = "POST",
+            url = "${normalizeBase(baseUrl)}/api/v1/sessions/$sessionId/manifest",
+            token = token,
+            bodyBytes = payload.toByteArray(StandardCharsets.UTF_8),
+            contentType = "application/json",
+            sslSocketFactory = mtls?.sslSocketFactory,
+            hostnameVerifier = mtls?.hostnameVerifier,
+        )
+        return json.decodeFromString(ManifestResp.serializer(), raw)
+    }
+
+    fun checkChunksExist(
+        baseUrl: String,
+        token: String,
+        hashes: List<String>,
+        mtlsStore: MTLSStore? = null,
+    ): ChunksExistsResp {
+        val mtls = mtlsConfigIfNeeded(baseUrl, mtlsStore)
+        val payload = json.encodeToString(ChunksExistsReq.serializer(), ChunksExistsReq(hashes = hashes))
+        val raw = request(
+            method = "POST",
+            url = "${normalizeBase(baseUrl)}/api/v1/chunks/exists",
+            token = token,
+            bodyBytes = payload.toByteArray(StandardCharsets.UTF_8),
+            contentType = "application/json",
+            sslSocketFactory = mtls?.sslSocketFactory,
+            hostnameVerifier = mtls?.hostnameVerifier,
+        )
+        return json.decodeFromString(ChunksExistsResp.serializer(), raw)
+    }
+
+    fun uploadChunk(
+        baseUrl: String,
+        token: String,
+        hash: String,
+        bytes: ByteArray,
+        mtlsStore: MTLSStore? = null,
+        offset: Int = 0,
+        length: Int = bytes.size - offset,
+    ): ChunkPutResp {
+        val mtls = mtlsConfigIfNeeded(baseUrl, mtlsStore)
+        val normalizedHash = hash.trim().lowercase()
+        val raw = request(
+            method = "PUT",
+            url = "${normalizeBase(baseUrl)}/api/v1/chunks/$normalizedHash",
+            token = token,
+            bodyBytes = bytes,
+            bodyOffset = offset,
+            bodyLength = length,
+            contentType = "application/octet-stream",
+            sslSocketFactory = mtls?.sslSocketFactory,
+            hostnameVerifier = mtls?.hostnameVerifier,
+        )
+        return json.decodeFromString(ChunkPutResp.serializer(), raw)
+    }
+
+    fun registerSessionFiles(
+        baseUrl: String,
+        token: String,
+        sessionId: String,
+        files: List<FileEntryReq>,
+        mtlsStore: MTLSStore? = null,
+    ): SessionFilesResp {
+        val mtls = mtlsConfigIfNeeded(baseUrl, mtlsStore)
+        val payload = json.encodeToString(SessionFilesReq.serializer(), SessionFilesReq(files = files))
+        val raw = request(
+            method = "POST",
+            url = "${normalizeBase(baseUrl)}/api/v1/sessions/$sessionId/files",
+            token = token,
+            bodyBytes = payload.toByteArray(StandardCharsets.UTF_8),
+            contentType = "application/json",
+            sslSocketFactory = mtls?.sslSocketFactory,
+            hostnameVerifier = mtls?.hostnameVerifier,
+        )
+        return json.decodeFromString(SessionFilesResp.serializer(), raw)
     }
 
     fun uploadStructured(
@@ -183,6 +279,8 @@ object DriodShadowClient {
         contentType: String?,
         sslSocketFactory: SSLSocketFactory? = null,
         hostnameVerifier: HostnameVerifier? = null,
+        bodyOffset: Int = 0,
+        bodyLength: Int = bodyBytes?.size ?: 0,
     ): String {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             if (this is HttpsURLConnection) {
@@ -195,7 +293,7 @@ object DriodShadowClient {
             }
             requestMethod = method
             connectTimeout = 8000
-            readTimeout = 30000
+            readTimeout = 60000
             if (token.isNotBlank()) {
                 setRequestProperty("Authorization", "Bearer ${token.trim()}")
             }
@@ -204,14 +302,14 @@ object DriodShadowClient {
             }
             if (bodyBytes != null) {
                 doOutput = true
-                setFixedLengthStreamingMode(bodyBytes.size)
+                setFixedLengthStreamingMode(bodyLength)
             }
         }
 
         try {
             if (bodyBytes != null) {
                 conn.outputStream.use { out ->
-                    out.write(bodyBytes)
+                    out.write(bodyBytes, bodyOffset, bodyLength)
                 }
             }
             val code = conn.responseCode

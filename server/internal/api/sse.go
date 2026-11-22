@@ -7,7 +7,26 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"driodshadow/server/internal/repo"
 )
+
+const wirelessSyncThrottle = 250 * time.Millisecond
+
+// WirelessSyncState tracks live progress of an active companion / protocol-v1 backup session.
+type WirelessSyncState struct {
+	State          string    `json:"state"`
+	SessionID      string    `json:"session_id,omitempty"`
+	DeviceID       string    `json:"device_id,omitempty"`
+	DeviceModel    string    `json:"device_model,omitempty"`
+	Phase          string    `json:"phase,omitempty"`
+	FilesTotal     int       `json:"files_total"`
+	FilesDone      int       `json:"files_done"`
+	ChunksUploaded int       `json:"chunks_uploaded"`
+	BytesUploaded  int64     `json:"bytes_uploaded"`
+	SnapshotID     string    `json:"snapshot_id,omitempty"`
+	UpdatedAt      time.Time `json:"updated_at,omitempty"`
+}
 
 type sseEvent struct {
 	Name string
@@ -93,6 +112,152 @@ func (s *Server) publishEvent(name string, payload any) {
 	}
 }
 
+func (s *Server) resetWirelessState() {
+	s.wirelessMu.Lock()
+	s.wirelessState = WirelessSyncState{State: "idle"}
+	s.wirelessLastEmit = time.Time{}
+	cp := s.wirelessState
+	s.wirelessMu.Unlock()
+	s.publishEvent("wireless_sync", cp)
+}
+
+func (s *Server) emitWirelessStart(sess *Session) {
+	now := time.Now().UTC()
+	s.wirelessMu.Lock()
+	s.wirelessState = WirelessSyncState{
+		State:       "syncing",
+		SessionID:   sess.ID,
+		DeviceID:    sess.DeviceID,
+		DeviceModel: sess.DeviceModel,
+		Phase:       "start",
+		UpdatedAt:   now,
+	}
+	s.wirelessLastEmit = now
+	cp := s.wirelessState
+	s.wirelessMu.Unlock()
+	s.publishEvent("wireless_sync", cp)
+}
+
+func (s *Server) emitWirelessManifest(sess *Session, needUpload int) {
+	now := time.Now().UTC()
+	s.wirelessMu.Lock()
+	if s.wirelessState.SessionID != sess.ID {
+		s.wirelessState = WirelessSyncState{
+			State:       "syncing",
+			SessionID:   sess.ID,
+			DeviceID:    sess.DeviceID,
+			DeviceModel: sess.DeviceModel,
+		}
+	}
+	s.wirelessState.State = "syncing"
+	s.wirelessState.Phase = "manifest"
+	s.wirelessState.FilesTotal += needUpload
+	s.wirelessState.UpdatedAt = now
+	s.wirelessLastEmit = now
+	cp := s.wirelessState
+	s.wirelessMu.Unlock()
+	s.publishEvent("wireless_sync", cp)
+}
+
+func (s *Server) emitWirelessChunk(rawBytes int) {
+	now := time.Now().UTC()
+	s.wirelessMu.Lock()
+	if s.wirelessState.State != "syncing" {
+		s.wirelessMu.Unlock()
+		return
+	}
+	phaseChanged := s.wirelessState.Phase != "chunks"
+	s.wirelessState.Phase = "chunks"
+	s.wirelessState.ChunksUploaded++
+	s.wirelessState.BytesUploaded += int64(rawBytes)
+	s.wirelessState.UpdatedAt = now
+	shouldEmit := phaseChanged || now.Sub(s.wirelessLastEmit) >= wirelessSyncThrottle
+	var cp WirelessSyncState
+	if shouldEmit {
+		s.wirelessLastEmit = now
+		cp = s.wirelessState
+	}
+	s.wirelessMu.Unlock()
+	if shouldEmit {
+		s.publishEvent("wireless_sync", cp)
+	}
+}
+
+func (s *Server) emitWirelessFiles(sess *Session, filesDone int) {
+	now := time.Now().UTC()
+	s.wirelessMu.Lock()
+	if s.wirelessState.SessionID != sess.ID {
+		s.wirelessState = WirelessSyncState{
+			State:       "syncing",
+			SessionID:   sess.ID,
+			DeviceID:    sess.DeviceID,
+			DeviceModel: sess.DeviceModel,
+		}
+	}
+	phaseChanged := s.wirelessState.Phase != "files"
+	s.wirelessState.State = "syncing"
+	s.wirelessState.Phase = "files"
+	s.wirelessState.FilesDone = filesDone
+	if filesDone > s.wirelessState.FilesTotal {
+		s.wirelessState.FilesTotal = filesDone
+	}
+	s.wirelessState.UpdatedAt = now
+	completed := s.wirelessState.FilesTotal > 0 && filesDone >= s.wirelessState.FilesTotal
+	shouldEmit := phaseChanged || completed || now.Sub(s.wirelessLastEmit) >= wirelessSyncThrottle
+	var cp WirelessSyncState
+	if shouldEmit {
+		s.wirelessLastEmit = now
+		cp = s.wirelessState
+	}
+	s.wirelessMu.Unlock()
+	if shouldEmit {
+		s.publishEvent("wireless_sync", cp)
+	}
+}
+
+func (s *Server) emitWirelessStructured(sess *Session, totalBytes int64) {
+	now := time.Now().UTC()
+	s.wirelessMu.Lock()
+	if s.wirelessState.SessionID != sess.ID {
+		s.wirelessState = WirelessSyncState{
+			State:       "syncing",
+			SessionID:   sess.ID,
+			DeviceID:    sess.DeviceID,
+			DeviceModel: sess.DeviceModel,
+		}
+	}
+	s.wirelessState.State = "syncing"
+	s.wirelessState.Phase = "structured"
+	s.wirelessState.BytesUploaded += totalBytes
+	s.wirelessState.UpdatedAt = now
+	s.wirelessLastEmit = now
+	cp := s.wirelessState
+	s.wirelessMu.Unlock()
+	s.publishEvent("wireless_sync", cp)
+}
+
+func (s *Server) emitWirelessCommit(sess *Session, snap *repo.Snapshot) {
+	now := time.Now().UTC()
+	s.wirelessMu.Lock()
+	if s.wirelessState.SessionID != sess.ID {
+		s.wirelessState = WirelessSyncState{
+			SessionID:   sess.ID,
+			DeviceID:    sess.DeviceID,
+			DeviceModel: sess.DeviceModel,
+		}
+	}
+	s.wirelessState.State = "committed"
+	s.wirelessState.Phase = "committed"
+	if snap != nil {
+		s.wirelessState.SnapshotID = snap.ID
+	}
+	s.wirelessState.UpdatedAt = now
+	s.wirelessLastEmit = now
+	cp := s.wirelessState
+	s.wirelessMu.Unlock()
+	s.publishEvent("wireless_sync", cp)
+}
+
 func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -123,6 +288,14 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 	}
 	if raw, err := json.Marshal(s.currentADBDevicesPayload(r.Context())); err == nil {
 		_, _ = fmt.Fprintf(w, "event: adb_devices\ndata: %s\n\n", raw)
+	}
+	s.wirelessMu.Lock()
+	initialWireless := s.wirelessState
+	s.wirelessMu.Unlock()
+	if initialWireless.State == "syncing" {
+		if raw, err := json.Marshal(initialWireless); err == nil {
+			_, _ = fmt.Fprintf(w, "event: wireless_sync\ndata: %s\n\n", raw)
+		}
 	}
 	flusher.Flush()
 

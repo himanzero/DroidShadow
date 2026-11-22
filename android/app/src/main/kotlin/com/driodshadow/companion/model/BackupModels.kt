@@ -79,9 +79,76 @@ data class StartSessionReq(
 )
 
 @Serializable
+data class ChunkerConfig(
+    @SerialName("min_size") val minSize: Int = 512 * 1024,
+    @SerialName("avg_size") val avgSize: Int = 1024 * 1024,
+    @SerialName("max_size") val maxSize: Int = 4 * 1024 * 1024,
+)
+
+@Serializable
 data class StartSessionResp(
     @SerialName("session_id") val sessionId: String,
     @SerialName("repo_id") val repoId: String = "",
+    @SerialName("baseline_id") val baselineId: String = "",
+    val chunker: ChunkerConfig = ChunkerConfig(),
+    @SerialName("hash_algorithm") val hashAlgorithm: String = "blake3",
+)
+
+@Serializable
+data class ManifestItem(
+    val path: String,
+    val size: Long,
+    @SerialName("mtime_ns") val mtimeNs: Long,
+    val mode: String = "0644",
+)
+
+@Serializable
+data class ManifestReq(
+    val files: List<ManifestItem>,
+)
+
+@Serializable
+data class ManifestResp(
+    val unchanged: List<String> = emptyList(),
+    @SerialName("need_upload") val needUpload: List<String> = emptyList(),
+)
+
+@Serializable
+data class ChunksExistsReq(
+    val hashes: List<String>,
+)
+
+@Serializable
+data class ChunksExistsResp(
+    val missing: List<String> = emptyList(),
+)
+
+@Serializable
+data class ChunkPutResp(
+    val hash: String = "",
+    val stored: Boolean = false,
+    @SerialName("stored_size") val storedSize: Long = 0,
+    @SerialName("raw_size") val rawSize: Long = 0,
+)
+
+@Serializable
+data class FileEntryReq(
+    val path: String,
+    val size: Long,
+    @SerialName("mtime_ns") val mtimeNs: Long,
+    val mode: String = "0644",
+    val chunks: List<String>,
+    @SerialName("content_hash") val contentHash: String,
+)
+
+@Serializable
+data class SessionFilesReq(
+    val files: List<FileEntryReq>,
+)
+
+@Serializable
+data class SessionFilesResp(
+    val recorded: Int = 0,
 )
 
 @Serializable

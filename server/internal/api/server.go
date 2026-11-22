@@ -98,6 +98,10 @@ type Server struct {
 	hub     *sseHub
 	sseStop chan struct{}
 	sseWG   sync.WaitGroup
+
+	wirelessMu       sync.Mutex
+	wirelessState    WirelessSyncState
+	wirelessLastEmit time.Time
 }
 
 type restoreFilterEntry struct {
@@ -117,10 +121,11 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 	s := &Server{
 		sessions:     NewSessionManager(),
 		authToken:    authToken,
-		adbState:     ADBBackupState{State: "idle"},
-		restoreState: RestoreJobState{State: "idle"},
-		hub:          newSSEHub(),
-		sseStop:      make(chan struct{}),
+		adbState:      ADBBackupState{State: "idle"},
+		restoreState:  RestoreJobState{State: "idle"},
+		wirelessState: WirelessSyncState{State: "idle"},
+		hub:           newSSEHub(),
+		sseStop:       make(chan struct{}),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -408,6 +413,7 @@ func (s *Server) handleVaultInit(w http.ResponseWriter, r *http.Request) {
 	}
 	s.resetADBState()
 	s.resetRestoreState()
+	s.resetWirelessState()
 	writeJSON(w, http.StatusOK, st)
 }
 
@@ -444,6 +450,7 @@ func (s *Server) handleVaultUnlock(w http.ResponseWriter, r *http.Request) {
 	}
 	s.resetADBState()
 	s.resetRestoreState()
+	s.resetWirelessState()
 	writeJSON(w, http.StatusOK, st)
 }
 
@@ -463,6 +470,7 @@ func (s *Server) handleVaultLock(w http.ResponseWriter, r *http.Request) {
 	}
 	s.resetADBState()
 	s.resetRestoreState()
+	s.resetWirelessState()
 	writeJSON(w, http.StatusOK, st)
 }
 
@@ -549,6 +557,8 @@ func (s *Server) handleSessionStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.emitWirelessStart(sess)
+
 	writeJSON(w, http.StatusOK, startSessionResp{
 		SessionID:     sess.ID,
 		RepoID:        active.RepoID(),
@@ -598,8 +608,8 @@ func (s *Server) handleSessionManifest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sess.mu.Lock()
-	defer sess.mu.Unlock()
 	if sess.Committed {
+		sess.mu.Unlock()
 		writeError(w, http.StatusConflict, "session already committed")
 		return
 	}
@@ -619,6 +629,9 @@ func (s *Server) handleSessionManifest(w http.ResponseWriter, r *http.Request) {
 			needUpload = append(needUpload, f.Path)
 		}
 	}
+	sess.mu.Unlock()
+
+	s.emitWirelessManifest(sess, len(needUpload))
 
 	writeJSON(w, http.StatusOK, manifestResp{
 		Unchanged:  unchanged,
@@ -688,6 +701,8 @@ func (s *Server) handleChunkPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.emitWirelessChunk(len(body))
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"hash":        hash,
 		"stored":      stored,
@@ -749,8 +764,8 @@ func (s *Server) handleSessionFiles(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sess.mu.Lock()
-	defer sess.mu.Unlock()
 	if sess.Committed {
+		sess.mu.Unlock()
 		writeError(w, http.StatusConflict, "session already committed")
 		return
 	}
@@ -759,6 +774,10 @@ func (s *Server) handleSessionFiles(w http.ResponseWriter, r *http.Request) {
 		delete(sess.Unchanged, f.Path)
 		sess.Files[f.Path] = f
 	}
+	filesDone := len(sess.Files) - len(sess.Unchanged)
+	sess.mu.Unlock()
+
+	s.emitWirelessFiles(sess, filesDone)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"recorded": len(cleaned),
@@ -811,6 +830,8 @@ func (s *Server) handleStructuredPut(w http.ResponseWriter, r *http.Request) {
 	sess.Structured[kind] = ref
 	sess.mu.Unlock()
 
+	s.emitWirelessStructured(sess, res.TotalBytes)
+
 	writeJSON(w, http.StatusOK, ref)
 }
 
@@ -846,6 +867,7 @@ func (s *Server) handleSessionCommit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.emitWirelessCommit(sess, snap)
 	s.publishEvent("snapshot_committed", snap)
 	writeJSON(w, http.StatusOK, snap)
 }

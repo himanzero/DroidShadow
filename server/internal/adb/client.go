@@ -379,22 +379,20 @@ func (c *Client) ScanRemoteFiles(ctx context.Context, serial, remoteRoot string,
 		scanTarget = "/."
 	}
 
-	cmdStr := fmt.Sprintf("find %s -type f -exec stat -c '%%s %%Y %%a %%n' {} +", ShellQuote(scanTarget))
+	cmdStr := fmt.Sprintf("find %s -type f -print0 | xargs -0 -n 100 stat -c '%%s %%Y %%a %%n'", ShellQuote(scanTarget))
 	stdout, stderr, err := c.runner.Run(ctx, "-s", serial, "shell", cmdStr)
 	if err != nil && len(bytes.TrimSpace(stdout)) == 0 {
 		return nil, nil, fmt.Errorf("adb scan %s: %w (stderr: %s)", cleanRoot, err, strings.TrimSpace(string(stderr)))
 	}
 
 	var warnings []string
-	if err != nil {
-		for _, wLine := range strings.Split(string(stderr), "\n") {
-			if trimmed := strings.TrimSpace(strings.TrimRight(wLine, "\r")); trimmed != "" {
-				warnings = append(warnings, trimmed)
-			}
+	for _, wLine := range strings.Split(string(stderr), "\n") {
+		if trimmed := strings.TrimSpace(strings.TrimRight(wLine, "\r")); trimmed != "" {
+			warnings = append(warnings, trimmed)
 		}
-		if len(warnings) == 0 {
-			warnings = append(warnings, fmt.Sprintf("partial scan warning (%v)", err))
-		}
+	}
+	if err != nil && len(warnings) == 0 {
+		warnings = append(warnings, fmt.Sprintf("partial scan warning (%v)", err))
 	}
 
 	prefix := cleanRoot + "/"

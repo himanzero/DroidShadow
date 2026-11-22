@@ -75,6 +75,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   const [currentDir, setCurrentDir] = useState('');
   const [search, setSearch] = useState('');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
+  const [visibleLimit, setVisibleLimit] = useState(200);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
   const [restoreModalOpen, setRestoreModalOpen] = useState(false);
   const [restoreTargetPaths, setRestoreTargetPaths] = useState<string[]>([]);
@@ -99,6 +100,11 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
     setActionError(null);
     setPreviewEntry(null);
   }, [snapshot?.id]);
+
+  // Reset lazy-render window when directory, snapshot, search, or filter changes.
+  useEffect(() => {
+    setVisibleLimit(200);
+  }, [snapshot?.id, currentDir, search, filterMode]);
 
   // Control native top-layer <dialog> and load decrypted inline content.
   useEffect(() => {
@@ -277,6 +283,29 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   const visibleKeys = useMemo(
     () => [...folders.map((f) => f.fullPath), ...files.map((f) => f.path)],
     [folders, files],
+  );
+
+  const totalEntryCount = folders.length + files.length;
+  const renderedFolders = useMemo(
+    () => folders.slice(0, visibleLimit),
+    [folders, visibleLimit],
+  );
+  const renderedFiles = useMemo(() => {
+    const remaining = Math.max(0, visibleLimit - renderedFolders.length);
+    return files.slice(0, remaining);
+  }, [files, visibleLimit, renderedFolders.length]);
+
+  const handleTableScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      if (visibleLimit >= totalEntryCount) {
+        return;
+      }
+      const el = e.currentTarget;
+      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 240) {
+        setVisibleLimit((prev) => Math.min(prev + 200, totalEntryCount));
+      }
+    },
+    [visibleLimit, totalEntryCount],
   );
 
   const selectedVisibleCount = useMemo(
@@ -493,7 +522,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
           {t('files.emptyDir')}
         </p>
       ) : (
-        <div className="file-table-wrap">
+        <div className="file-table-wrap" onScroll={handleTableScroll}>
           <table className="file-table">
             <thead>
               <tr>
@@ -514,7 +543,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
               </tr>
             </thead>
             <tbody>
-              {folders.map((folder) => {
+              {renderedFolders.map((folder) => {
                 const checked = selectedPaths.has(folder.fullPath);
                 return (
                   <tr key={`dir:${folder.fullPath}`}>
@@ -568,7 +597,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
                   </tr>
                 );
               })}
-              {files.map((entry) => {
+              {renderedFiles.map((entry) => {
                 const kind = classifyFileKind(entry.path);
                 const displayName = isFlatFilter
                   ? entry.path
