@@ -403,5 +403,13 @@
   "excludes.clearAll": "清空全部",
   "excludes.done": "完成",
   "stage.wirelessStopBtn": "停止",
-  "stage.wirelessDismissBtn": "關閉"
+  "stage.wirelessDismissBtn": "關閉",
+  "excludes.regexWarn": "呢度使用 Glob 萬用字元而唔係正規表示式（例如用 *.tmp 代替 .*\\.tmp$）。",
+  "excludes.syntaxShow": "萬用字元語法說明 ▾",
+  "excludes.syntaxHide": "萬用字元語法說明 ▴",
+  "excludes.syntaxDir": "排除指定目錄同埋入面所有檔案",
+  "excludes.syntaxStar": "* 匹配任意多個字元（唔包 /）",
+  "excludes.syntaxBracket": "[...] 匹配括號入面任意單個字元",
+  "excludes.syntaxQuestion": "? 匹配單個字元",
+  "excludes.syntaxNote": "提示：只支援 Glob 萬用字元，唔支援正規表示式（^、$、.* 會按字面處理）。"
 }

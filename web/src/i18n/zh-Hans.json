@@ -403,5 +403,13 @@
   "excludes.clearAll": "清空全部",
   "excludes.done": "完成",
   "stage.wirelessStopBtn": "停止",
-  "stage.wirelessDismissBtn": "关闭"
+  "stage.wirelessDismissBtn": "关闭",
+  "excludes.regexWarn": "此处使用 Glob 通配符而非正则表达式（例如请用 *.tmp 代替 .*\\.tmp$）。",
+  "excludes.syntaxShow": "通配符语法说明 ▾",
+  "excludes.syntaxHide": "通配符语法说明 ▴",
+  "excludes.syntaxDir": "排除指定目录及其下所有文件",
+  "excludes.syntaxStar": "* 匹配任意多个字符（不含 /）",
+  "excludes.syntaxBracket": "[...] 匹配括号内任意单个字符（如同时匹配 Cache / cache）",
+  "excludes.syntaxQuestion": "? 匹配单个字符",
+  "excludes.syntaxNote": "提示：仅支持 Glob 通配符，不支持正则表达式（^、$、.* 会按字面字符处理）。"
 }

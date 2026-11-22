@@ -403,5 +403,13 @@
   "excludes.clearAll": "すべてクリア",
   "excludes.done": "完了",
   "stage.wirelessStopBtn": "停止",
-  "stage.wirelessDismissBtn": "閉じる"
+  "stage.wirelessDismissBtn": "閉じる",
+  "excludes.regexWarn": "ここでは正規表現ではなく Glob ワイルドカードを使用します（例: .*\\.tmp$ ではなく *.tmp）。",
+  "excludes.syntaxShow": "Glob 構文ガイド ▾",
+  "excludes.syntaxHide": "Glob 構文ガイド ▴",
+  "excludes.syntaxDir": "指定フォルダとその配下すべてを除外",
+  "excludes.syntaxStar": "* は '/' 以外の任意の文字列に一致",
+  "excludes.syntaxBracket": "[...] は括弧内のいずれか 1 文字に一致",
+  "excludes.syntaxQuestion": "? は任意の 1 文字に一致",
+  "excludes.syntaxNote": "注意: 正規表現ではなくシェル風の Glob ワイルドカードを使用します。"
 }

@@ -403,5 +403,13 @@
   "excludes.clearAll": "모두 지우기",
   "excludes.done": "완료",
   "stage.wirelessStopBtn": "중지",
-  "stage.wirelessDismissBtn": "닫기"
+  "stage.wirelessDismissBtn": "닫기",
+  "excludes.regexWarn": "정규식이 아닌 Glob 와일드카드를 사용합니다(예: .*\\.tmp$ 대신 *.tmp).",
+  "excludes.syntaxShow": "Glob 문법 안내 ▾",
+  "excludes.syntaxHide": "Glob 문법 안내 ▴",
+  "excludes.syntaxDir": "지정된 폴더와 하위 파일 전체 제외",
+  "excludes.syntaxStar": "* 는 '/' 를 제외한 임의의 문자열과 일치",
+  "excludes.syntaxBracket": "[...] 는 괄호 안의 단일 문자와 일치",
+  "excludes.syntaxQuestion": "? 는 임의의 한 문자와 일치",
+  "excludes.syntaxNote": "참고: 정규식이 아닌 Glob 와일드카드를 사용합니다."
 }

@@ -11,6 +11,7 @@ interface ExcludesModalProps {
 }
 
 const QUICK_SUGGESTIONS = ['Android/data', 'Android/obb', 'DCIM/Screenshots', 'Download/Temp'];
+const LOOKS_LIKE_REGEX_RE = /(\^|\$|\.\*|\.\+|\\\.)/;
 
 function normalizeExcludeInput(raw: string): string {
   return raw
@@ -31,6 +32,9 @@ export const ExcludesModal: React.FC<ExcludesModalProps> = ({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [input, setInput] = useState('');
   const [errorText, setErrorText] = useState('');
+  const [syntaxOpen, setSyntaxOpen] = useState(false);
+
+  const looksLikeRegex = LOOKS_LIKE_REGEX_RE.test(input.trim());
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -137,6 +141,58 @@ export const ExcludesModal: React.FC<ExcludesModalProps> = ({
             <span>{errorText}</span>
           </div>
         )}
+
+        {looksLikeRegex && !errorText && (
+          <div
+            className="vault-wireless-interrupted"
+            role="note"
+            style={{ padding: '7px 10px', fontSize: 12 }}
+          >
+            <span>{t('excludes.regexWarn')}</span>
+          </div>
+        )}
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <button
+            type="button"
+            className="file-action-btn"
+            style={{ alignSelf: 'flex-start', fontSize: 11.5, padding: '3px 9px' }}
+            aria-expanded={syntaxOpen}
+            onClick={() => setSyntaxOpen((v) => !v)}
+          >
+            {syntaxOpen ? t('excludes.syntaxHide') : t('excludes.syntaxShow')}
+          </button>
+          {syntaxOpen && (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: 10,
+                border: '1px solid var(--hairline)',
+                background: 'var(--surface-elevated)',
+                fontSize: 12,
+                color: 'var(--fg-muted)',
+                display: 'grid',
+                gap: 5,
+              }}
+            >
+              <div>
+                <code className="font-mono-num">Android/data</code> — {t('excludes.syntaxDir')}
+              </div>
+              <div>
+                <code className="font-mono-num">*.tmp</code> — {t('excludes.syntaxStar')}
+              </div>
+              <div>
+                <code className="font-mono-num">[Cc]ache</code> — {t('excludes.syntaxBracket')}
+              </div>
+              <div>
+                <code className="font-mono-num">log_?.txt</code> — {t('excludes.syntaxQuestion')}
+              </div>
+              <div style={{ color: 'var(--fg-subtle)', fontSize: 11.5, marginTop: 2 }}>
+                {t('excludes.syntaxNote')}
+              </div>
+            </div>
+          )}
+        </div>
 
         {availableSuggestions.length > 0 && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>

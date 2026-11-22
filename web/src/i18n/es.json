@@ -403,5 +403,13 @@
   "excludes.clearAll": "Limpiar todo",
   "excludes.done": "Listo",
   "stage.wirelessStopBtn": "Detener",
-  "stage.wirelessDismissBtn": "Cerrar"
+  "stage.wirelessDismissBtn": "Cerrar",
+  "excludes.regexWarn": "Se usan comodines Glob en lugar de expresiones regulares (ej. usa *.tmp en vez de .*\\.tmp$).",
+  "excludes.syntaxShow": "Guía de sintaxis Glob ▾",
+  "excludes.syntaxHide": "Guía de sintaxis Glob ▴",
+  "excludes.syntaxDir": "Excluye una carpeta y todo su contenido",
+  "excludes.syntaxStar": "* coincide con cualquier carácter excepto '/'",
+  "excludes.syntaxBracket": "[...] coincide con un carácter dentro de los corchetes",
+  "excludes.syntaxQuestion": "? coincide con un solo carácter",
+  "excludes.syntaxNote": "Nota: usa comodines Glob, no regex (^, $, .* se tratan literalmente)."
 }

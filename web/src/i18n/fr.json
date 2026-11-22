@@ -403,5 +403,13 @@
   "excludes.clearAll": "Tout effacer",
   "excludes.done": "Terminé",
   "stage.wirelessStopBtn": "Arrêter",
-  "stage.wirelessDismissBtn": "Fermer"
+  "stage.wirelessDismissBtn": "Fermer",
+  "excludes.regexWarn": "Utilisez des jokers Glob plutôt que des expressions régulières (ex. *.tmp au lieu de .*\\.tmp$).",
+  "excludes.syntaxShow": "Aide syntaxe Glob ▾",
+  "excludes.syntaxHide": "Aide syntaxe Glob ▴",
+  "excludes.syntaxDir": "Exclure un dossier et tout son contenu",
+  "excludes.syntaxStar": "* correspond à n'importe quels caractères sauf '/'",
+  "excludes.syntaxBracket": "[...] correspond à un seul caractère parmi ceux indiqués",
+  "excludes.syntaxQuestion": "? correspond à un seul caractère",
+  "excludes.syntaxNote": "Note : utilise les jokers Glob, pas les regex (^, $, .* sont littéraux)."
 }

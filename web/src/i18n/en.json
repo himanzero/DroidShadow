@@ -403,5 +403,13 @@
   "excludes.clearAll": "Clear All",
   "excludes.done": "Done",
   "stage.wirelessStopBtn": "Stop",
-  "stage.wirelessDismissBtn": "Dismiss"
+  "stage.wirelessDismissBtn": "Dismiss",
+  "excludes.regexWarn": "Glob wildcards are used here rather than regular expressions (e.g. use *.tmp instead of .*\\.tmp$).",
+  "excludes.syntaxShow": "Glob Syntax Guide ▾",
+  "excludes.syntaxHide": "Glob Syntax Guide ▴",
+  "excludes.syntaxDir": "Exclude a folder and all files inside it",
+  "excludes.syntaxStar": "* matches any characters except '/'",
+  "excludes.syntaxBracket": "[...] matches any single character inside brackets",
+  "excludes.syntaxQuestion": "? matches a single character",
+  "excludes.syntaxNote": "Note: Uses shell-style Glob wildcards, not regular expressions (^, $, .* are treated literally)."
 }
