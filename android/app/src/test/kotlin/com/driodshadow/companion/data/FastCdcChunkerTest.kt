@@ -373,6 +373,37 @@ class FastCdcChunkerTest {
         }
     }
 
+    @Test
+    fun `FileBackupScanner scanAll includes all top-level dirs and applies glob excludes`() {
+        val tmpRoot = createTempDirectory("ds-scan-all-").toFile()
+        try {
+            fun touch(rel: String, content: String) {
+                val f = File(tmpRoot, rel)
+                f.parentFile?.mkdirs()
+                f.writeText(content)
+            }
+            touch("DCIM/Camera/a.jpg", "jpg")
+            touch("Music/song.mp3", "mp3")
+            touch("Movies/clip.mp4", "mp4")
+            touch("CustomFolder/note.txt", "txt")
+            touch("Download/Temp/junk.dat", "junk")
+            touch("Documents/draft.tmp", "tmp")
+            touch("Pictures/Cache/thumb.bin", "thumb")
+            touch("Android/data/com.example/files/a.txt", "ignored")
+
+            val scanned = FileBackupScanner.scanAll(
+                rootDir = tmpRoot,
+                excludes = listOf("Download/Temp", "*.tmp", "[Cc]ache", ".[Cc]ache"),
+            )
+            assertEquals(
+                listOf("CustomFolder/note.txt", "DCIM/Camera/a.jpg", "Movies/clip.mp4", "Music/song.mp3"),
+                scanned.map { it.relativePath },
+            )
+        } finally {
+            tmpRoot.deleteRecursively()
+        }
+    }
+
     private fun seqBytes(n: Int): ByteArray = ByteArray(n) { (it % 251).toByte() }
 
     private fun xorshiftBytes(n: Int, seed: ULong): ByteArray {

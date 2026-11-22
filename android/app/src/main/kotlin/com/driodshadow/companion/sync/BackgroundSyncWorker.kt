@@ -153,6 +153,7 @@ class BackgroundSyncWorker(
 
             if (doFileBackup) {
                 var lastNotifMs = 0L
+                val excludes = com.driodshadow.companion.data.ExcludesStore.load(applicationContext).excludes
                 FileBackupUploader.syncFiles(
                     baseUrl = targetUrl,
                     token = token,
@@ -161,6 +162,7 @@ class BackgroundSyncWorker(
                     rootDir = Environment.getExternalStorageDirectory(),
                     selectedDirs = orderedDirs,
                     chunkerConfig = session.chunker,
+                    excludes = excludes,
                 ) { progress ->
                     val now = SystemClock.elapsedRealtime()
                     if (progress.filesTotal > 0 &&

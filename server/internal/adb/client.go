@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -933,6 +934,68 @@ func (c *Client) TriggerCompanionRestore(
 	}
 	if strings.Contains(strings.ToLower(combined), "error:") {
 		return fmt.Errorf("adb am start: %s", combined)
+	}
+	return nil
+}
+
+const companionExcludesRemotePath = "/sdcard/Android/data/com.driodshadow.companion/files/excludes.json"
+
+// CompanionExcludesConfig represents the unified exclude rules persisted on the Companion app.
+type CompanionExcludesConfig struct {
+	Excludes  []string `json:"excludes"`
+	UpdatedAt int64    `json:"updated_at"`
+}
+
+// ReadCompanionExcludes reads excludes.json from the Companion app's external files directory.
+// Returns (cfg, false, nil) if the file does not exist yet on the device.
+func (c *Client) ReadCompanionExcludes(ctx context.Context, serial string) (CompanionExcludesConfig, bool, error) {
+	cleanSerial := strings.TrimSpace(serial)
+	if cleanSerial == "" || strings.HasPrefix(cleanSerial, "-") {
+		return CompanionExcludesConfig{}, false, errors.New("invalid device serial")
+	}
+	cmd := fmt.Sprintf("cat -- %s", ShellQuote(companionExcludesRemotePath))
+	stdout, stderr, err := c.runner.Run(ctx, "-s", cleanSerial, "shell", cmd)
+	combined := combineADBOutput(stdout, stderr)
+	if err != nil {
+		lower := strings.ToLower(combined)
+		if strings.Contains(lower, "no such file") || strings.Contains(lower, "permission denied") {
+			return CompanionExcludesConfig{}, false, nil
+		}
+		return CompanionExcludesConfig{}, false, fmt.Errorf("adb read companion excludes: %s (%w)", combined, err)
+	}
+	trimmed := bytes.TrimSpace(stdout)
+	if len(trimmed) == 0 {
+		return CompanionExcludesConfig{}, false, nil
+	}
+	var cfg CompanionExcludesConfig
+	if err := json.Unmarshal(trimmed, &cfg); err != nil {
+		return CompanionExcludesConfig{}, false, fmt.Errorf("decode companion excludes: %w", err)
+	}
+	return cfg, true, nil
+}
+
+// PushCompanionExcludes broadcasts unified exclude rules to ExcludesSyncReceiver on the device.
+func (c *Client) PushCompanionExcludes(ctx context.Context, serial string, cfg CompanionExcludesConfig) error {
+	cleanSerial := strings.TrimSpace(serial)
+	if cleanSerial == "" || strings.HasPrefix(cleanSerial, "-") {
+		return errors.New("invalid device serial")
+	}
+	rawExcludes, err := json.Marshal(cfg.Excludes)
+	if err != nil {
+		return err
+	}
+	cmd := fmt.Sprintf(
+		"am broadcast -n com.driodshadow.companion/.ExcludesSyncReceiver -a com.driodshadow.companion.ACTION_SYNC_EXCLUDES --es excludes_json %s --el updated_at %d",
+		ShellQuote(string(rawExcludes)),
+		cfg.UpdatedAt,
+	)
+	stdout, stderr, err := c.runner.Run(ctx, "-s", cleanSerial, "shell", cmd)
+	combined := combineADBOutput(stdout, stderr)
+	if err != nil {
+		if combined != "" {
+			return fmt.Errorf("adb push companion excludes: %s (%w)", combined, err)
+		}
+		return fmt.Errorf("adb push companion excludes: %w", err)
 	}
 	return nil
 }

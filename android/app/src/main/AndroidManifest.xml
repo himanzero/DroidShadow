@@ -55,6 +55,14 @@
 
         <!-- Default SMS role stub components for SMS database restore -->
         <receiver
+            android:name=".ExcludesSyncReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.driodshadow.companion.ACTION_SYNC_EXCLUDES" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
             android:name=".sms.SmsDeliverReceiver"
             android:exported="true"
             android:permission="android.permission.BROADCAST_SMS">

@@ -17,6 +17,7 @@ import com.driodshadow.companion.R
 import com.driodshadow.companion.data.ContentExtractor
 import com.driodshadow.companion.data.ContentRestorer
 import com.driodshadow.companion.data.FileBackupScanner
+import com.driodshadow.companion.data.ExcludesStore
 import com.driodshadow.companion.data.FileBackupUploader
 import com.driodshadow.companion.model.CalendarEventRecord
 import com.driodshadow.companion.model.CallLogRecord
@@ -518,6 +519,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(progressText = ctx.getString(R.string.sync_progress_scanning_files))
                     }
+                    val excludes = ExcludesStore.load(ctx).excludes
                     fileResult = FileBackupUploader.syncFiles(
                         baseUrl = state.serverUrl,
                         token = state.token,
@@ -526,6 +528,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         rootDir = Environment.getExternalStorageDirectory(),
                         selectedDirs = orderedDirs,
                         chunkerConfig = session.chunker,
+                        excludes = excludes,
                     ) { progress ->
                         if (progress.filesTotal > 0) {
                             _uiState.update {

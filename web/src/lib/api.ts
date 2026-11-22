@@ -427,6 +427,34 @@ export async function fetchADBBackupStatus(): Promise<ADBBackupState> {
   return requestJSON<ADBBackupState>('/api/v1/adb/backup/status');
 }
 
+export interface ADBExcludesResp {
+  serial: string;
+  exists: boolean;
+  excludes: string[];
+  updated_at: number;
+}
+
+export async function fetchADBExcludes(serial?: string): Promise<ADBExcludesResp> {
+  const query = serial ? `?serial=${encodeURIComponent(serial)}` : '';
+  return requestJSON<ADBExcludesResp>(`/api/v1/adb/excludes${query}`);
+}
+
+export async function pushADBExcludes(
+  serial: string | undefined,
+  excludes: string[],
+  updatedAt: number,
+): Promise<{ ok: boolean; serial: string; excludes: string[]; updated_at: number }> {
+  return requestJSON('/api/v1/adb/excludes', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      serial: serial ?? '',
+      excludes,
+      updated_at: updatedAt,
+    }),
+  });
+}
+
 export async function syncCompanion(
   serial?: string,
 ): Promise<{ ok: boolean; serial: string; reversed_port: number; reverse_ok: boolean }> {

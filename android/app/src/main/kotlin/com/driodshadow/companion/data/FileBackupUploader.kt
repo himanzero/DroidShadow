@@ -122,6 +122,7 @@ object FileBackupUploader {
         rootDir: File,
         selectedDirs: List<String>,
         chunkerConfig: ChunkerConfig = ChunkerConfig(),
+        excludes: List<String>? = null,
         onProgress: (FileSyncProgress) -> Unit = {},
     ): FileSyncResult {
         val transport = HttpTransport(baseUrl, token, sessionId, mtlsStore)
@@ -130,6 +131,7 @@ object FileBackupUploader {
             rootDir = rootDir,
             selectedDirs = selectedDirs,
             chunkerConfig = chunkerConfig,
+            excludes = excludes,
             onProgress = onProgress,
         )
     }
@@ -139,9 +141,14 @@ object FileBackupUploader {
         rootDir: File,
         selectedDirs: List<String>,
         chunkerConfig: ChunkerConfig = ChunkerConfig(),
+        excludes: List<String>? = null,
         onProgress: (FileSyncProgress) -> Unit = {},
     ): FileSyncResult {
-        val scanned = FileBackupScanner.scan(rootDir, selectedDirs)
+        val scanned = if (excludes != null) {
+            FileBackupScanner.scanAll(rootDir, excludes)
+        } else {
+            FileBackupScanner.scan(rootDir, selectedDirs)
+        }
         if (scanned.isEmpty()) {
             return FileSyncResult(
                 totalScanned = 0,

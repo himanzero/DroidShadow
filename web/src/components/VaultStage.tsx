@@ -9,8 +9,10 @@ import type {
   WirelessSyncState,
 } from '../lib/api';
 import {
+  fetchADBExcludes,
   fetchPairedDevices,
   installCompanionAPK,
+  pushADBExcludes,
 } from '../lib/api';
 import { formatBytes, formatRelativeTime } from '../lib/format';
 import { EditorialCard } from './EditorialCard';
@@ -23,19 +25,45 @@ import { WarningsModal } from './WarningsModal';
 const ADB_EXCLUDES_STORAGE_KEY = 'driodshadow.adb.excludes.v1';
 const FALLBACK_DEFAULT_EXCLUDES = ['.thumbnails', 'DCIM/.thumbnails', '*.tmp', '.[Cc]ache', '[Cc]ache'];
 
-function loadSavedExcludes(defaults: string[]): { items: string[]; customized: boolean } {
+interface ExcludesStorageState {
+  items: string[];
+  updatedAt: number;
+  customized: boolean;
+}
+
+function loadSavedExcludes(defaults: string[]): ExcludesStorageState {
   try {
     const raw = window.localStorage.getItem(ADB_EXCLUDES_STORAGE_KEY);
     if (raw !== null) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.every((v) => typeof v === 'string')) {
-        return { items: parsed, customized: true };
+        return { items: parsed, updatedAt: 1, customized: true };
+      }
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        Array.isArray(parsed.items) &&
+        parsed.items.every((v: unknown) => typeof v === 'string')
+      ) {
+        return {
+          items: parsed.items,
+          updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
+          customized: Boolean(parsed.customized),
+        };
       }
     }
   } catch {
     // Ignore storage read errors and fall back to defaults.
   }
-  return { items: defaults, customized: false };
+  return { items: defaults, updatedAt: 0, customized: false };
+}
+
+function saveExcludesToStorage(state: ExcludesStorageState): void {
+  try {
+    window.localStorage.setItem(ADB_EXCLUDES_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors.
+  }
 }
 
 function isWifiSerial(serial: string): boolean {
@@ -72,9 +100,11 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   const [warningsOpen, setWarningsOpen] = useState(false);
   const [excludesOpen, setExcludesOpen] = useState(false);
   const serverDefaultExcludes = adbDevices?.default_excludes ?? FALLBACK_DEFAULT_EXCLUDES;
-  const [excludesState, setExcludesState] = useState<{ items: string[]; customized: boolean }>(() =>
+  const [excludesState, setExcludesState] = useState<ExcludesStorageState>(() =>
     loadSavedExcludes(serverDefaultExcludes),
   );
+  const lastSyncedSerialRef = React.useRef<string | null>(null);
+  const readySerialRef = React.useRef<string | null>(null);
   const [installingApk, setInstallingApk] = useState(false);
   const [pairedInfo, setPairedInfo] = useState<PairedDevicesResponse | null>(null);
   const [dismissedSyncKey, setDismissedSyncKey] = useState<string | null>(null);
@@ -103,20 +133,67 @@ export const VaultStage: React.FC<VaultStageProps> = ({
     }
   }, [guideOpen, loadPairedDevices]);
 
-  const handleExcludesChange = useCallback((next: string[]) => {
-    setExcludesState({ items: next, customized: true });
-    try {
-      window.localStorage.setItem(ADB_EXCLUDES_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage quota errors.
-    }
-  }, []);
+  const handleExcludesChange = useCallback(
+    (next: string[]) => {
+      const updatedAt = Date.now();
+      const nextState: ExcludesStorageState = {
+        items: next,
+        updatedAt,
+        customized: true,
+      };
+      setExcludesState(nextState);
+      saveExcludesToStorage(nextState);
+      const activeSerial = readySerialRef.current;
+      if (activeSerial) {
+        void pushADBExcludes(activeSerial, next, updatedAt).catch(() => {
+          // Best-effort push; phone will also sync before next backup.
+        });
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!excludesState.customized && adbDevices?.default_excludes) {
-      setExcludesState({ items: adbDevices.default_excludes, customized: false });
+      setExcludesState({
+        items: adbDevices.default_excludes,
+        updatedAt: 0,
+        customized: false,
+      });
     }
   }, [adbDevices?.default_excludes, excludesState.customized]);
+
+  const syncExcludesWithDevice = useCallback(
+    async (serial: string): Promise<string[]> => {
+      const latestLocal = loadSavedExcludes(serverDefaultExcludes);
+      try {
+        const remote = await fetchADBExcludes(serial);
+        if (remote.exists && remote.updated_at > latestLocal.updatedAt) {
+          const synced: ExcludesStorageState = {
+            items: remote.excludes,
+            updatedAt: remote.updated_at,
+            customized: true,
+          };
+          setExcludesState(synced);
+          saveExcludesToStorage(synced);
+          return remote.excludes;
+        }
+        if (!remote.exists || latestLocal.updatedAt > remote.updated_at) {
+          const pushTs = latestLocal.updatedAt > 0 ? latestLocal.updatedAt : Date.now();
+          if (latestLocal.updatedAt === 0) {
+            const stamped: ExcludesStorageState = { ...latestLocal, updatedAt: pushTs };
+            setExcludesState(stamped);
+            saveExcludesToStorage(stamped);
+          }
+          await pushADBExcludes(serial, latestLocal.items, pushTs);
+        }
+      } catch {
+        // Companion may not be installed or readable; continue with local rules.
+      }
+      return latestLocal.items;
+    },
+    [serverDefaultExcludes],
+  );
 
   useEffect(() => {
     if (wirelessSync?.state !== 'committed') {
@@ -136,6 +213,20 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   const unauthDevice = unauthDevices.find((d) => !isWifiDevice(d)) ?? unauthDevices[0] ?? null;
   const readyIsWifi = readyDevice ? isWifiDevice(readyDevice) : false;
   const unauthIsWifi = unauthDevice ? isWifiDevice(unauthDevice) : false;
+  readySerialRef.current = readyDevice?.serial ?? null;
+
+  useEffect(() => {
+    const serial = readyDevice?.serial;
+    if (!serial) {
+      lastSyncedSerialRef.current = null;
+      return;
+    }
+    if (lastSyncedSerialRef.current === serial) {
+      return;
+    }
+    lastSyncedSerialRef.current = serial;
+    void syncExcludesWithDevice(serial);
+  }, [readyDevice?.serial, syncExcludesWithDevice]);
 
   const triggerEmblemBounce = useCallback(() => {
     setSparkling(true);
@@ -474,7 +565,12 @@ export const VaultStage: React.FC<VaultStageProps> = ({
               type="button"
               className="editorial-btn editorial-btn-primary"
               disabled={isRunning || !readyDevice}
-              onClick={() => onStartBackup(readyDevice?.serial, excludesState.items)}
+              onClick={() => {
+                if (!readyDevice) return;
+                void syncExcludesWithDevice(readyDevice.serial).then((latest) => {
+                  onStartBackup(readyDevice.serial, latest);
+                });
+              }}
             >
               {readyIsWifi ? <WifiIcon size={15} /> : <UsbIcon size={15} />}
               <span>

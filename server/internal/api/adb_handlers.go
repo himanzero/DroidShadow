@@ -771,3 +771,81 @@ func sanitizeExcludePatterns(raw []string) ([]string, error) {
 	}
 	return out, nil
 }
+
+func (s *Server) handleADBExcludesGet(w http.ResponseWriter, r *http.Request) {
+	client, err := s.resolveADBClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+
+	serial := strings.TrimSpace(r.URL.Query().Get("serial"))
+	dev, err := client.ResolveDevice(ctx, serial)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	cfg, exists, err := client.ReadCompanionExcludes(ctx, dev.Serial)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"serial":     dev.Serial,
+		"exists":     exists,
+		"excludes":   cfg.Excludes,
+		"updated_at": cfg.UpdatedAt,
+	})
+}
+
+type adbExcludesPutReq struct {
+	Serial    string   `json:"serial"`
+	Excludes  []string `json:"excludes"`
+	UpdatedAt int64    `json:"updated_at"`
+}
+
+func (s *Server) handleADBExcludesPut(w http.ResponseWriter, r *http.Request) {
+	client, err := s.resolveADBClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	var req adbExcludesPutReq
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	cleaned, err := sanitizeExcludePatterns(req.Excludes)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	updatedAt := req.UpdatedAt
+	if updatedAt <= 0 {
+		updatedAt = time.Now().UnixMilli()
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+
+	dev, err := client.ResolveDevice(ctx, strings.TrimSpace(req.Serial))
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if err := client.PushCompanionExcludes(ctx, dev.Serial, adb.CompanionExcludesConfig{
+		Excludes:  cleaned,
+		UpdatedAt: updatedAt,
+	}); err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"serial":     dev.Serial,
+		"excludes":   cleaned,
+		"updated_at": updatedAt,
+	})
+}
