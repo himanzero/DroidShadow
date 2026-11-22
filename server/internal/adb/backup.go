@@ -382,25 +382,19 @@ func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID, displayM
 			altSet[trimmed] = struct{}{}
 		}
 	}
-	var (
-		matching []*repo.Snapshot
-		fallback []*repo.Snapshot
-	)
+	var candidates []*repo.Snapshot
 	for _, s := range snaps {
 		if s.Source != "adb" && s.Source != "protocol-v1" {
 			continue
 		}
-		if _, isAlt := altSet[s.DeviceID]; s.DeviceID == deviceID || isAlt {
-			matching = append(matching, s)
-		} else if (transportSerial != "" && s.DeviceID == transportSerial) ||
+		_, isAlt := altSet[s.DeviceID]
+		if s.DeviceID == deviceID ||
+			isAlt ||
+			(transportSerial != "" && s.DeviceID == transportSerial) ||
 			(deviceID != "" && extractMDNSSerial(s.DeviceID) == deviceID) ||
 			(s.Source == "protocol-v1" && sameDeviceModel(s.DeviceModel, displayModel)) {
-			fallback = append(fallback, s)
+			candidates = append(candidates, s)
 		}
-	}
-	candidates := matching
-	if len(candidates) == 0 {
-		candidates = fallback
 	}
 	if len(candidates) == 0 {
 		return "", baseline, inheritedStructured, nil

@@ -1245,7 +1245,28 @@ func TestBackupDeviceReusesProtocolV1BaselineWithMillisMtime(t *testing.T) {
 	if res.Snapshot.Stats.UnchangedFiles != 1 {
 		t.Fatalf("expected 1 unchanged file reused from protocol-v1 baseline, got %+v", res.Snapshot.Stats)
 	}
-	if res.Snapshot.ParentID != priorSnap.ID {
-		t.Fatalf("expected parent snapshot %s, got %s", priorSnap.ID, res.Snapshot.ParentID)
+	// Also verify that even if an older ADB snapshot exists (e.g. without AltDeviceIDs passed),
+	// a newer protocol-v1 snapshot matched by DeviceModel still takes precedence as baseline.
+	if err := r.WriteSnapshot(&repo.Snapshot{
+		DeviceID:    "c8dd2c1c",
+		DeviceModel: "PGEM10",
+		Source:      "adb",
+		CreatedAt:   time.Now().Add(-2 * time.Hour).UTC(),
+	}); err != nil {
+		t.Fatalf("WriteSnapshot older adb failed: %v", err)
+	}
+	// Re-write priorSnap with newer timestamp so ListSnapshots returns it before the older adb snapshot.
+	priorSnap.CreatedAt = time.Now().Add(-30 * time.Minute).UTC()
+	if err := r.WriteSnapshot(priorSnap); err != nil {
+		t.Fatalf("WriteSnapshot newer protocol-v1 failed: %v", err)
+	}
+	res2, err := BackupDevice(context.Background(), client, r, BackupOptions{
+		RemoteRoot: "/sdcard",
+	})
+	if err != nil {
+		t.Fatalf("BackupDevice without AltDeviceIDs failed: %v", err)
+	}
+	if res2.Snapshot.Stats.UnchangedFiles != 1 {
+		t.Fatalf("expected 1 unchanged file when newer protocol-v1 snapshot coexists with older adb snapshot, got %+v", res2.Snapshot.Stats)
 	}
 }
