@@ -278,11 +278,11 @@ func TestExpireStaleSyncAndSessions(t *testing.T) {
 		t.Fatalf("expected wirelessState to remain syncing before timeout, got %q", curState)
 	}
 
-	// Past wireless timeout, before session TTL: wirelessState resets to idle and broadcasts SSE.
+	// Past wireless timeout, before session TTL: wirelessState transitions to interrupted and broadcasts SSE.
 	srv.expireStaleSyncAndSessions(now.Add(6*time.Minute), 5*time.Minute, 30*time.Minute, 10*time.Minute)
-	evIdle := waitForWirelessEvent(t, events, "")
-	if evIdle.State != "idle" {
-		t.Fatalf("expected wirelessState reset to idle, got %+v", evIdle)
+	evInterrupted := waitForWirelessEvent(t, events, "interrupted")
+	if evInterrupted.State != "interrupted" {
+		t.Fatalf("expected wirelessState transition to interrupted, got %+v", evInterrupted)
 	}
 	if _, err := srv.sessions.Get(sess.ID); err != nil {
 		t.Fatalf("expected session to still exist before uncommitted TTL, got err: %v", err)

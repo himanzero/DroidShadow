@@ -376,5 +376,8 @@
   "tabs.device": "设备信息",
   "structured.emptyPersonal": "当前快照暂未包含个人隐私数据（联系人、短信、通话记录、日历）。",
   "structured.emptyApps": "当前快照暂未包含应用清单。",
-  "structured.emptyDevice": "当前快照暂未包含设备硬件信息。"
+  "structured.emptyDevice": "当前快照暂未包含设备硬件信息。",
+  "timeline.interruptedBadge": "备份中断",
+  "stage.wirelessInterruptedTitle": "{device} 备份中断",
+  "stage.wirelessInterruptedHint": "已上传分块已保留，下次备份将自动续传。"
 }

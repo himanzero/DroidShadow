@@ -297,7 +297,7 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 	s.wirelessMu.Lock()
 	initialWireless := s.wirelessState
 	s.wirelessMu.Unlock()
-	if initialWireless.State == "syncing" {
+	if initialWireless.State == "syncing" || initialWireless.State == "interrupted" {
 		if raw, err := json.Marshal(initialWireless); err == nil {
 			_, _ = fmt.Fprintf(w, "event: wireless_sync\ndata: %s\n\n", raw)
 		}
@@ -358,22 +358,37 @@ func (s *Server) startADBDeviceWatcher() {
 }
 
 func (s *Server) expireStaleSyncAndSessions(now time.Time, wirelessTimeout, uncommittedTTL, committedTTL time.Duration) {
-	if s.sessions != nil {
-		s.sessions.CleanupExpired(now, uncommittedTTL, committedTTL)
-	}
+	var interruptedPayload *WirelessSyncState
+	var interruptedSessionID string
 
-	var resetPayload *WirelessSyncState
 	s.wirelessMu.Lock()
 	if s.wirelessState.State == "syncing" && !s.wirelessState.UpdatedAt.IsZero() && now.Sub(s.wirelessState.UpdatedAt) >= wirelessTimeout {
-		s.wirelessState = WirelessSyncState{State: "idle"}
-		s.wirelessLastEmit = time.Time{}
+		interruptedSessionID = s.wirelessState.SessionID
+		s.wirelessState.State = "interrupted"
+		s.wirelessState.Phase = "interrupted"
+		s.wirelessState.UpdatedAt = now
+		s.wirelessLastEmit = now
 		cp := s.wirelessState
-		resetPayload = &cp
+		interruptedPayload = &cp
 	}
 	s.wirelessMu.Unlock()
 
-	if resetPayload != nil {
-		s.publishEvent("wireless_sync", *resetPayload)
+	if interruptedPayload != nil {
+		if s.sessions != nil && interruptedSessionID != "" {
+			if sess, err := s.sessions.Get(interruptedSessionID); err == nil {
+				if activeRepo := s.activeRepo(); activeRepo != nil {
+					if partialSnap, snapErr := sess.CommitIncomplete(activeRepo, "connection interrupted or timed out"); snapErr == nil && partialSnap != nil {
+						interruptedPayload.SnapshotID = partialSnap.ID
+						s.publishEvent("snapshot_committed", partialSnap)
+					}
+				}
+			}
+		}
+		s.publishEvent("wireless_sync", *interruptedPayload)
+	}
+
+	if s.sessions != nil {
+		s.sessions.CleanupExpired(now, uncommittedTTL, committedTTL)
 	}
 }
 

@@ -376,5 +376,8 @@
   "tabs.device": "기기 정보",
   "structured.emptyPersonal": "이 스냅샷에는 개인 데이터(연락처, SMS, 통화 기록, 캘린더)가 없습니다.",
   "structured.emptyApps": "이 스냅샷에는 설치된 앱 목록이 없습니다.",
-  "structured.emptyDevice": "이 스냅샷에는 기기 정보가 없습니다."
+  "structured.emptyDevice": "이 스냅샷에는 기기 정보가 없습니다.",
+  "timeline.interruptedBadge": "백업 중단됨",
+  "stage.wirelessInterruptedTitle": "{device} 백업이 중단되었습니다",
+  "stage.wirelessInterruptedHint": "업로드된 청크는 저장되었으며 다음 백업 시 자동으로 이어집니다."
 }

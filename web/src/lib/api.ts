@@ -74,6 +74,9 @@ export interface Snapshot {
   structured?: Record<string, BlobRef>;
   stats: SnapshotStats;
   tags?: string[];
+  incomplete?: boolean;
+  skipped_files?: number;
+  interrupt_reason?: string;
 }
 
 export interface ADBDeviceView {
@@ -596,7 +599,7 @@ export async function triggerCompanionRestore(
 }
 
 export interface WirelessSyncState {
-  state: 'idle' | 'syncing' | 'committed';
+  state: 'idle' | 'syncing' | 'committed' | 'interrupted';
   session_id?: string;
   device_id?: string;
   device_model?: string;

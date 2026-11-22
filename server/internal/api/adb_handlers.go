@@ -229,6 +229,9 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 		s.adbState.FinishedAt = &doneAt
 		if runErr != nil {
 			s.adbState.State = "failed"
+			if res != nil && res.Snapshot != nil {
+				s.adbState.Snapshot = res.Snapshot
+			}
 			if errors.Is(runErr, context.Canceled) {
 				s.adbState.Error = "backup canceled"
 			} else {
@@ -256,7 +259,7 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 		s.adbMu.Unlock()
 
 		s.publishEvent("adb_backup", finalCopy)
-		if runErr == nil && res != nil && res.Snapshot != nil {
+		if res != nil && res.Snapshot != nil {
 			s.publishEvent("snapshot_committed", res.Snapshot)
 		}
 	}()

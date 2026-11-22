@@ -376,5 +376,8 @@
   "tabs.device": "端末情報",
   "structured.emptyPersonal": "このスナップショットには個人データ（連絡先・SMS・通話履歴・カレンダー）がありません。",
   "structured.emptyApps": "このスナップショットにはインストール済みアプリ一覧がありません。",
-  "structured.emptyDevice": "このスナップショットには端末情報がありません。"
+  "structured.emptyDevice": "このスナップショットには端末情報がありません。",
+  "timeline.interruptedBadge": "バックアップ中断",
+  "stage.wirelessInterruptedTitle": "{device} のバックアップが中断されました",
+  "stage.wirelessInterruptedHint": "アップロード済みチャンクは保存されており、次回自動的に再開されます。"
 }

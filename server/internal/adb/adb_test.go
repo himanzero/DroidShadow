@@ -1060,8 +1060,24 @@ func TestBackupDeviceAbortsOnDisconnectAndRejectsTruncatedStream(t *testing.T) {
 	if res.SkippedFiles != 1 || len(res.Snapshot.Files) != 1 || res.Snapshot.Files[0].Path != "DCIM/good.jpg" {
 		t.Fatalf("expected only good.jpg in snapshot and 1 skipped file, got skipped=%d files=%+v", res.SkippedFiles, res.Snapshot.Files)
 	}
+	if !res.Snapshot.Incomplete {
+		t.Fatalf("expected snapshot with skipped files to be marked Incomplete=true")
+	}
 
-	// 2. Fatal ADB disconnect aborts the backup even when SkipErrors=true.
+	// Create a clean complete baseline snapshot so GetSnapshot("latest") has a valid baseline.
+	delete(m.files, "/sdcard/DCIM/truncated.jpg")
+	completeRes, err := BackupDevice(ctx, client, r, BackupOptions{
+		RemoteRoot: "/sdcard",
+		SkipErrors: true,
+	})
+	if err != nil {
+		t.Fatalf("clean baseline backup failed: %v", err)
+	}
+	if completeRes.Snapshot.Incomplete {
+		t.Fatalf("expected clean backup to have Incomplete=false")
+	}
+
+	// 2. Fatal ADB disconnect aborts the backup even when SkipErrors=true and records an interrupted snapshot.
 	m.files["/sdcard/DCIM/disconnected.jpg"] = &virtualFile{
 		data:     []byte("ignored"),
 		mtimeSec: 3000,
@@ -1078,7 +1094,24 @@ func TestBackupDeviceAbortsOnDisconnectAndRejectsTruncatedStream(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListSnapshots failed: %v", err)
 	}
-	if len(snaps) != 1 {
-		t.Fatalf("expected no incomplete snapshot written on disconnect, got %d snapshots", len(snaps))
+	if len(snaps) != 3 {
+		t.Fatalf("expected 3 snapshots (1 skipped-incomplete, 1 complete, 1 interrupted), got %d snapshots", len(snaps))
+	}
+	var interrupted *repo.Snapshot
+	for _, s := range snaps {
+		if s.InterruptReason != "" {
+			interrupted = s
+			break
+		}
+	}
+	if interrupted == nil || !interrupted.Incomplete {
+		t.Fatalf("expected interrupted snapshot with Incomplete=true and InterruptReason, got %+v", snaps)
+	}
+	latestComplete, err := r.GetSnapshot("latest")
+	if err != nil {
+		t.Fatalf("GetSnapshot(latest) failed: %v", err)
+	}
+	if latestComplete.Incomplete || latestComplete.ID != completeRes.Snapshot.ID {
+		t.Fatalf("expected GetSnapshot(latest) to return complete snapshot %s, got %+v", completeRes.Snapshot.ID, latestComplete)
 	}
 }

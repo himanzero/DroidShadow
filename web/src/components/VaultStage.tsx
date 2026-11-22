@@ -578,6 +578,18 @@ export const VaultStage: React.FC<VaultStageProps> = ({
               </span>
             </div>
           )}
+
+          {wirelessSync?.state === 'interrupted' && (
+            <div className="vault-wireless-interrupted" role="status" aria-live="polite">
+              <LiquidDot tone="warning" />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <span style={{ fontWeight: 600 }}>
+                  {t('stage.wirelessInterruptedTitle', { device: wirelessDeviceName })}
+                </span>
+                <span style={{ opacity: 0.9 }}>{t('stage.wirelessInterruptedHint')}</span>
+              </div>
+            </div>
+          )}
         </div>
       </EditorialCard>
 

@@ -69,14 +69,17 @@ type SnapshotStats struct {
 
 // Snapshot represents an immutable point-in-time backup manifest.
 type Snapshot struct {
-	ID          string             `json:"id"`
-	ParentID    string             `json:"parent_id,omitempty"`
-	DeviceID    string             `json:"device_id"`
-	DeviceModel string             `json:"device_model,omitempty"`
-	Source      string             `json:"source"`
-	CreatedAt   time.Time          `json:"created_at"`
-	Files       []FileEntry        `json:"files"`
-	Structured  map[string]BlobRef `json:"structured,omitempty"`
-	Stats       SnapshotStats      `json:"stats"`
-	Tags        []string           `json:"tags,omitempty"`
+	ID              string             `json:"id"`
+	ParentID        string             `json:"parent_id,omitempty"`
+	DeviceID        string             `json:"device_id"`
+	DeviceModel     string             `json:"device_model,omitempty"`
+	Source          string             `json:"source"`
+	CreatedAt       time.Time          `json:"created_at"`
+	Files           []FileEntry        `json:"files"`
+	Structured      map[string]BlobRef `json:"structured,omitempty"`
+	Stats           SnapshotStats      `json:"stats"`
+	Tags            []string           `json:"tags,omitempty"`
+	Incomplete      bool               `json:"incomplete,omitempty"`
+	SkippedFiles    int                `json:"skipped_files,omitempty"`
+	InterruptReason string             `json:"interrupt_reason,omitempty"`
 }

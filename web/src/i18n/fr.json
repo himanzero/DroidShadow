@@ -376,5 +376,8 @@
   "tabs.device": "Appareil",
   "structured.emptyPersonal": "Cet instantané ne contient pas encore de données personnelles (Contacts, SMS, Appels, Calendrier).",
   "structured.emptyApps": "Cet instantané ne contient pas encore de liste d’applications.",
-  "structured.emptyDevice": "Cet instantané ne contient pas encore d’informations sur l’appareil."
+  "structured.emptyDevice": "Cet instantané ne contient pas encore d’informations sur l’appareil.",
+  "timeline.interruptedBadge": "Sauvegarde interrompue",
+  "stage.wirelessInterruptedTitle": "Sauvegarde de {device} interrompue",
+  "stage.wirelessInterruptedHint": "Les blocs envoyés sont conservés et reprendront automatiquement."
 }

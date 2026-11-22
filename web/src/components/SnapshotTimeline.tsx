@@ -59,39 +59,52 @@ export const SnapshotTimeline: React.FC<SnapshotTimelineProps> = ({
         <p className="vault-subtitle">{t('timeline.empty')}</p>
       ) : (
         <div className="timeline-strip" role="listbox" aria-label={t('timeline.title')}>
-          {snapshots.map((snap, idx) => {
-            const isSelected = snap.id === selectedId;
-            const isConfirming = confirmId === snap.id;
-            return (
-              <div
-                key={snap.id}
-                role="option"
-                tabIndex={0}
-                aria-selected={isSelected}
-                data-selected={isSelected ? 'true' : 'false'}
-                className="timeline-card"
-                onClick={() => onSelect(snap.id)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onSelect(snap.id);
-                  }
-                }}
-              >
+          {(() => {
+            const latestCompleteId =
+              snapshots.find((s) => !s.incomplete && !(s.skipped_files && s.skipped_files > 0))
+                ?.id ?? null;
+            return snapshots.map((snap) => {
+              const isSelected = snap.id === selectedId;
+              const isConfirming = confirmId === snap.id;
+              const isIncomplete = Boolean(
+                snap.incomplete || (snap.skipped_files && snap.skipped_files > 0),
+              );
+              return (
                 <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    marginBottom: 6,
+                  key={snap.id}
+                  role="option"
+                  tabIndex={0}
+                  aria-selected={isSelected}
+                  data-selected={isSelected ? 'true' : 'false'}
+                  className={`timeline-card${isIncomplete ? ' timeline-card-incomplete' : ''}`}
+                  title={snap.interrupt_reason || undefined}
+                  onClick={() => onSelect(snap.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onSelect(snap.id);
+                    }
                   }}
                 >
-                  <span className="tag-chip">{sourceLabel(snap.source)}</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    {idx === 0 && (
-                      <span className="tag-chip tag-chip-accent">{t('timeline.latestBadge')}</span>
-                    )}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      marginBottom: 6,
+                    }}
+                  >
+                    <span className="tag-chip">{sourceLabel(snap.source)}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      {isIncomplete && (
+                        <span className="tag-chip tag-chip-warn">
+                          {t('timeline.interruptedBadge')}
+                        </span>
+                      )}
+                      {snap.id === latestCompleteId && (
+                        <span className="tag-chip tag-chip-accent">{t('timeline.latestBadge')}</span>
+                      )}
                     {onDelete && (
                       <button
                         type="button"
@@ -136,7 +149,8 @@ export const SnapshotTimeline: React.FC<SnapshotTimelineProps> = ({
                 </div>
               </div>
             );
-          })}
+          });
+          })()}
         </div>
       )}
     </EditorialCard>

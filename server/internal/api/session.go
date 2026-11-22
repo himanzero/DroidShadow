@@ -194,6 +194,22 @@ func (s *Session) Commit(r *repo.Repo, tags []string) (*repo.Snapshot, error) {
 		}
 	}
 
+	return s.buildAndWriteSnapshotLocked(r, tags, false, "")
+}
+
+// CommitIncomplete persists a partial snapshot marked as incomplete/interrupted when a
+// wireless session times out or disconnects before committing.
+func (s *Session) CommitIncomplete(r *repo.Repo, reason string) (*repo.Snapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.Committed || (len(s.Files) == 0 && len(s.Structured) == 0) {
+		return nil, nil
+	}
+	return s.buildAndWriteSnapshotLocked(r, []string{"android-companion", "interrupted"}, true, reason)
+}
+
+func (s *Session) buildAndWriteSnapshotLocked(r *repo.Repo, tags []string, incomplete bool, interruptReason string) (*repo.Snapshot, error) {
 	paths := make([]string, 0, len(s.Files))
 	for p := range s.Files {
 		paths = append(paths, p)
@@ -269,15 +285,17 @@ func (s *Session) Commit(r *repo.Repo, tags []string) (*repo.Snapshot, error) {
 	}
 
 	snap := &repo.Snapshot{
-		ParentID:    s.BaselineID,
-		DeviceID:    s.DeviceID,
-		DeviceModel: s.DeviceModel,
-		Source:      "protocol-v1",
-		CreatedAt:   time.Now().UTC(),
-		Files:       files,
-		Structured:  structuredCopy,
-		Stats:       stats,
-		Tags:        cleanTags,
+		ParentID:        s.BaselineID,
+		DeviceID:        s.DeviceID,
+		DeviceModel:     s.DeviceModel,
+		Source:          "protocol-v1",
+		CreatedAt:       time.Now().UTC(),
+		Files:           files,
+		Structured:      structuredCopy,
+		Stats:           stats,
+		Tags:            cleanTags,
+		Incomplete:      incomplete,
+		InterruptReason: interruptReason,
 	}
 
 	if err := r.WriteSnapshot(snap); err != nil {

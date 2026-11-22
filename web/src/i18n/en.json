@@ -376,5 +376,8 @@
   "tabs.device": "Device Info",
   "structured.emptyPersonal": "This snapshot has no personal data (Contacts, SMS, Call Logs, Calendar) yet.",
   "structured.emptyApps": "This snapshot has no installed app inventory yet.",
-  "structured.emptyDevice": "This snapshot has no device profile yet."
+  "structured.emptyDevice": "This snapshot has no device profile yet.",
+  "timeline.interruptedBadge": "Backup Interrupted",
+  "stage.wirelessInterruptedTitle": "{device} backup interrupted",
+  "stage.wirelessInterruptedHint": "Uploaded chunks are saved and will resume automatically next time."
 }

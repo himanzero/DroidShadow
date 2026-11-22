@@ -501,17 +501,19 @@ func (r *Repo) WriteSnapshot(snap *Snapshot) error {
 	return writeBytesAtomic(target, sealed)
 }
 
-// GetSnapshot loads and decrypts a snapshot by ID, or "latest" for the most recent snapshot.
+// GetSnapshot loads and decrypts a snapshot by ID, or "latest" for the most recent complete snapshot.
 func (r *Repo) GetSnapshot(id string) (*Snapshot, error) {
 	if id == "latest" {
 		snaps, err := r.ListSnapshots()
 		if err != nil {
 			return nil, err
 		}
-		if len(snaps) == 0 {
-			return nil, ErrSnapshotNotFound
+		for _, s := range snaps {
+			if !s.Incomplete {
+				return s, nil
+			}
 		}
-		return snaps[0], nil
+		return nil, ErrSnapshotNotFound
 	}
 	if !isSafeID(id) {
 		return nil, fmt.Errorf("repo: invalid snapshot id %q", id)

@@ -204,7 +204,38 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 		wg.Wait()
 
 		if firstErr != nil {
-			return nil, firstErr
+			var partialRes *BackupResult
+			if len(files) > 0 {
+				sort.Slice(files, func(i, j int) bool {
+					return files[i].Path < files[j].Path
+				})
+				if stats.TotalBytes >= stats.UploadedBytes {
+					stats.DedupSavedBytes = stats.TotalBytes - stats.UploadedBytes
+				}
+				stats.DurationMs = time.Since(start).Milliseconds()
+				partialSnap := &repo.Snapshot{
+					ParentID:        baselineID,
+					DeviceID:        deviceID,
+					DeviceModel:     displayModel,
+					Source:          "adb",
+					CreatedAt:       time.Now().UTC(),
+					Files:           files,
+					Stats:           stats,
+					Tags:            []string{"usb-adb", "interrupted"},
+					Incomplete:      true,
+					SkippedFiles:    skippedFiles,
+					InterruptReason: firstErr.Error(),
+				}
+				if writeErr := r.WriteSnapshot(partialSnap); writeErr == nil {
+					partialRes = &BackupResult{
+						Snapshot:     partialSnap,
+						Device:       devInfo,
+						Warnings:     warnings,
+						SkippedFiles: skippedFiles,
+					}
+				}
+			}
+			return partialRes, firstErr
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -243,15 +274,17 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 
 	emit(ProgressEvent{Phase: "commit"})
 	snap := &repo.Snapshot{
-		ParentID:    baselineID,
-		DeviceID:    deviceID,
-		DeviceModel: displayModel,
-		Source:      "adb",
-		CreatedAt:   time.Now().UTC(),
-		Files:       files,
-		Structured:  structured,
-		Stats:       stats,
-		Tags:        []string{"usb-adb"},
+		ParentID:     baselineID,
+		DeviceID:     deviceID,
+		DeviceModel:  displayModel,
+		Source:       "adb",
+		CreatedAt:    time.Now().UTC(),
+		Files:        files,
+		Structured:   structured,
+		Stats:        stats,
+		Tags:         []string{"usb-adb"},
+		Incomplete:   skippedFiles > 0,
+		SkippedFiles: skippedFiles,
 	}
 	if err := r.WriteSnapshot(snap); err != nil {
 		return nil, err
@@ -310,7 +343,7 @@ func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID string) (
 	}
 	var fallback *repo.Snapshot
 	for _, s := range snaps {
-		if s.Source != "adb" {
+		if s.Source != "adb" || s.Incomplete {
 			continue
 		}
 		if s.DeviceID == deviceID {

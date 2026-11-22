@@ -376,5 +376,8 @@
   "tabs.device": "裝置資訊",
   "structured.emptyPersonal": "此快照尚未包含個人資料（聯絡人、簡訊、通話紀錄、行事曆）。",
   "structured.emptyApps": "此快照尚未包含應用程式清單。",
-  "structured.emptyDevice": "此快照尚未包含裝置資訊。"
+  "structured.emptyDevice": "此快照尚未包含裝置資訊。",
+  "timeline.interruptedBadge": "備份中斷",
+  "stage.wirelessInterruptedTitle": "{device} 備份中斷",
+  "stage.wirelessInterruptedHint": "已上傳分塊已保留，下次備份將自動續傳。"
 }

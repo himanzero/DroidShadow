@@ -376,5 +376,8 @@
   "tabs.device": "Dispositivo",
   "structured.emptyPersonal": "Esta instantánea aún no contiene datos personales (Contactos, SMS, Llamadas, Calendario).",
   "structured.emptyApps": "Esta instantánea aún no contiene el inventario de aplicaciones.",
-  "structured.emptyDevice": "Esta instantánea aún no contiene la información del dispositivo."
+  "structured.emptyDevice": "Esta instantánea aún no contiene la información del dispositivo.",
+  "timeline.interruptedBadge": "Respaldo interrumpido",
+  "stage.wirelessInterruptedTitle": "Respaldo de {device} interrumpido",
+  "stage.wirelessInterruptedHint": "Los fragmentos subidos se conservaron y se reanudarán automáticamente."
 }
