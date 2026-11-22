@@ -164,6 +164,15 @@ func (s *Server) emitWirelessManifest(sess *Session, needUpload int) {
 	s.publishEvent("wireless_sync", cp)
 }
 
+func (s *Server) touchWirelessSync() {
+	now := time.Now().UTC()
+	s.wirelessMu.Lock()
+	if s.wirelessState.State == "syncing" {
+		s.wirelessState.UpdatedAt = now
+	}
+	s.wirelessMu.Unlock()
+}
+
 func (s *Server) emitWirelessChunk(rawBytes int) {
 	now := time.Now().UTC()
 	s.wirelessMu.Lock()

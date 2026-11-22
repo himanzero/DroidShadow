@@ -532,6 +532,7 @@ func (s *Server) handleSessionStart(w http.ResponseWriter, r *http.Request) {
 
 	var baselineID string
 	baselineFiles := make(map[string]repo.FileEntry)
+	var baselineStructured map[string]repo.BlobRef
 	if req.LastSnapshotID != "" {
 		snap, err := active.GetSnapshot(req.LastSnapshotID)
 		if err != nil {
@@ -549,6 +550,12 @@ func (s *Server) handleSessionStart(w http.ResponseWriter, r *http.Request) {
 			for _, f := range snap.Files {
 				baselineFiles[f.Path] = f
 			}
+			if len(snap.Structured) > 0 {
+				baselineStructured = make(map[string]repo.BlobRef, len(snap.Structured))
+				for k, ref := range snap.Structured {
+					baselineStructured[k] = ref
+				}
+			}
 		}
 	}
 
@@ -557,6 +564,7 @@ func (s *Server) handleSessionStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	sess.BaselineStructured = baselineStructured
 
 	s.emitWirelessStart(sess)
 
@@ -618,7 +626,7 @@ func (s *Server) handleSessionManifest(w http.ResponseWriter, r *http.Request) {
 	unchanged := make([]string, 0)
 	needUpload := make([]string, 0)
 	for _, f := range cleanedItems {
-		if prev, exists := sess.BaselineFiles[f.Path]; exists && prev.Size == f.Size && prev.MtimeNs == f.MtimeNs {
+		if prev, exists := sess.BaselineFiles[f.Path]; exists && sameFileMetadata(prev, f) {
 			if f.Mode != "" {
 				prev.Mode = f.Mode
 			}
@@ -662,9 +670,26 @@ func (s *Server) handleChunksExists(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	missing := active.HasChunks(req.Hashes)
+	s.touchWirelessSync()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"missing": missing,
 	})
+}
+
+func sameFileMetadata(prev repo.FileEntry, item manifestItem) bool {
+	if prev.Size != item.Size {
+		return false
+	}
+	if prev.MtimeNs == item.MtimeNs {
+		return true
+	}
+	// ADB stat records second-level mtime (*1e9) whereas Android File.lastModified() includes
+	// milliseconds (*1e6). Treat them as equal if either side has second precision and seconds match.
+	const nsPerSec = int64(1_000_000_000)
+	if prev.MtimeNs%nsPerSec == 0 || item.MtimeNs%nsPerSec == 0 {
+		return prev.MtimeNs/nsPerSec == item.MtimeNs/nsPerSec
+	}
+	return false
 }
 
 func (s *Server) handleChunkPut(w http.ResponseWriter, r *http.Request) {

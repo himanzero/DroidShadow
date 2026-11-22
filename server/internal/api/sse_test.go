@@ -294,3 +294,16 @@ func TestExpireStaleSyncAndSessions(t *testing.T) {
 		t.Fatalf("expected ErrSessionNotFound after TTL eviction, got: %v", err)
 	}
 }
+
+func TestSameFileMetadataAndTouchWirelessSync(t *testing.T) {
+	// Second-level ADB mtime (*1e9) matches millisecond-level Android mtime (*1e6) in same second.
+	adbEntry := repo.FileEntry{Path: "DCIM/a.jpg", Size: 1234, MtimeNs: 1700000000_000_000_000}
+	androidItem := manifestItem{Path: "DCIM/a.jpg", Size: 1234, MtimeNs: 1700000000_456_000_000}
+	if !sameFileMetadata(adbEntry, androidItem) {
+		t.Fatalf("expected second-precision ADB mtime to match millisecond Android mtime in same second")
+	}
+	diffSec := manifestItem{Path: "DCIM/a.jpg", Size: 1234, MtimeNs: 1700000001_000_000_000}
+	if sameFileMetadata(adbEntry, diffSec) {
+		t.Fatalf("expected different seconds not to match")
+	}
+}

@@ -401,5 +401,7 @@
   "excludes.removeAria": "移除 {pattern}",
   "excludes.resetDefault": "恢復預設",
   "excludes.clearAll": "清空全部",
-  "excludes.done": "完成"
+  "excludes.done": "完成",
+  "stage.wirelessStopBtn": "停止",
+  "stage.wirelessDismissBtn": "關閉"
 }

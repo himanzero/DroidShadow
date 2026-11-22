@@ -28,9 +28,10 @@ type Session struct {
 	DeviceID       string
 	DeviceModel    string
 	AndroidVersion string
-	BaselineID     string
-	BaselineFiles  map[string]repo.FileEntry
-	Files          map[string]repo.FileEntry
+	BaselineID         string
+	BaselineFiles      map[string]repo.FileEntry
+	BaselineStructured map[string]repo.BlobRef
+	Files              map[string]repo.FileEntry
 	Unchanged      map[string]bool
 	Structured     map[string]repo.BlobRef
 	StartChunkSeq  uint64
@@ -255,16 +256,26 @@ func (s *Session) buildAndWriteSnapshotLocked(r *repo.Repo, tags []string, incom
 	}
 
 	var structuredCopy map[string]repo.BlobRef
-	if len(s.Structured) > 0 {
-		structuredCopy = make(map[string]repo.BlobRef, len(s.Structured))
-		kinds := make([]string, 0, len(s.Structured))
-		for k := range s.Structured {
+	if len(s.Structured) > 0 || (!incomplete && len(s.BaselineStructured) > 0) {
+		structuredCopy = make(map[string]repo.BlobRef, len(s.Structured)+len(s.BaselineStructured))
+		if !incomplete {
+			for k, ref := range s.BaselineStructured {
+				if k == "device_info" || k == "installed_apps" {
+					continue
+				}
+				structuredCopy[k] = ref
+			}
+		}
+		for k, ref := range s.Structured {
+			structuredCopy[k] = ref
+		}
+		kinds := make([]string, 0, len(structuredCopy))
+		for k := range structuredCopy {
 			kinds = append(kinds, k)
 		}
 		sort.Strings(kinds)
 		for _, k := range kinds {
-			ref := s.Structured[k]
-			structuredCopy[k] = ref
+			ref := structuredCopy[k]
 			stats.TotalBytes += ref.Size
 			for _, ch := range ref.Chunks {
 				countChunk(ch)

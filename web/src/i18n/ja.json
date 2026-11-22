@@ -401,5 +401,7 @@
   "excludes.removeAria": "{pattern} を削除",
   "excludes.resetDefault": "既定に戻す",
   "excludes.clearAll": "すべてクリア",
-  "excludes.done": "完了"
+  "excludes.done": "完了",
+  "stage.wirelessStopBtn": "停止",
+  "stage.wirelessDismissBtn": "閉じる"
 }

@@ -841,7 +841,7 @@ func (c *Client) TriggerCompanionSync(ctx context.Context, serial string, port i
 	}
 
 	cmd := fmt.Sprintf(
-		"am start -n com.driodshadow.companion/.MainActivity -a com.driodshadow.companion.ACTION_SYNC_NOW --ez auto_sync true --ei server_port %d",
+		"am start -n com.driodshadow.companion/.MainActivity -a com.driodshadow.companion.ACTION_SYNC_NOW --ez auto_sync true --ez structured_only true --ei server_port %d",
 		port,
 	)
 	if token != "" {

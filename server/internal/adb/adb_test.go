@@ -1119,3 +1119,71 @@ func TestBackupDeviceAbortsOnDisconnectAndRejectsTruncatedStream(t *testing.T) {
 		t.Fatalf("expected GetSnapshot(latest) to return complete snapshot %s, got %+v", completeRes.Snapshot.ID, latestComplete)
 	}
 }
+
+func TestBackupDeviceInheritsBaselinePersonalStructured(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	kdf := crypto.KDFParams{
+		Algorithm: "argon2id",
+		Salt:      []byte("adb-inh-salt-16!"),
+		Time:      1,
+		MemoryKiB: 8 * 1024,
+		Threads:   1,
+		KeyLen:    crypto.MasterKeySize,
+	}
+	r, err := repo.Init(filepath.Join(tmp, "vault.shadowrepo"), "pw", &repo.InitOptions{
+		Chunker:     chunker.Config{MinSize: 4096, AvgSize: 8192, MaxSize: 32768},
+		MaxPackSize: 1024 * 1024,
+		KDFParams:   &kdf,
+	})
+	if err != nil {
+		t.Fatalf("repo.Init failed: %v", err)
+	}
+	defer r.Close()
+
+	// Seed a baseline ADB snapshot containing personal structured data (contacts).
+	streamRes, err := r.PutStream(strings.NewReader(`[{"id":"1","display_name":"Ada"}]`))
+	if err != nil {
+		t.Fatalf("PutStream failed: %v", err)
+	}
+	seedSnap := &repo.Snapshot{
+		DeviceID: "HW1",
+		Source:   "adb",
+		Files:    nil,
+		Structured: map[string]repo.BlobRef{
+			"contacts": {
+				Name:        "contacts",
+				Size:        streamRes.TotalBytes,
+				Chunks:      streamRes.Chunks,
+				ContentHash: streamRes.ContentHash,
+				UpdatedAt:   time.Now().UTC(),
+			},
+		},
+	}
+	if err := r.WriteSnapshot(seedSnap); err != nil {
+		t.Fatalf("WriteSnapshot failed: %v", err)
+	}
+
+	m := &mockRunner{
+		devicesOut: "List of devices attached\nUSB1\tdevice product:P model:M device:D\n",
+		propsOut:   "[ro.serialno]: [HW1]\n[ro.product.model]: [M]\n",
+		files: map[string]*virtualFile{
+			"/sdcard/DCIM/photo.jpg": {
+				data:     []byte("img"),
+				mtimeSec: 1000,
+				mode:     "0644",
+			},
+		},
+	}
+	client := NewClientWithRunner(m)
+	res, err := BackupDevice(ctx, client, r, BackupOptions{
+		RemoteRoot: "/sdcard",
+		DeviceID:   "HW1",
+	})
+	if err != nil {
+		t.Fatalf("BackupDevice failed: %v", err)
+	}
+	if _, ok := res.Snapshot.Structured["contacts"]; !ok {
+		t.Fatalf("expected new ADB snapshot to inherit contacts from baseline, got %+v", res.Snapshot.Structured)
+	}
+}

@@ -401,5 +401,7 @@
   "excludes.removeAria": "Quitar {pattern}",
   "excludes.resetDefault": "Restablecer",
   "excludes.clearAll": "Limpiar todo",
-  "excludes.done": "Listo"
+  "excludes.done": "Listo",
+  "stage.wirelessStopBtn": "Detener",
+  "stage.wirelessDismissBtn": "Cerrar"
 }

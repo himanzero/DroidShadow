@@ -401,5 +401,7 @@
   "excludes.removeAria": "Supprimer {pattern}",
   "excludes.resetDefault": "Réinitialiser",
   "excludes.clearAll": "Tout effacer",
-  "excludes.done": "Terminé"
+  "excludes.done": "Terminé",
+  "stage.wirelessStopBtn": "Arrêter",
+  "stage.wirelessDismissBtn": "Fermer"
 }

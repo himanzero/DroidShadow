@@ -401,5 +401,7 @@
   "excludes.removeAria": "{pattern} 제거",
   "excludes.resetDefault": "기본값 복원",
   "excludes.clearAll": "모두 지우기",
-  "excludes.done": "완료"
+  "excludes.done": "완료",
+  "stage.wirelessStopBtn": "중지",
+  "stage.wirelessDismissBtn": "닫기"
 }

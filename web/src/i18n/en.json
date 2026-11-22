@@ -401,5 +401,7 @@
   "excludes.removeAria": "Remove {pattern}",
   "excludes.resetDefault": "Reset Defaults",
   "excludes.clearAll": "Clear All",
-  "excludes.done": "Done"
+  "excludes.done": "Done",
+  "stage.wirelessStopBtn": "Stop",
+  "stage.wirelessDismissBtn": "Dismiss"
 }

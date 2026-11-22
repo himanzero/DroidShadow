@@ -304,7 +304,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun handleRemoteSyncIntent(serverPort: Int, token: String?) {
+    fun handleRemoteSyncIntent(serverPort: Int, token: String?, structuredOnly: Boolean = false) {
         if (serverPort in 1..65535) {
             updateServerUrl("http://127.0.0.1:$serverPort")
         }
@@ -322,9 +322,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val state = _uiState.value
         val hasCategories = state.categories.any { it.granted && it.enabled }
-        val hasFiles = state.fileBackupEnabled && storageGranted && state.selectedBackupDirs.isNotEmpty()
+        val hasFiles = !structuredOnly && state.fileBackupEnabled && storageGranted && state.selectedBackupDirs.isNotEmpty()
         if (!state.syncing && (hasCategories || hasFiles)) {
-            syncSelected {}
+            syncSelected(structuredOnly = structuredOnly) {}
         }
     }
 
@@ -411,13 +411,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun syncSelected(onSuccessHaptic: () -> Unit) {
+    fun syncSelected(structuredOnly: Boolean = false, onSuccessHaptic: () -> Unit) {
         val ctx = getApplication<Application>()
         val state = _uiState.value
         val selected = state.categories.filter { it.granted && it.enabled }
         val storageGranted = FileBackupUploader.hasStoragePermission(ctx)
         val orderedDirs = FileBackupScanner.DEFAULT_DIRECTORIES.filter { it in state.selectedBackupDirs }
-        val doFileBackup = state.fileBackupEnabled && storageGranted && orderedDirs.isNotEmpty()
+        val doFileBackup = !structuredOnly && state.fileBackupEnabled && storageGranted && orderedDirs.isNotEmpty()
 
         if (selected.isEmpty() && !doFileBackup) {
             _uiState.update {

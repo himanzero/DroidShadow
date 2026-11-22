@@ -82,7 +82,12 @@ import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 
 class MainActivity : ComponentActivity() {
-    data class RemoteSyncRequest(val seq: Int, val port: Int, val token: String?)
+    data class RemoteSyncRequest(
+        val seq: Int,
+        val port: Int,
+        val token: String?,
+        val structuredOnly: Boolean = false,
+    )
     data class DeepLinkPairRequest(val seq: Int, val uri: String)
     data class RemoteRestoreRequest(
         val seq: Int,
@@ -158,8 +163,14 @@ class MainActivity : ComponentActivity() {
 
         val port = intent.getIntExtra("server_port", 0)
         val token = intent.getStringExtra("token")
+        val structuredOnly = intent.getBooleanExtra("structured_only", false)
         syncSeq += 1
-        remoteSyncReq.value = RemoteSyncRequest(seq = syncSeq, port = port, token = token)
+        remoteSyncReq.value = RemoteSyncRequest(
+            seq = syncSeq,
+            port = port,
+            token = token,
+            structuredOnly = structuredOnly,
+        )
     }
 }
 
@@ -182,7 +193,7 @@ fun DriodShadowCompanionScreen(
         val req = remoteSyncRequest ?: return@LaunchedEffect
         if (req.seq > lastHandledSeq.intValue) {
             lastHandledSeq.intValue = req.seq
-            vm.handleRemoteSyncIntent(req.port, req.token)
+            vm.handleRemoteSyncIntent(req.port, req.token, req.structuredOnly)
         }
     }
 

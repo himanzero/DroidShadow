@@ -95,7 +95,7 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 		displayModel = dev.Model
 	}
 
-	baselineID, baselineFiles, err := resolveBaseline(r, deviceID, dev.Serial, opts.ParentID)
+	baselineID, baselineFiles, baselineStructured, err := resolveBaseline(r, deviceID, dev.Serial, opts.ParentID)
 	if err != nil {
 		return nil, err
 	}
@@ -243,6 +243,11 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 	}
 
 	structured := make(map[string]repo.BlobRef)
+	for k, ref := range baselineStructured {
+		structured[k] = ref
+		stats.TotalBytes += ref.Size
+		stats.ReusedChunks += len(ref.Chunks)
+	}
 	if err := storeStructuredJSON(r, structured, "device_info", devInfo, &stats); err != nil {
 		return nil, fmt.Errorf("store device_info: %w", err)
 	}
@@ -324,22 +329,33 @@ func extractMDNSSerial(serial string) string {
 	return ""
 }
 
-func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID string) (string, map[string]repo.FileEntry, error) {
+func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID string) (string, map[string]repo.FileEntry, map[string]repo.BlobRef, error) {
 	baseline := make(map[string]repo.FileEntry)
+	inheritedStructured := make(map[string]repo.BlobRef)
+	copyPersonalStructured := func(src map[string]repo.BlobRef) {
+		for k, ref := range src {
+			if k == "device_info" || k == "installed_apps" {
+				continue
+			}
+			inheritedStructured[k] = ref
+		}
+	}
+
 	if parentID != "" && parentID != "latest" {
 		snap, err := r.GetSnapshot(parentID)
 		if err != nil {
-			return "", nil, err
+			return "", nil, nil, err
 		}
 		for _, f := range snap.Files {
 			baseline[f.Path] = f
 		}
-		return snap.ID, baseline, nil
+		copyPersonalStructured(snap.Structured)
+		return snap.ID, baseline, inheritedStructured, nil
 	}
 
 	snaps, err := r.ListSnapshots()
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	var (
 		matching []*repo.Snapshot
@@ -360,7 +376,7 @@ func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID string) (
 		candidates = fallback
 	}
 	if len(candidates) == 0 {
-		return "", baseline, nil
+		return "", baseline, inheritedStructured, nil
 	}
 
 	// Merge files from the newest complete snapshot plus any newer incomplete snapshots
@@ -380,6 +396,7 @@ func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID string) (
 		for _, f := range baseComplete.Files {
 			baseline[f.Path] = f
 		}
+		copyPersonalStructured(baseComplete.Structured)
 	}
 	// Apply newer incomplete snapshots from oldest to newest so the newest entry wins.
 	for i := len(newerIncomplete) - 1; i >= 0; i-- {
@@ -387,7 +404,7 @@ func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID string) (
 			baseline[f.Path] = f
 		}
 	}
-	return parentSnapID, baseline, nil
+	return parentSnapID, baseline, inheritedStructured, nil
 }
 
 func streamSingleRemoteFile(ctx context.Context, client *Client, serial string, rf RemoteFile, r *repo.Repo) (repo.FileEntry, repo.StreamResult, error) {
