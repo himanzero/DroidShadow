@@ -256,6 +256,13 @@ func TestScanRemoteFilesAndExcludes(t *testing.T) {
 			"/sdcard/Documents/Bob's \"Notes\".txt":        {data: []byte("txt"), mtimeSec: 1700000200, mode: "644"},
 			"/sdcard/DCIM/.thumbnails/thumb_001.jpg":       {data: []byte("thumb"), mtimeSec: 1700000300, mode: "660"},
 			"/sdcard/Download/pending.tmp":                 {data: []byte("tmp"), mtimeSec: 1700000400, mode: "660"},
+			"/sdcard/Download/cache":                       {data: []byte("c1"), mtimeSec: 1700000410, mode: "660"},
+			"/sdcard/Download/Cache":                       {data: []byte("c2"), mtimeSec: 1700000420, mode: "660"},
+			"/sdcard/Download/.cache":                      {data: []byte("c3"), mtimeSec: 1700000430, mode: "660"},
+			"/sdcard/Download/.Cache":                      {data: []byte("c4"), mtimeSec: 1700000440, mode: "660"},
+			"/sdcard/Pictures/Cache/img.png":               {data: []byte("c5"), mtimeSec: 1700000450, mode: "660"},
+			"/sdcard/Pictures/.cache/img2.png":             {data: []byte("c6"), mtimeSec: 1700000460, mode: "660"},
+			"/sdcard/Documents/mycache.txt":                {data: []byte("keep"), mtimeSec: 1700000470, mode: "644"},
 			"/sdcard/Android/media/com.tencent.mm/vid.mp4": {data: []byte("mp4"), mtimeSec: 1700000500, mode: "660"},
 		},
 		scanWarnings: "find: /sdcard/Android/data: Permission denied\n",
@@ -270,15 +277,16 @@ func TestScanRemoteFilesAndExcludes(t *testing.T) {
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "Permission denied") {
 		t.Fatalf("expected partial scan warning, got: %v", warnings)
 	}
-	if len(files) != 3 {
-		t.Fatalf("expected 3 non-excluded files, got %d: %+v", len(files), files)
+	if len(files) != 4 {
+		t.Fatalf("expected 4 non-excluded files, got %d: %+v", len(files), files)
 	}
 
-	gotPaths := []string{files[0].RelPath, files[1].RelPath, files[2].RelPath}
+	gotPaths := []string{files[0].RelPath, files[1].RelPath, files[2].RelPath, files[3].RelPath}
 	wantPaths := []string{
 		"Android/media/com.tencent.mm/vid.mp4",
 		"DCIM/Camera/照片 2026 (1).jpg",
 		"Documents/Bob's \"Notes\".txt",
+		"Documents/mycache.txt",
 	}
 	for i := range wantPaths {
 		if gotPaths[i] != wantPaths[i] {

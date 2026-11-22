@@ -19,6 +19,10 @@ object FileBackupScanner {
         "thumbnails",
     )
 
+    private val EXCLUDED_FILE_NAMES: Set<String> = setOf(
+        "cache",
+    )
+
     private val EXCLUDED_RELATIVE_PREFIXES: List<String> = listOf(
         "Android/data",
         "Android/obb",
@@ -111,6 +115,9 @@ object FileBackupScanner {
                 }
                 walkDirectory(canonicalRoot, child, childRel, seenPaths, out)
             } else if (child.isFile && child.canRead()) {
+                if (name.lowercase() in EXCLUDED_FILE_NAMES) {
+                    continue
+                }
                 if (!isWithinRoot(canonicalRoot, child)) {
                     continue
                 }

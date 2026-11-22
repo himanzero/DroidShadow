@@ -192,8 +192,16 @@ class FastCdcChunkerTest {
             touch("DCIM/.thumbnails/thumb1.jpg", "ignored")
             touch("DCIM/.nomedia", "")
             touch("Pictures/Cache/temp.png", "ignored")
+            touch("Pictures/cache/temp2.png", "ignored")
+            touch("Pictures/.cache/temp3.png", "ignored")
+            touch("Pictures/.Cache/temp4.png", "ignored")
             touch("Pictures/Vacation/beach.png", "png-data")
             touch("Documents/report.pdf", "pdf-data")
+            touch("Documents/cache", "ignored-file")
+            touch("Documents/Cache", "ignored-file")
+            touch("Documents/.cache", "ignored-file")
+            touch("Documents/.Cache", "ignored-file")
+            touch("Documents/mycache.txt", "keep-me")
             touch("Download/archive.zip", "zip-data")
             touch("Android/data/com.example/files/secret.txt", "ignored")
 
@@ -205,6 +213,7 @@ class FastCdcChunkerTest {
             assertEquals(
                 listOf(
                     "DCIM/Camera/IMG_001.jpg",
+                    "Documents/mycache.txt",
                     "Documents/report.pdf",
                     "Download/archive.zip",
                     "Pictures/Vacation/beach.png",

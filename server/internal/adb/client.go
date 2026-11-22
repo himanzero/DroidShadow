@@ -144,7 +144,7 @@ func NewClientWithRunner(r Runner) *Client {
 
 // DefaultExcludes returns default noisy/transient paths skipped during /sdcard scans.
 func DefaultExcludes() []string {
-	return []string{".thumbnails", "DCIM/.thumbnails", "*.tmp"}
+	return []string{".thumbnails", "DCIM/.thumbnails", "*.tmp", ".[Cc]ache", "[Cc]ache"}
 }
 
 // ShellQuote wraps s in POSIX single quotes, escaping embedded single quotes safely.
