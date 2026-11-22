@@ -61,14 +61,11 @@ export const SnapshotTimeline: React.FC<SnapshotTimelineProps> = ({
         <div className="timeline-strip" role="listbox" aria-label={t('timeline.title')}>
           {(() => {
             const latestCompleteId =
-              snapshots.find((s) => !s.incomplete && !(s.skipped_files && s.skipped_files > 0))
-                ?.id ?? null;
+              snapshots.find((s) => !s.incomplete)?.id ?? null;
             return snapshots.map((snap) => {
               const isSelected = snap.id === selectedId;
               const isConfirming = confirmId === snap.id;
-              const isIncomplete = Boolean(
-                snap.incomplete || (snap.skipped_files && snap.skipped_files > 0),
-              );
+              const isIncomplete = Boolean(snap.incomplete);
               return (
                 <div
                   key={snap.id}

@@ -1060,12 +1060,13 @@ func TestBackupDeviceAbortsOnDisconnectAndRejectsTruncatedStream(t *testing.T) {
 	if res.SkippedFiles != 1 || len(res.Snapshot.Files) != 1 || res.Snapshot.Files[0].Path != "DCIM/good.jpg" {
 		t.Fatalf("expected only good.jpg in snapshot and 1 skipped file, got skipped=%d files=%+v", res.SkippedFiles, res.Snapshot.Files)
 	}
-	if !res.Snapshot.Incomplete {
-		t.Fatalf("expected snapshot with skipped files to be marked Incomplete=true")
+	if res.Snapshot.Incomplete {
+		t.Fatalf("expected completed backup with skipped file to have Incomplete=false")
 	}
 
-	// Create a clean complete baseline snapshot so GetSnapshot("latest") has a valid baseline.
+	// Verify incremental backup immediately after skipped-file backup does NOT re-pull good.jpg.
 	delete(m.files, "/sdcard/DCIM/truncated.jpg")
+	prevStreams := m.streamCount
 	completeRes, err := BackupDevice(ctx, client, r, BackupOptions{
 		RemoteRoot: "/sdcard",
 		SkipErrors: true,
@@ -1073,8 +1074,11 @@ func TestBackupDeviceAbortsOnDisconnectAndRejectsTruncatedStream(t *testing.T) {
 	if err != nil {
 		t.Fatalf("clean baseline backup failed: %v", err)
 	}
-	if completeRes.Snapshot.Incomplete {
-		t.Fatalf("expected clean backup to have Incomplete=false")
+	if m.streamCount != prevStreams {
+		t.Fatalf("expected 0 re-pulled files on incremental backup, got %d streams", m.streamCount-prevStreams)
+	}
+	if completeRes.Snapshot.Stats.UnchangedFiles != 1 || completeRes.Snapshot.Stats.ChangedFiles != 0 {
+		t.Fatalf("expected 1 unchanged and 0 changed files, got %+v", completeRes.Snapshot.Stats)
 	}
 
 	// 2. Fatal ADB disconnect aborts the backup even when SkipErrors=true and records an interrupted snapshot.

@@ -283,7 +283,7 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 		Structured:   structured,
 		Stats:        stats,
 		Tags:         []string{"usb-adb"},
-		Incomplete:   skippedFiles > 0,
+		Incomplete:   false,
 		SkippedFiles: skippedFiles,
 	}
 	if err := r.WriteSnapshot(snap); err != nil {
@@ -341,28 +341,53 @@ func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID string) (
 	if err != nil {
 		return "", nil, err
 	}
-	var fallback *repo.Snapshot
+	var (
+		matching []*repo.Snapshot
+		fallback []*repo.Snapshot
+	)
 	for _, s := range snaps {
-		if s.Source != "adb" || s.Incomplete {
+		if s.Source != "adb" {
 			continue
 		}
 		if s.DeviceID == deviceID {
-			for _, f := range s.Files {
-				baseline[f.Path] = f
-			}
-			return s.ID, baseline, nil
-		}
-		if fallback == nil && ((transportSerial != "" && s.DeviceID == transportSerial) || (deviceID != "" && extractMDNSSerial(s.DeviceID) == deviceID)) {
-			fallback = s
+			matching = append(matching, s)
+		} else if (transportSerial != "" && s.DeviceID == transportSerial) || (deviceID != "" && extractMDNSSerial(s.DeviceID) == deviceID) {
+			fallback = append(fallback, s)
 		}
 	}
-	if fallback != nil {
-		for _, f := range fallback.Files {
+	candidates := matching
+	if len(candidates) == 0 {
+		candidates = fallback
+	}
+	if len(candidates) == 0 {
+		return "", baseline, nil
+	}
+
+	// Merge files from the newest complete snapshot plus any newer incomplete snapshots
+	// (newest wins per path) so interrupted backups still avoid re-pulling already-transferred files.
+	var parentSnapID string
+	var newerIncomplete []*repo.Snapshot
+	var baseComplete *repo.Snapshot
+	for _, s := range candidates {
+		if !s.Incomplete {
+			baseComplete = s
+			parentSnapID = s.ID
+			break
+		}
+		newerIncomplete = append(newerIncomplete, s)
+	}
+	if baseComplete != nil {
+		for _, f := range baseComplete.Files {
 			baseline[f.Path] = f
 		}
-		return fallback.ID, baseline, nil
 	}
-	return "", baseline, nil
+	// Apply newer incomplete snapshots from oldest to newest so the newest entry wins.
+	for i := len(newerIncomplete) - 1; i >= 0; i-- {
+		for _, f := range newerIncomplete[i].Files {
+			baseline[f.Path] = f
+		}
+	}
+	return parentSnapID, baseline, nil
 }
 
 func streamSingleRemoteFile(ctx context.Context, client *Client, serial string, rf RemoteFile, r *repo.Repo) (repo.FileEntry, repo.StreamResult, error) {
