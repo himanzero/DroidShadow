@@ -5,12 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"driodshadow/server/internal/adb"
 	"driodshadow/server/internal/chunker"
 	"driodshadow/server/internal/repo"
 )
@@ -305,5 +308,63 @@ func TestSameFileMetadataAndTouchWirelessSync(t *testing.T) {
 	diffSec := manifestItem{Path: "DCIM/a.jpg", Size: 1234, MtimeNs: 1700000001_000_000_000}
 	if sameFileMetadata(adbEntry, diffSec) {
 		t.Fatalf("expected different seconds not to match")
+	}
+}
+
+type zombieProbeRunner struct {
+	mu           sync.Mutex
+	disconnected []string
+}
+
+func (z *zombieProbeRunner) Run(_ context.Context, args ...string) ([]byte, []byte, error) {
+	if len(args) >= 1 && args[0] == "devices" {
+		return []byte(strings.Join([]string{
+			"List of devices attached",
+			"192.168.5.205:41607 device product:P model:M device:D",
+			"adb-12345._adb-tls-connect._tcp device product:P model:M device:D",
+			"USB123 device product:P model:M device:D",
+		}, "\n")), nil, nil
+	}
+	if len(args) >= 4 && args[0] == "-s" && args[2] == "shell" && args[3] == "echo ok" {
+		if args[1] == "192.168.5.205:41607" {
+			return nil, []byte("error: device offline"), errors.New("exit status 1")
+		}
+		return []byte("ok\n"), nil, nil
+	}
+	if len(args) >= 2 && args[0] == "disconnect" {
+		z.mu.Lock()
+		z.disconnected = append(z.disconnected, args[1])
+		z.mu.Unlock()
+		return []byte("disconnected " + args[1]), nil, nil
+	}
+	return nil, nil, nil
+}
+
+func (z *zombieProbeRunner) Stream(_ context.Context, _ ...string) (io.ReadCloser, func() ([]byte, error), error) {
+	return nil, nil, errors.New("not implemented")
+}
+
+func TestPruneStaleWirelessADB(t *testing.T) {
+	r := openTestRepo(t)
+	runner := &zombieProbeRunner{}
+	srv := NewServerWithOptions(r, "", WithADBClient(adb.NewClientWithRunner(runner)))
+	defer srv.Close()
+
+	// First failed probe (threshold=2) increments counter without disconnecting yet.
+	srv.pruneStaleWirelessADB(context.Background(), 2)
+	runner.mu.Lock()
+	firstCount := len(runner.disconnected)
+	runner.mu.Unlock()
+	if firstCount != 0 {
+		t.Fatalf("expected 0 disconnects after 1st failed probe, got %v", runner.disconnected)
+	}
+
+	// Second failed probe triggers disconnect strictly for the zombie host:port endpoint.
+	srv.pruneStaleWirelessADB(context.Background(), 2)
+	runner.mu.Lock()
+	got := append([]string(nil), runner.disconnected...)
+	runner.mu.Unlock()
+	if len(got) != 1 || got[0] != "192.168.5.205:41607" {
+		t.Fatalf("expected only zombie 192.168.5.205:41607 disconnected, got %v", got)
 	}
 }

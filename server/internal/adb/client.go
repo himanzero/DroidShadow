@@ -91,6 +91,34 @@ func IsWirelessSerial(serial string) bool {
 	return strings.Contains(s, ":")
 }
 
+// IsHostPortSerial reports whether an adb serial is an explicit host:port TCP endpoint
+// (which can be disconnected via `adb disconnect <host:port>`).
+func IsHostPortSerial(serial string) bool {
+	s := strings.TrimSpace(serial)
+	if s == "" || strings.Contains(s, "._tcp") {
+		return false
+	}
+	host, port, err := net.SplitHostPort(s)
+	return err == nil && host != "" && port != ""
+}
+
+// ProbeDevice performs a lightweight shell roundtrip to verify the ADB transport is alive.
+func (c *Client) ProbeDevice(ctx context.Context, serial string) error {
+	cleanSerial := strings.TrimSpace(serial)
+	if cleanSerial == "" || strings.HasPrefix(cleanSerial, "-") {
+		return errors.New("invalid device serial")
+	}
+	stdout, stderr, err := c.runner.Run(ctx, "-s", cleanSerial, "shell", "echo ok")
+	if err != nil {
+		msg := strings.TrimSpace(combineADBOutput(stdout, stderr))
+		if msg != "" {
+			return fmt.Errorf("adb probe %s: %s (%w)", cleanSerial, msg, err)
+		}
+		return fmt.Errorf("adb probe %s: %w", cleanSerial, err)
+	}
+	return nil
+}
+
 // DeviceInfo holds Android build properties queried via `getprop`.
 type DeviceInfo struct {
 	Serial         string `json:"serial"`

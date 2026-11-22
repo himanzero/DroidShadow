@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"sync"
 	"time"
 
+	"driodshadow/server/internal/adb"
 	"driodshadow/server/internal/repo"
 )
 
@@ -349,6 +351,11 @@ func (s *Server) startADBDeviceWatcher() {
 				if s.hub.count() == 0 || s.isADBBackupRunning() {
 					continue
 				}
+				if !s.isRestoreRunning() {
+					pruneCtx, pruneCancel := context.WithTimeout(context.Background(), 5*time.Second)
+					s.pruneStaleWirelessADB(pruneCtx, 2)
+					pruneCancel()
+				}
 				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 				payload := s.currentADBDevicesPayload(ctx)
 				cancel()
@@ -419,7 +426,93 @@ func (s *Server) startStaleSyncWatcher() {
 					defaultSessionUncommitTTL,
 					defaultSessionCommitTTL,
 				)
+				if !s.isADBBackupRunning() && !s.isRestoreRunning() {
+					pruneCtx, pruneCancel := context.WithTimeout(context.Background(), 5*time.Second)
+					s.pruneStaleWirelessADB(pruneCtx, 1)
+					pruneCancel()
+				}
 			}
 		}
 	}()
+}
+
+// pruneStaleWirelessADB probes idle host:port Wi-Fi ADB connections and disconnects
+// unresponsive/offline zombie endpoints so they do not block future installs or backups.
+func (s *Server) pruneStaleWirelessADB(ctx context.Context, failThreshold int) {
+	if failThreshold <= 0 {
+		failThreshold = 1
+	}
+	client, err := s.resolveADBClient()
+	if err != nil {
+		return
+	}
+	devices, err := client.ListDevices(ctx)
+	if err != nil {
+		return
+	}
+
+	activeHostPorts := make(map[string]struct{})
+	for _, d := range devices {
+		if !adb.IsHostPortSerial(d.Serial) {
+			continue
+		}
+		activeHostPorts[d.Serial] = struct{}{}
+
+		if d.State == "offline" {
+			discCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			_, _ = client.Disconnect(discCtx, d.Serial)
+			cancel()
+			s.clearStaleWifiFail(d.Serial)
+			log.Printf("adb: disconnected offline wireless endpoint %s", d.Serial)
+			continue
+		}
+		if d.State != "device" {
+			continue
+		}
+
+		probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		probeErr := client.ProbeDevice(probeCtx, d.Serial)
+		cancel()
+
+		if probeErr == nil {
+			s.clearStaleWifiFail(d.Serial)
+			continue
+		}
+
+		fails := s.incStaleWifiFail(d.Serial)
+		if fails >= failThreshold {
+			discCtx, dCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_, _ = client.Disconnect(discCtx, d.Serial)
+			dCancel()
+			s.clearStaleWifiFail(d.Serial)
+			log.Printf("adb: disconnected unresponsive zombie wireless endpoint %s after %d failed probe(s): %v", d.Serial, fails, probeErr)
+		}
+	}
+
+	// Clean up counters for endpoints no longer present.
+	s.staleWifiMu.Lock()
+	for serial := range s.staleWifiFails {
+		if _, ok := activeHostPorts[serial]; !ok {
+			delete(s.staleWifiFails, serial)
+		}
+	}
+	s.staleWifiMu.Unlock()
+}
+
+func (s *Server) incStaleWifiFail(serial string) int {
+	s.staleWifiMu.Lock()
+	defer s.staleWifiMu.Unlock()
+	if s.staleWifiFails == nil {
+		s.staleWifiFails = make(map[string]int)
+	}
+	s.staleWifiFails[serial]++
+	return s.staleWifiFails[serial]
+}
+
+func (s *Server) clearStaleWifiFail(serial string) {
+	s.staleWifiMu.Lock()
+	if s.staleWifiFails != nil {
+		delete(s.staleWifiFails, serial)
+	}
+	s.staleWifiMu.Unlock()
 }

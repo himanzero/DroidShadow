@@ -102,6 +102,9 @@ type Server struct {
 	wirelessMu       sync.Mutex
 	wirelessState    WirelessSyncState
 	wirelessLastEmit time.Time
+
+	staleWifiMu    sync.Mutex
+	staleWifiFails map[string]int
 }
 
 type restoreFilterEntry struct {
@@ -123,8 +126,9 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 		authToken:    authToken,
 		adbState:      ADBBackupState{State: "idle"},
 		restoreState:  RestoreJobState{State: "idle"},
-		wirelessState: WirelessSyncState{State: "idle"},
-		hub:           newSSEHub(),
+		wirelessState:  WirelessSyncState{State: "idle"},
+		staleWifiFails: make(map[string]int),
+		hub:            newSSEHub(),
 		sseStop:       make(chan struct{}),
 	}
 	for _, opt := range opts {
