@@ -46,10 +46,18 @@
     <string name="sync_err_failed">同步失败：%1$s</string>
 
     <string name="file_backup_section_title">相册与文件增量备份</string>
-    <string name="file_backup_desc">使用 FastCDC 与 BLAKE3 分块去重，将手机相册、文档与下载目录增量加密同步至电脑保险库。</string>
+    <string name="file_backup_desc">使用 FastCDC 与 BLAKE3 分块去重，全盘增量加密同步共享存储 (/sdcard)，并与 Web UI 排除规则双向同步。</string>
     <string name="file_backup_enable">同步时包含相册与文件</string>
     <string name="file_backup_perm_label">所有文件访问权限</string>
     <string name="btn_grant_all_files">授予文件访问权限</string>
+    <string name="file_backup_scope_label">扫描范围：全盘共享存储 (/sdcard)</string>
+    <string name="file_backup_excludes_label">排除规则 (%1$d)</string>
+    <string name="file_backup_exclude_hint">如 Download/Temp 或 *.tmp（Glob 通配符）</string>
+    <string name="file_backup_exclude_add">添加</string>
+    <string name="file_backup_exclude_regex_warn">此处使用 Glob 通配符（*、?、[...]），不支持正则表达式。</string>
+    <string name="file_backup_exclude_empty">当前无排除规则 — 将备份所有可访问文件。</string>
+    <string name="file_backup_exclude_reset">恢复默认</string>
+    <string name="file_backup_exclude_clear">清空</string>
     <string name="file_backup_dirs_label">选择备份目录</string>
     <string name="dir_dcim">相册 (DCIM)</string>
     <string name="dir_pictures">图片 (Pictures)</string>

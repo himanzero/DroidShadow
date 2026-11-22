@@ -435,9 +435,21 @@ fun DriodShadowCompanionScreen(
                         permLauncher.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE))
                     }
                 },
-                onToggleDir = { dir ->
+                onAddExclude = { pat ->
                     haptics.snap()
-                    vm.toggleBackupDir(dir)
+                    vm.addExcludePattern(pat)
+                },
+                onRemoveExclude = { pat ->
+                    haptics.tap()
+                    vm.removeExcludePattern(pat)
+                },
+                onResetExcludes = {
+                    haptics.snap()
+                    vm.resetDefaultExcludes()
+                },
+                onClearExcludes = {
+                    haptics.tap()
+                    vm.clearAllExcludes()
                 },
             )
 
@@ -789,8 +801,20 @@ private fun FileBackupCard(
     state: MainUiState,
     onToggleEnabled: (Boolean) -> Unit,
     onGrantStorage: () -> Unit,
-    onToggleDir: (String) -> Unit,
+    onAddExclude: (String) -> Unit,
+    onRemoveExclude: (String) -> Unit,
+    onResetExcludes: () -> Unit,
+    onClearExcludes: () -> Unit,
 ) {
+    var excludeInput by remember { mutableStateOf("") }
+    val looksLikeRegex = remember(excludeInput) {
+        val trimmed = excludeInput.trim()
+        trimmed.contains('^') ||
+            trimmed.contains('$') ||
+            trimmed.contains(".*") ||
+            trimmed.contains(".+") ||
+            trimmed.contains("\\.")
+    }
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -864,35 +888,111 @@ private fun FileBackupCard(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = stringResource(R.string.file_backup_scope_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = stringResource(R.string.file_backup_dirs_label),
+                    text = stringResource(R.string.file_backup_excludes_label, state.excludePatterns.size),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                FlowRow(
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    FileBackupScanner.DEFAULT_DIRECTORIES.forEach { dir ->
-                        val labelRes = when (dir) {
-                            "DCIM" -> R.string.dir_dcim
-                            "Pictures" -> R.string.dir_pictures
-                            "Documents" -> R.string.dir_documents
-                            "Download" -> R.string.dir_download
-                            else -> R.string.dir_documents
+                    OutlinedTextField(
+                        value = excludeInput,
+                        onValueChange = { excludeInput = it },
+                        enabled = !state.syncing,
+                        singleLine = true,
+                        placeholder = {
+                            Text(
+                                text = stringResource(R.string.file_backup_exclude_hint),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        enabled = !state.syncing && excludeInput.trim().isNotEmpty(),
+                        onClick = {
+                            onAddExclude(excludeInput)
+                            excludeInput = ""
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.file_backup_exclude_add),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+
+                if (looksLikeRegex) {
+                    Text(
+                        text = stringResource(R.string.file_backup_exclude_regex_warn),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = PrismCoral,
+                    )
+                }
+
+                if (state.excludePatterns.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.file_backup_exclude_empty),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        state.excludePatterns.forEach { pat ->
+                            FilterChip(
+                                selected = true,
+                                enabled = !state.syncing,
+                                onClick = { onRemoveExclude(pat) },
+                                label = {
+                                    Text(
+                                        text = "$pat  ×",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                },
+                            )
                         }
-                        FilterChip(
-                            selected = dir in state.selectedBackupDirs,
-                            enabled = !state.syncing && state.fileBackupEnabled,
-                            onClick = { onToggleDir(dir) },
-                            label = {
-                                Text(
-                                    text = stringResource(labelRes),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            },
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        enabled = !state.syncing,
+                        onClick = onResetExcludes,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.file_backup_exclude_reset),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    OutlinedButton(
+                        enabled = !state.syncing && state.excludePatterns.isNotEmpty(),
+                        onClick = onClearExcludes,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.file_backup_exclude_clear),
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }

@@ -46,10 +46,18 @@
     <string name="sync_err_failed">Sync failed: %1$s</string>
 
     <string name="file_backup_section_title">Photos &amp; Files Backup</string>
-    <string name="file_backup_desc">Incrementally chunk and deduplicate photos, documents, and downloads using FastCDC + BLAKE3.</string>
+    <string name="file_backup_desc">Incrementally chunk and deduplicate all shared storage (/sdcard) files using FastCDC + BLAKE3, synced with your Web UI exclude rules.</string>
     <string name="file_backup_enable">Include photos &amp; files in sync</string>
     <string name="file_backup_perm_label">All Files Access</string>
     <string name="btn_grant_all_files">Grant All Files Access</string>
+    <string name="file_backup_scope_label">Scan Scope: Full Shared Storage (/sdcard)</string>
+    <string name="file_backup_excludes_label">Exclude Patterns (%1$d)</string>
+    <string name="file_backup_exclude_hint">e.g. Download/Temp or *.tmp (Glob)</string>
+    <string name="file_backup_exclude_add">Add</string>
+    <string name="file_backup_exclude_regex_warn">Uses Glob wildcards (*, ?, [...]) instead of regex.</string>
+    <string name="file_backup_exclude_empty">No exclude patterns — all accessible files will be backed up.</string>
+    <string name="file_backup_exclude_reset">Reset Defaults</string>
+    <string name="file_backup_exclude_clear">Clear</string>
     <string name="file_backup_dirs_label">Folders to back up</string>
     <string name="dir_dcim">DCIM (Camera)</string>
     <string name="dir_pictures">Pictures</string>

@@ -82,6 +82,7 @@ data class MainUiState(
     val fileBackupEnabled: Boolean = false,
     val storagePermissionGranted: Boolean = false,
     val selectedBackupDirs: Set<String> = FileBackupScanner.DEFAULT_DIRECTORIES.toSet(),
+    val excludePatterns: List<String> = ExcludesStore.DEFAULT_EXCLUDES,
     val syncing: Boolean = false,
     val progressText: String = "",
     val syncResult: SyncResult = SyncResult.None,
@@ -160,6 +161,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             fileBackupEnabled = FileBackupUploader.isFileBackupEnabled(prefs),
             storagePermissionGranted = FileBackupUploader.hasStoragePermission(ctx),
             selectedBackupDirs = FileBackupUploader.getSelectedDirs(prefs),
+            excludePatterns = ExcludesStore.load(ctx).excludes,
             mtlsPaired = mtls.paired,
             mtlsDeviceId = mtls.deviceId,
             mtlsCaFingerprint = mtls.caFingerprint,
@@ -318,15 +320,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             cat.copy(granted = granted)
         }
         val storageGranted = FileBackupUploader.hasStoragePermission(ctx)
-        _uiState.update { it.copy(categories = refreshed, storagePermissionGranted = storageGranted) }
+        val latestExcludes = ExcludesStore.load(ctx).excludes
+        _uiState.update {
+            it.copy(
+                categories = refreshed,
+                storagePermissionGranted = storageGranted,
+                excludePatterns = latestExcludes,
+            )
+        }
         refreshPermissionsAndCounts()
 
         val state = _uiState.value
         val hasCategories = state.categories.any { it.granted && it.enabled }
-        val hasFiles = !structuredOnly && state.fileBackupEnabled && storageGranted && state.selectedBackupDirs.isNotEmpty()
+        val hasFiles = !structuredOnly && state.fileBackupEnabled && storageGranted
         if (!state.syncing && (hasCategories || hasFiles)) {
             syncSelected(structuredOnly = structuredOnly) {}
         }
+    }
+
+    fun addExcludePattern(raw: String) {
+        val cleaned = ExcludesStore.sanitize(listOf(raw)).firstOrNull() ?: return
+        val current = _uiState.value.excludePatterns
+        if (cleaned in current) return
+        val next = current + cleaned
+        ExcludesStore.save(getApplication(), next, System.currentTimeMillis())
+        _uiState.update { it.copy(excludePatterns = next) }
+    }
+
+    fun removeExcludePattern(pattern: String) {
+        val next = _uiState.value.excludePatterns.filterNot { it == pattern }
+        ExcludesStore.save(getApplication(), next, System.currentTimeMillis())
+        _uiState.update { it.copy(excludePatterns = next) }
+    }
+
+    fun resetDefaultExcludes() {
+        val next = ExcludesStore.DEFAULT_EXCLUDES
+        ExcludesStore.save(getApplication(), next, System.currentTimeMillis())
+        _uiState.update { it.copy(excludePatterns = next) }
+    }
+
+    fun clearAllExcludes() {
+        ExcludesStore.save(getApplication(), emptyList(), System.currentTimeMillis())
+        _uiState.update { it.copy(excludePatterns = emptyList()) }
     }
 
     fun toggleFileBackup(enabled: Boolean) {
@@ -418,7 +453,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val selected = state.categories.filter { it.granted && it.enabled }
         val storageGranted = FileBackupUploader.hasStoragePermission(ctx)
         val orderedDirs = FileBackupScanner.DEFAULT_DIRECTORIES.filter { it in state.selectedBackupDirs }
-        val doFileBackup = !structuredOnly && state.fileBackupEnabled && storageGranted && orderedDirs.isNotEmpty()
+        val doFileBackup = !structuredOnly && state.fileBackupEnabled && storageGranted
 
         if (selected.isEmpty() && !doFileBackup) {
             _uiState.update {
