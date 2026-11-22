@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"sync"
@@ -154,7 +156,7 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 					doneCnt++
 					cur := doneCnt
 					if streamErr != nil {
-						if opts.SkipErrors && poolCtx.Err() == nil {
+						if opts.SkipErrors && poolCtx.Err() == nil && !isFatalADBDisconnectErr(streamErr) {
 							skippedFiles++
 							warnings = append(warnings, fmt.Sprintf("skipped %s: %v", rf.RelPath, streamErr))
 						} else {
@@ -353,6 +355,9 @@ func streamSingleRemoteFile(ctx context.Context, client *Client, serial string, 
 	if closeErr != nil {
 		return repo.FileEntry{}, repo.StreamResult{}, closeErr
 	}
+	if rf.Size >= 0 && res.TotalBytes != rf.Size {
+		return repo.FileEntry{}, repo.StreamResult{}, fmt.Errorf("incomplete stream for %s: expected %d bytes, got %d", rf.RelPath, rf.Size, res.TotalBytes)
+	}
 
 	return repo.FileEntry{
 		Path:        rf.RelPath,
@@ -362,6 +367,36 @@ func streamSingleRemoteFile(ctx context.Context, client *Client, serial string, 
 		Chunks:      res.Chunks,
 		ContentHash: res.ContentHash,
 	}, res, nil
+}
+
+// isFatalADBDisconnectErr reports whether an error indicates an ADB transport
+// disconnection or cancellation rather than a per-file permission/missing-file error.
+func isFatalADBDisconnectErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "device ") && strings.Contains(msg, "not found") {
+		return true
+	}
+	for _, token := range []string{
+		"device offline",
+		"no devices",
+		"broken pipe",
+		"connection reset",
+		"protocol fault",
+		"transport error",
+		"device closed",
+		"adb server",
+	} {
+		if strings.Contains(msg, token) {
+			return true
+		}
+	}
+	return false
 }
 
 func storeStructuredJSON(r *repo.Repo, dst map[string]repo.BlobRef, name string, payload any, stats *repo.SnapshotStats) error {

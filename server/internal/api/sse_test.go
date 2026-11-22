@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -222,5 +223,74 @@ func TestWirelessSyncSSELifecycle(t *testing.T) {
 	}
 	if evCommit.FilesDone != 2 || evCommit.FilesTotal != 2 || evCommit.ChunksUploaded < 1 {
 		t.Fatalf("unexpected final counters on commit event: %+v", evCommit)
+	}
+}
+
+func TestExpireStaleSyncAndSessions(t *testing.T) {
+	r := openTestRepo(t)
+	const token = "sse-stale-token"
+	srv := NewServer(r, token)
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	events, stopEvents := startSSECollector(t, ts.URL+"/api/v1/events", token)
+	defer stopEvents()
+
+	// Wait until initial handshake completes so subscription is active.
+	deadline := time.After(3 * time.Second)
+	for subscribed := false; !subscribed; {
+		select {
+		case frame, ok := <-events:
+			if !ok {
+				t.Fatalf("SSE stream closed during handshake")
+			}
+			if frame.Event == "adb_backup" {
+				subscribed = true
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for initial SSE handshake")
+		}
+	}
+
+	sess, err := srv.sessions.Create("dev-stale", "Pixel", "15", "", nil, 0)
+	if err != nil {
+		t.Fatalf("sessions.Create failed: %v", err)
+	}
+	srv.emitWirelessStart(sess)
+
+	evStart := waitForWirelessEvent(t, events, "start")
+	if evStart.State != "syncing" {
+		t.Fatalf("expected syncing state, got %+v", evStart)
+	}
+
+	// Not yet expired: state and session remain intact.
+	now := time.Now().UTC()
+	srv.expireStaleSyncAndSessions(now.Add(1*time.Minute), 5*time.Minute, 30*time.Minute, 10*time.Minute)
+	if _, err := srv.sessions.Get(sess.ID); err != nil {
+		t.Fatalf("expected active session to remain before TTL, got err: %v", err)
+	}
+	srv.wirelessMu.Lock()
+	curState := srv.wirelessState.State
+	srv.wirelessMu.Unlock()
+	if curState != "syncing" {
+		t.Fatalf("expected wirelessState to remain syncing before timeout, got %q", curState)
+	}
+
+	// Past wireless timeout, before session TTL: wirelessState resets to idle and broadcasts SSE.
+	srv.expireStaleSyncAndSessions(now.Add(6*time.Minute), 5*time.Minute, 30*time.Minute, 10*time.Minute)
+	evIdle := waitForWirelessEvent(t, events, "")
+	if evIdle.State != "idle" {
+		t.Fatalf("expected wirelessState reset to idle, got %+v", evIdle)
+	}
+	if _, err := srv.sessions.Get(sess.ID); err != nil {
+		t.Fatalf("expected session to still exist before uncommitted TTL, got err: %v", err)
+	}
+
+	// Past uncommitted session TTL: session is evicted from memory.
+	srv.expireStaleSyncAndSessions(now.Add(35*time.Minute), 5*time.Minute, 30*time.Minute, 10*time.Minute)
+	if _, err := srv.sessions.Get(sess.ID); !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("expected ErrSessionNotFound after TTL eviction, got: %v", err)
 	}
 }

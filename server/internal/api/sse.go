@@ -11,7 +11,12 @@ import (
 	"driodshadow/server/internal/repo"
 )
 
-const wirelessSyncThrottle = 250 * time.Millisecond
+const (
+	wirelessSyncThrottle       = 250 * time.Millisecond
+	defaultWirelessSyncTimeout = 5 * time.Minute
+	defaultSessionUncommitTTL  = 30 * time.Minute
+	defaultSessionCommitTTL    = 10 * time.Minute
+)
 
 // WirelessSyncState tracks live progress of an active companion / protocol-v1 backup session.
 type WirelessSyncState struct {
@@ -347,6 +352,49 @@ func (s *Server) startADBDeviceWatcher() {
 					lastDigest = digest
 					s.publishEvent("adb_devices", payload)
 				}
+			}
+		}
+	}()
+}
+
+func (s *Server) expireStaleSyncAndSessions(now time.Time, wirelessTimeout, uncommittedTTL, committedTTL time.Duration) {
+	if s.sessions != nil {
+		s.sessions.CleanupExpired(now, uncommittedTTL, committedTTL)
+	}
+
+	var resetPayload *WirelessSyncState
+	s.wirelessMu.Lock()
+	if s.wirelessState.State == "syncing" && !s.wirelessState.UpdatedAt.IsZero() && now.Sub(s.wirelessState.UpdatedAt) >= wirelessTimeout {
+		s.wirelessState = WirelessSyncState{State: "idle"}
+		s.wirelessLastEmit = time.Time{}
+		cp := s.wirelessState
+		resetPayload = &cp
+	}
+	s.wirelessMu.Unlock()
+
+	if resetPayload != nil {
+		s.publishEvent("wireless_sync", *resetPayload)
+	}
+}
+
+func (s *Server) startStaleSyncWatcher() {
+	s.sseWG.Add(1)
+	go func() {
+		defer s.sseWG.Done()
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-s.sseStop:
+				return
+			case now := <-ticker.C:
+				s.expireStaleSyncAndSessions(
+					now.UTC(),
+					defaultWirelessSyncTimeout,
+					defaultSessionUncommitTTL,
+					defaultSessionCommitTTL,
+				)
 			}
 		}
 	}()

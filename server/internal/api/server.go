@@ -180,6 +180,7 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 
 	s.handler = s.withAuth(mux)
 	s.startADBDeviceWatcher()
+	s.startStaleSyncWatcher()
 	return s
 }
 
@@ -1205,6 +1206,7 @@ func (s *Server) loadMutableSession(w http.ResponseWriter, id string) (*Session,
 		writeError(w, http.StatusConflict, "session already committed")
 		return nil, false
 	}
+	sess.Touch()
 	return sess, true
 }
 

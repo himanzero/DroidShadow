@@ -377,6 +377,7 @@ func serveWithConfig(cfg serveConfig) error {
 	httpSrv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       120 * time.Second,
 	}
 
 	var tlsSrv *http.Server
@@ -384,6 +385,7 @@ func serveWithConfig(cfg serveConfig) error {
 		tlsSrv = &http.Server{
 			Handler:           apiSrv.Handler(),
 			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       120 * time.Second,
 		}
 	}
 

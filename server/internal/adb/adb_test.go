@@ -22,10 +22,11 @@ import (
 )
 
 type virtualFile struct {
-	data     []byte
-	mtimeSec int64
-	mode     string
-	catErr   error
+	data         []byte
+	reportedSize int64
+	mtimeSec     int64
+	mode         string
+	catErr       error
 }
 
 type mockRunner struct {
@@ -140,7 +141,11 @@ func (m *mockRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, e
 				if mode == "" {
 					mode = "660"
 				}
-				fmt.Fprintf(&out, "%d %d %s %s\n", len(vf.data), vf.mtimeSec, mode, statPath)
+				size := int64(len(vf.data))
+				if vf.reportedSize > 0 {
+					size = vf.reportedSize
+				}
+				fmt.Fprintf(&out, "%d %d %s %s\n", size, vf.mtimeSec, mode, statPath)
 			}
 			return []byte(out.String()), []byte(m.scanWarnings), m.scanErr
 		}
@@ -1002,5 +1007,78 @@ func TestListAndResolveDevicesPreferUSB(t *testing.T) {
 	}, "\n")
 	if _, err := client.ResolveDevice(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "--serial") {
 		t.Fatalf("expected --serial ambiguity error for 2 Wi-Fi devices, got: %v", err)
+	}
+}
+
+func TestBackupDeviceAbortsOnDisconnectAndRejectsTruncatedStream(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	kdf := crypto.KDFParams{
+		Algorithm: "argon2id",
+		Salt:      []byte("adb-disc-salt-16"),
+		Time:      1,
+		MemoryKiB: 8 * 1024,
+		Threads:   1,
+		KeyLen:    crypto.MasterKeySize,
+	}
+	r, err := repo.Init(filepath.Join(tmp, "vault.shadowrepo"), "pw", &repo.InitOptions{
+		Chunker:     chunker.Config{MinSize: 4096, AvgSize: 8192, MaxSize: 32768},
+		MaxPackSize: 1024 * 1024,
+		KDFParams:   &kdf,
+	})
+	if err != nil {
+		t.Fatalf("repo.Init failed: %v", err)
+	}
+	defer r.Close()
+
+	// 1. Truncated stream (size mismatch) is rejected and skipped when SkipErrors=true.
+	m := &mockRunner{
+		devicesOut: "List of devices attached\nUSB1\tdevice product:P model:M device:D\n",
+		propsOut:   "[ro.serialno]: [HW1]\n[ro.product.model]: [M]\n",
+		files: map[string]*virtualFile{
+			"/sdcard/DCIM/good.jpg": {
+				data:     []byte("valid-jpeg-bytes"),
+				mtimeSec: 1000,
+				mode:     "0644",
+			},
+			"/sdcard/DCIM/truncated.jpg": {
+				data:         []byte("half"),
+				reportedSize: 1024,
+				mtimeSec:     2000,
+				mode:         "0644",
+			},
+		},
+	}
+	client := NewClientWithRunner(m)
+	res, err := BackupDevice(ctx, client, r, BackupOptions{
+		RemoteRoot: "/sdcard",
+		SkipErrors: true,
+	})
+	if err != nil {
+		t.Fatalf("expected truncated file to be skipped with SkipErrors=true, got err: %v", err)
+	}
+	if res.SkippedFiles != 1 || len(res.Snapshot.Files) != 1 || res.Snapshot.Files[0].Path != "DCIM/good.jpg" {
+		t.Fatalf("expected only good.jpg in snapshot and 1 skipped file, got skipped=%d files=%+v", res.SkippedFiles, res.Snapshot.Files)
+	}
+
+	// 2. Fatal ADB disconnect aborts the backup even when SkipErrors=true.
+	m.files["/sdcard/DCIM/disconnected.jpg"] = &virtualFile{
+		data:     []byte("ignored"),
+		mtimeSec: 3000,
+		mode:     "0644",
+		catErr:   errors.New("adb: device 'USB1' not found"),
+	}
+	if _, err := BackupDevice(ctx, client, r, BackupOptions{
+		RemoteRoot: "/sdcard",
+		SkipErrors: true,
+	}); err == nil {
+		t.Fatal("expected BackupDevice to abort on fatal ADB disconnect error even with SkipErrors=true")
+	}
+	snaps, err := r.ListSnapshots()
+	if err != nil {
+		t.Fatalf("ListSnapshots failed: %v", err)
+	}
+	if len(snaps) != 1 {
+		t.Fatalf("expected no incomplete snapshot written on disconnect, got %d snapshots", len(snaps))
 	}
 }

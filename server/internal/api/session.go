@@ -35,6 +35,7 @@ type Session struct {
 	Structured     map[string]repo.BlobRef
 	StartChunkSeq  uint64
 	StartedAt      time.Time
+	LastActivity   time.Time
 	Committed      bool
 }
 
@@ -61,6 +62,7 @@ func (m *SessionManager) Create(deviceID, deviceModel, androidVersion, baselineI
 		baselineFiles = make(map[string]repo.FileEntry)
 	}
 
+	now := time.Now().UTC()
 	sess := &Session{
 		ID:             hex.EncodeToString(idBytes),
 		DeviceID:       deviceID,
@@ -72,7 +74,8 @@ func (m *SessionManager) Create(deviceID, deviceModel, androidVersion, baselineI
 		Unchanged:      make(map[string]bool),
 		Structured:     make(map[string]repo.BlobRef),
 		StartChunkSeq:  startChunkSeq,
-		StartedAt:      time.Now().UTC(),
+		StartedAt:      now,
+		LastActivity:   now,
 	}
 
 	m.mu.Lock()
@@ -91,6 +94,57 @@ func (m *SessionManager) Get(id string) (*Session, error) {
 		return nil, ErrSessionNotFound
 	}
 	return sess, nil
+}
+
+// Touch updates the session's last-activity timestamp.
+func (s *Session) Touch() {
+	s.mu.Lock()
+	s.LastActivity = time.Now().UTC()
+	s.mu.Unlock()
+}
+
+// CleanupExpired evicts stale sessions from memory based on whether they have committed.
+func (m *SessionManager) CleanupExpired(now time.Time, uncommittedTTL, committedTTL time.Duration) int {
+	m.mu.RLock()
+	candidates := make([]*Session, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		candidates = append(candidates, s)
+	}
+	m.mu.RUnlock()
+
+	var expiredIDs []string
+	for _, s := range candidates {
+		s.mu.Lock()
+		last := s.LastActivity
+		if last.IsZero() {
+			last = s.StartedAt
+		}
+		committed := s.Committed
+		s.mu.Unlock()
+
+		ttl := uncommittedTTL
+		if committed {
+			ttl = committedTTL
+		}
+		if ttl > 0 && now.Sub(last) >= ttl {
+			expiredIDs = append(expiredIDs, s.ID)
+		}
+	}
+
+	if len(expiredIDs) == 0 {
+		return 0
+	}
+
+	m.mu.Lock()
+	removed := 0
+	for _, id := range expiredIDs {
+		if _, ok := m.sessions[id]; ok {
+			delete(m.sessions, id)
+			removed++
+		}
+	}
+	m.mu.Unlock()
+	return removed
 }
 
 // Commit finalizes the session, builds a Snapshot with deduplication stats, and persists it to r.
