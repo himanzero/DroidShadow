@@ -124,6 +124,8 @@
   "guide.wifiMdnsEmpty": "감지된 mDNS 무선 디버깅 서비스가 없습니다. 무선 디버깅이 켜져 있고 같은 Wi-Fi에 연결되어 있는지 확인하세요.",
   "guide.wifiMdnsRolePair": "페어링",
   "guide.wifiMdnsRoleConnect": "연결",
+  "guide.wifiMdnsConnectedHint": "현재 활성 mDNS 브로드캐스트는 없지만 다음 무선 ADB가 이미 연결되어 있습니다:",
+  "guide.wifiMdnsConnectedBadge": "연결됨",
   "guide.wifiStep1Title": "1단계 · 기기 페어링 (최초 1회)",
   "guide.wifiStep1Desc": "휴대폰에서 '페어링 코드로 기기 페어링'을 탭하고 표시된 IP:포트와 6자리 코드를 입력하세요.",
   "guide.wifiPairAddrLabel": "페어링 IP : 포트",

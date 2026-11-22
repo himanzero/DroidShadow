@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"driodshadow/server/internal/adb"
@@ -85,14 +86,9 @@ func (s *Server) currentADBDevicesPayload(ctx context.Context) map[string]any {
 		}
 	}
 
-	idleForPrune := !s.isADBBackupRunning() && !s.isRestoreRunning()
 	views := make([]ADBDeviceView, 0, len(rawDevices))
 	for _, d := range rawDevices {
-		if idleForPrune && d.State == "offline" && adb.IsHostPortSerial(d.Serial) {
-			discCtx, discCancel := context.WithTimeout(ctx, 2*time.Second)
-			_, _ = client.Disconnect(discCtx, d.Serial)
-			discCancel()
-			s.clearStaleWifiFail(d.Serial)
+		if s.isZombieWifiHidden(d.Serial) {
 			continue
 		}
 		view := ADBDeviceView{
@@ -106,17 +102,9 @@ func (s *Server) currentADBDevicesPayload(ctx context.Context) map[string]any {
 			TransportID: d.TransportID,
 		}
 		if d.State == "device" {
-			infoCtx, infoCancel := context.WithTimeout(ctx, 2*time.Second)
+			infoCtx, infoCancel := context.WithTimeout(ctx, 3*time.Second)
 			info, infoErr := client.GetDeviceInfo(infoCtx, d.Serial)
 			infoCancel()
-			if infoErr != nil && idleForPrune && adb.IsHostPortSerial(d.Serial) {
-				discCtx, discCancel := context.WithTimeout(context.Background(), 2*time.Second)
-				_, _ = client.Disconnect(discCtx, d.Serial)
-				discCancel()
-				s.clearStaleWifiFail(d.Serial)
-				log.Printf("adb: disconnected unresponsive wireless endpoint %s during device listing: %v", d.Serial, infoErr)
-				continue
-			}
 			if infoErr == nil {
 				if info.MarketName != "" {
 					view.MarketName = info.MarketName
@@ -338,12 +326,6 @@ func (s *Server) handleADBMDNS(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	if !s.isADBBackupRunning() && !s.isRestoreRunning() {
-		pruneCtx, pruneCancel := context.WithTimeout(ctx, 3*time.Second)
-		s.pruneStaleWirelessADB(pruneCtx, 1)
-		pruneCancel()
-	}
-
 	services, err := client.DiscoverMDNS(ctx)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -353,11 +335,49 @@ func (s *Server) handleADBMDNS(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if s.mdnsReachable != nil {
+		services = filterReachableMDNS(services, s.mdnsReachable)
+	} else if s.adbClient == nil {
+		services = filterReachableMDNS(services, checkTCPReachable)
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"available": true,
 		"services":  services,
 	})
+}
+
+func checkTCPReachable(addr string) bool {
+	conn, err := net.DialTimeout("tcp", addr, 800*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
+func filterReachableMDNS(services []adb.MDNSService, probe func(string) bool) []adb.MDNSService {
+	if len(services) == 0 || probe == nil {
+		return services
+	}
+	keep := make([]bool, len(services))
+	var wg sync.WaitGroup
+	for i, svc := range services {
+		wg.Add(1)
+		go func(idx int, addr string) {
+			defer wg.Done()
+			keep[idx] = probe(addr)
+		}(i, svc.Address)
+	}
+	wg.Wait()
+
+	out := make([]adb.MDNSService, 0, len(services))
+	for i, svc := range services {
+		if keep[i] {
+			out = append(out, svc)
+		}
+	}
+	return out
 }
 
 func (s *Server) handleADBPair(w http.ResponseWriter, r *http.Request) {

@@ -124,6 +124,8 @@
   "guide.wifiMdnsEmpty": "mDNS ワイヤレスデバッグサービスが検出されませんでした。ワイヤレスデバッグがオンで同じ Wi-Fi に接続されているか確認してください。",
   "guide.wifiMdnsRolePair": "ペアリング",
   "guide.wifiMdnsRoleConnect": "接続",
+  "guide.wifiMdnsConnectedHint": "現在アクティブな mDNS ブロードキャストはありませんが、以下のワイヤレス ADB がすでに接続されています：",
+  "guide.wifiMdnsConnectedBadge": "接続済み",
   "guide.wifiStep1Title": "手順 1 · 端末をペアリング（初回のみ）",
   "guide.wifiStep1Desc": "端末で「ペア設定コードによるデバイスのペア設定」をタップし、表示された IP:ポート と 6桁コードを入力してください。",
   "guide.wifiPairAddrLabel": "ペアリング IP : ポート",

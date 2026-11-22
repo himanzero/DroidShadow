@@ -689,6 +689,9 @@ export const VaultStage: React.FC<VaultStageProps> = ({
         adbAvailable={Boolean(adbDevices?.available)}
         hasReadyDevice={Boolean(readyDevice)}
         hasUnauthDevice={Boolean(unauthDevice)}
+        connectedWifiDevices={(adbDevices?.devices ?? []).filter(
+          (d) => d.transport === 'wifi' && d.state === 'device',
+        )}
         initialTab={guideTab}
         onDeviceConnected={onRefreshDevices}
       />

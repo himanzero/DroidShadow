@@ -105,6 +105,8 @@ type Server struct {
 
 	staleWifiMu    sync.Mutex
 	staleWifiFails map[string]int
+
+	mdnsReachable func(addr string) bool
 }
 
 type restoreFilterEntry struct {

@@ -124,6 +124,8 @@
   "guide.wifiMdnsEmpty": "尚未偵測到 mDNS 無線偵錯服務。請確認手機已開啟無線偵錯，且與電腦連接同一 Wi-Fi。",
   "guide.wifiMdnsRolePair": "配對",
   "guide.wifiMdnsRoleConnect": "連接",
+  "guide.wifiMdnsConnectedHint": "暫未收到新的 mDNS 廣播，但以下無線 ADB 連線已在線：",
+  "guide.wifiMdnsConnectedBadge": "已連接",
   "guide.wifiStep1Title": "步驟 1 · 配對裝置（首次）",
   "guide.wifiStep1Desc": "在手機上點選「使用配對碼配對裝置」，然後輸入配對 IP:連接埠與 6 位數字配對碼。",
   "guide.wifiPairAddrLabel": "配對 IP : 連接埠",

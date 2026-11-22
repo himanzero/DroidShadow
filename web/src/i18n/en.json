@@ -124,6 +124,8 @@
   "guide.wifiMdnsEmpty": "No mDNS Wireless Debugging services detected yet. Make sure Wireless debugging is toggled on and both devices share the same Wi-Fi.",
   "guide.wifiMdnsRolePair": "Pair",
   "guide.wifiMdnsRoleConnect": "Connect",
+  "guide.wifiMdnsConnectedHint": "No active mDNS broadcast right now, but wireless ADB is already connected:",
+  "guide.wifiMdnsConnectedBadge": "Connected",
   "guide.wifiStep1Title": "Step 1 · Pair Device (First Time)",
   "guide.wifiStep1Desc": "Tap \"Pair device with pairing code\" on your phone, then enter the pairing IP:Port and 6-digit code.",
   "guide.wifiPairAddrLabel": "Pairing IP : Port",

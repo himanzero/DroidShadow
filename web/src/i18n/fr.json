@@ -124,6 +124,8 @@
   "guide.wifiMdnsEmpty": "Aucun service de débogage sans fil mDNS détecté. Vérifiez que le débogage sans fil est activé sur le même Wi-Fi.",
   "guide.wifiMdnsRolePair": "Jumeler",
   "guide.wifiMdnsRoleConnect": "Connecter",
+  "guide.wifiMdnsConnectedHint": "Aucune diffusion mDNS active pour le moment, mais ADB sans fil est déjà connecté :",
+  "guide.wifiMdnsConnectedBadge": "Connecté",
   "guide.wifiStep1Title": "Étape 1 · Jumeler l’appareil (première fois)",
   "guide.wifiStep1Desc": "Appuyez sur « Associer l’appareil avec un code d’association » sur votre téléphone, puis saisissez l’IP:Port et le code à 6 chiffres.",
   "guide.wifiPairAddrLabel": "IP : Port de jumelage",

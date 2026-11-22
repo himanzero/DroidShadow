@@ -124,6 +124,8 @@
   "guide.wifiMdnsEmpty": "Aún no se detectaron servicios mDNS de depuración inalámbrica. Asegúrate de que esté activada en el mismo Wi-Fi.",
   "guide.wifiMdnsRolePair": "Emparejar",
   "guide.wifiMdnsRoleConnect": "Conectar",
+  "guide.wifiMdnsConnectedHint": "No hay difusión mDNS activa en este momento, pero ADB inalámbrico ya está conectado:",
+  "guide.wifiMdnsConnectedBadge": "Conectado",
   "guide.wifiStep1Title": "Paso 1 · Emparejar dispositivo (primera vez)",
   "guide.wifiStep1Desc": "Pulsa «Emparejar dispositivo con código de emparejamiento» en el teléfono e introduce la IP:Puerto y el código de 6 dígitos.",
   "guide.wifiPairAddrLabel": "IP : Puerto de emparejamiento",

@@ -347,39 +347,34 @@ func (z *zombieProbeRunner) Stream(_ context.Context, _ ...string) (io.ReadClose
 	return nil, nil, errors.New("not implemented")
 }
 
-func TestPruneStaleWirelessADB(t *testing.T) {
+func TestHideUnreachableZombieWirelessADB(t *testing.T) {
 	r := openTestRepo(t)
 	runner := &zombieProbeRunner{}
 	srv := NewServerWithOptions(r, "", WithADBClient(adb.NewClientWithRunner(runner)))
 	defer srv.Close()
 
-	// First failed probe (threshold=2) increments counter without disconnecting yet.
-	srv.pruneStaleWirelessADB(context.Background(), 2)
-	runner.mu.Lock()
-	firstCount := len(runner.disconnected)
-	runner.mu.Unlock()
-	if firstCount != 0 {
-		t.Fatalf("expected 0 disconnects after 1st failed probe, got %v", runner.disconnected)
+	// Probes 1..7 keep the endpoint visible and never call adb disconnect.
+	for i := 1; i <= 7; i++ {
+		srv.probeStaleWirelessADB(context.Background(), 8)
+		if srv.isZombieWifiHidden("192.168.5.205:41607") {
+			t.Fatalf("expected endpoint not hidden after %d failed probes", i)
+		}
 	}
 
-	// Second failed probe triggers disconnect strictly for the zombie host:port endpoint.
-	srv.pruneStaleWirelessADB(context.Background(), 2)
+	// 8th consecutive failed probe hides the zombie from UI device listings without calling disconnect.
+	srv.probeStaleWirelessADB(context.Background(), 8)
 	runner.mu.Lock()
-	got := append([]string(nil), runner.disconnected...)
+	discCount := len(runner.disconnected)
 	runner.mu.Unlock()
-	if len(got) != 1 || got[0] != "192.168.5.205:41607" {
-		t.Fatalf("expected only zombie 192.168.5.205:41607 disconnected, got %v", got)
+	if discCount != 0 {
+		t.Fatalf("expected 0 adb disconnect calls, got %v", runner.disconnected)
 	}
 
-	// Verify currentADBDevicesPayload also skips & disconnects unresponsive host:port immediately.
-	runner.mu.Lock()
-	runner.disconnected = nil
-	runner.mu.Unlock()
 	payload := srv.currentADBDevicesPayload(context.Background())
 	devs, _ := payload["devices"].([]ADBDeviceView)
 	for _, d := range devs {
 		if d.Serial == "192.168.5.205:41607" {
-			t.Fatalf("expected zombie 192.168.5.205:41607 to be excluded from device listing, got %+v", devs)
+			t.Fatalf("expected zombie 192.168.5.205:41607 to be hidden from device listing after 8 failures, got %+v", devs)
 		}
 	}
 }

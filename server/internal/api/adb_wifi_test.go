@@ -255,3 +255,33 @@ func TestSanitizeExcludePatternsAndDefaultExcludes(t *testing.T) {
 		t.Fatalf("expected empty slice preserved, got len=%d err=%v", len(empty), err)
 	}
 }
+
+func TestHandleADBMDNSFiltersUnreachableCache(t *testing.T) {
+	runner := &stubWiFiRunner{
+		mdnsOut: `List of discovered mdns services
+adb-x6 (2)	_adb-tls-connect._tcp	192.168.5.205:39821
+adb-x6	_adb-tls-connect._tcp	192.168.5.205:41501
+`,
+	}
+	srv := NewServerWithOptions(nil, "", WithADBClient(adb.NewClientWithRunner(runner)))
+	srv.mdnsReachable = func(addr string) bool {
+		return addr == "192.168.5.205:39821"
+	}
+	defer srv.Close()
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/adb/mdns", nil)
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Services []adb.MDNSService `json:"services"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode resp failed: %v", err)
+	}
+	if len(resp.Services) != 1 || resp.Services[0].Address != "192.168.5.205:39821" {
+		t.Fatalf("expected only reachable 192.168.5.205:39821, got %+v", resp.Services)
+	}
+}

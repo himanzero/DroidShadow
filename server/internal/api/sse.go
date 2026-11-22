@@ -352,9 +352,9 @@ func (s *Server) startADBDeviceWatcher() {
 					continue
 				}
 				if !s.isRestoreRunning() {
-					pruneCtx, pruneCancel := context.WithTimeout(context.Background(), 5*time.Second)
-					s.pruneStaleWirelessADB(pruneCtx, 2)
-					pruneCancel()
+					probeCtx, probeCancel := context.WithTimeout(context.Background(), 4*time.Second)
+					s.probeStaleWirelessADB(probeCtx, 8)
+					probeCancel()
 				}
 				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 				payload := s.currentADBDevicesPayload(ctx)
@@ -426,21 +426,19 @@ func (s *Server) startStaleSyncWatcher() {
 					defaultSessionUncommitTTL,
 					defaultSessionCommitTTL,
 				)
-				if !s.isADBBackupRunning() && !s.isRestoreRunning() {
-					pruneCtx, pruneCancel := context.WithTimeout(context.Background(), 5*time.Second)
-					s.pruneStaleWirelessADB(pruneCtx, 1)
-					pruneCancel()
-				}
 			}
 		}
 	}()
 }
 
-// pruneStaleWirelessADB probes idle host:port Wi-Fi ADB connections and disconnects
-// unresponsive/offline zombie endpoints so they do not block future installs or backups.
-func (s *Server) pruneStaleWirelessADB(ctx context.Context, failThreshold int) {
-	if failThreshold <= 0 {
-		failThreshold = 1
+const defaultZombieHideThreshold = 8
+
+// probeStaleWirelessADB probes idle host:port Wi-Fi ADB endpoints without calling
+// `adb disconnect`. After `hideThreshold` consecutive failed probes (8 * 3s = 24s),
+// the endpoint is hidden from UI device listings until it responds again or disappears.
+func (s *Server) probeStaleWirelessADB(ctx context.Context, hideThreshold int) {
+	if hideThreshold <= 0 {
+		hideThreshold = defaultZombieHideThreshold
 	}
 	client, err := s.resolveADBClient()
 	if err != nil {
@@ -459,11 +457,7 @@ func (s *Server) pruneStaleWirelessADB(ctx context.Context, failThreshold int) {
 		activeHostPorts[d.Serial] = struct{}{}
 
 		if d.State == "offline" {
-			discCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			_, _ = client.Disconnect(discCtx, d.Serial)
-			cancel()
-			s.clearStaleWifiFail(d.Serial)
-			log.Printf("adb: disconnected offline wireless endpoint %s", d.Serial)
+			s.incStaleWifiFail(d.Serial)
 			continue
 		}
 		if d.State != "device" {
@@ -476,16 +470,11 @@ func (s *Server) pruneStaleWirelessADB(ctx context.Context, failThreshold int) {
 
 		if probeErr == nil {
 			s.clearStaleWifiFail(d.Serial)
-			continue
-		}
-
-		fails := s.incStaleWifiFail(d.Serial)
-		if fails >= failThreshold {
-			discCtx, dCancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_, _ = client.Disconnect(discCtx, d.Serial)
-			dCancel()
-			s.clearStaleWifiFail(d.Serial)
-			log.Printf("adb: disconnected unresponsive zombie wireless endpoint %s after %d failed probe(s): %v", d.Serial, fails, probeErr)
+		} else {
+			fails := s.incStaleWifiFail(d.Serial)
+			if fails == hideThreshold {
+				log.Printf("adb: hiding unresponsive zombie wireless endpoint %s from UI after %d failed probes", d.Serial, fails)
+			}
 		}
 	}
 
@@ -497,6 +486,16 @@ func (s *Server) pruneStaleWirelessADB(ctx context.Context, failThreshold int) {
 		}
 	}
 	s.staleWifiMu.Unlock()
+}
+
+func (s *Server) isZombieWifiHidden(serial string) bool {
+	if !adb.IsHostPortSerial(serial) {
+		return false
+	}
+	s.staleWifiMu.Lock()
+	fails := s.staleWifiFails[serial]
+	s.staleWifiMu.Unlock()
+	return fails >= defaultZombieHideThreshold
 }
 
 func (s *Server) incStaleWifiFail(serial string) int {

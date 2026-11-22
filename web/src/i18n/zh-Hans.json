@@ -124,6 +124,8 @@
   "guide.wifiMdnsEmpty": "暂未发现开启无线调试的设备；请确认手机和电脑在同一 Wi-Fi 并已打开「无线调试」开关。",
   "guide.wifiMdnsRolePair": "配对端口",
   "guide.wifiMdnsRoleConnect": "连接端口",
+  "guide.wifiMdnsConnectedHint": "暂未收到新的 mDNS 广播，但以下无线 ADB 连接已在线：",
+  "guide.wifiMdnsConnectedBadge": "已连接",
   "guide.wifiStep1Title": "第 1 步 · 使用配对码配对（首次）",
   "guide.wifiStep1Desc": "在手机无线调试页点击「使用配对码配对设备」，填入弹窗上的 IP:端口 与 6 位配对码。",
   "guide.wifiPairAddrLabel": "配对 IP : 端口",

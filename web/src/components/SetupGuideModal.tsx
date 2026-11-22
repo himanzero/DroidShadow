@@ -8,6 +8,7 @@ import {
   pairADBWiFi,
   revokePairedDevice,
   startPairing,
+  type ADBDeviceView,
   type ADBMDNSService,
   type PairedDevicesResponse,
   type PairingSession,
@@ -22,6 +23,7 @@ interface SetupGuideModalProps {
   adbAvailable: boolean;
   hasReadyDevice: boolean;
   hasUnauthDevice: boolean;
+  connectedWifiDevices?: ADBDeviceView[];
   initialTab?: GuideTab;
   onDeviceConnected?: () => void;
 }
@@ -34,12 +36,14 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
   adbAvailable,
   hasReadyDevice,
   hasUnauthDevice,
+  connectedWifiDevices = [],
   initialTab = 'coloros',
   onDeviceConnected,
 }) => {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const mdnsInFlightRef = useRef(false);
 
   const [brand, setBrand] = useState<GuideTab>(initialTab);
   const [copiedWifi, setCopiedWifi] = useState(false);
@@ -88,29 +92,49 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
     };
   }, []);
 
-  const scanMDNS = useCallback(async () => {
-    if (!adbAvailable) {
-      return;
-    }
-    setMdnsLoading(true);
-    setMdnsError(null);
-    try {
-      const resp = await fetchADBMDNS();
-      if (resp.error) {
-        setMdnsError(resp.error);
+  const scanMDNS = useCallback(
+    async (silent = false) => {
+      if (!adbAvailable || mdnsInFlightRef.current) {
+        return;
       }
-      setMdnsServices(resp.services ?? []);
-    } catch (err) {
-      setMdnsError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setMdnsLoading(false);
-    }
-  }, [adbAvailable]);
+      mdnsInFlightRef.current = true;
+      if (!silent) {
+        setMdnsLoading(true);
+        setMdnsError(null);
+      }
+      try {
+        const resp = await fetchADBMDNS();
+        if (resp.error) {
+          if (!silent) {
+            setMdnsError(resp.error);
+          }
+        } else {
+          setMdnsError(null);
+        }
+        setMdnsServices(resp.services ?? []);
+      } catch (err) {
+        if (!silent) {
+          setMdnsError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        mdnsInFlightRef.current = false;
+        if (!silent) {
+          setMdnsLoading(false);
+        }
+      }
+    },
+    [adbAvailable],
+  );
 
   useEffect(() => {
-    if (open && brand === 'wifi' && adbAvailable) {
-      void scanMDNS();
+    if (!open || brand !== 'wifi' || !adbAvailable) {
+      return;
     }
+    void scanMDNS(false);
+    const pollId = window.setInterval(() => {
+      void scanMDNS(true);
+    }, 5000);
+    return () => window.clearInterval(pollId);
   }, [open, brand, adbAvailable, scanMDNS]);
 
   const loadPairedAndMaybeGenerateQR = useCallback(async (forceNewQR: boolean) => {
@@ -581,7 +605,7 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
                   type="button"
                   className="file-action-btn"
                   disabled={!adbAvailable || mdnsLoading}
-                  onClick={() => void scanMDNS()}
+                  onClick={() => void scanMDNS(false)}
                 >
                   <RefreshIcon size={12} />
                   <span>
@@ -613,6 +637,27 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
                       <span>{svc.address}</span>
                     </button>
                   ))}
+                </div>
+              ) : connectedWifiDevices.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <p className="guide-step-desc">{t('guide.wifiMdnsConnectedHint')}</p>
+                  <div className="wifi-mdns-chips">
+                    {connectedWifiDevices.map((dev) => {
+                      const label = dev.market_name || dev.model || dev.device;
+                      return (
+                        <div
+                          key={dev.serial}
+                          className="wifi-chip-btn font-mono-num"
+                          style={{ cursor: 'default' }}
+                        >
+                          <span className="tag-chip tag-chip-ok">
+                            {t('guide.wifiMdnsConnectedBadge')}
+                          </span>
+                          <span>{label ? `${label} · ${dev.serial}` : dev.serial}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               ) : (
                 !mdnsLoading && <p className="guide-step-desc">{t('guide.wifiMdnsEmpty')}</p>
