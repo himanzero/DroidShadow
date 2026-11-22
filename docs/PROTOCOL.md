@@ -104,11 +104,11 @@
 | `GET /api/v1/adb/devices` | List attached USB / Wireless ADB devices (USB sorted first) with `transport`, model info, and `default_excludes` | Implemented |
 | `GET /api/v1/adb/mdns` | Discover LAN Wireless Debugging endpoints via `adb mdns services` | Implemented |
 | `POST /api/v1/adb/{pair,connect,disconnect}` | Pair (`IP:Port` + code), connect, or disconnect Wireless ADB | Implemented |
-| `GET / PUT /api/v1/adb/excludes` | Read or push unified Glob exclude rules (`excludes.json`) with millisecond `updated_at` sync to Companion | Implemented |
+| `GET / PUT /api/v1/adb/excludes` | Read, persist (`data/excludes.json`), and bidirectionally sync unified Glob exclude rules (`excludes.json`) with Companion by millisecond `updated_at` (works both offline and with an attached device) | Implemented |
 | `POST /api/v1/adb/install-companion` | Install bundled companion APK and configure `adb reverse` tunnel | Implemented |
 | `POST /api/v1/adb/sync-companion` | Configure `adb reverse` and launch Companion `ACTION_SYNC_NOW` over ADB (`--ez structured_only true` on post-ADB auto-sync) | Implemented |
 | `POST /api/v1/adb/restore-companion` | Configure `adb reverse` and launch Companion `ACTION_RESTORE_PERSONAL` for selected snapshot/datasets (`contacts`, `sms`, `call_logs`, `calendar`) | Implemented |
-| `POST /api/v1/adb/backup` & `GET .../status` | Start async ADB incremental backup with optional `excludes` override, fatal disconnect abort, and stream size verification | Implemented |
+| `POST /api/v1/adb/backup`, `GET .../status`, `POST .../cancel` | Start, poll, or cancel async ADB incremental backup (auto-syncing `data/excludes.json` ↔ phone `excludes.json` when `excludes` is omitted), with cross-transport `protocol-v1` baseline reuse | Implemented |
 | `POST /api/v1/pair/start` | Generate a 5-minute single-use mTLS QR pairing URI (`driodshadow://pair?...`) | Implemented |
 | `POST /api/v1/pair/exchange` | Exchange a pairing token + client SPKI public key for a signed X.509 client cert | Implemented |
 | `GET /api/v1/pair/devices` | List paired mTLS companion devices, CA fingerprint, and LAN IPs | Implemented |

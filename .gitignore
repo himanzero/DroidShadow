@@ -1,6 +1,10 @@
 # OS
 .DS_Store
 Thumbs.db
+._*
+
+# Local runtime / server state data
+/data/
 
 # Go
 /server/bin/
@@ -9,12 +13,18 @@ Thumbs.db
 *.exe
 *.test
 *.out
+coverage.out
+coverage.html
 
 # Node / Web
 /web/node_modules/
 /web/dist/
 .env
-.env.local
+.env.*
+!.env.example
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
 
 # Android / Gradle
 /android/.gradle/
@@ -23,13 +33,28 @@ Thumbs.db
 /android/local.properties
 *.apk
 *.aab
+*.ap_
+*.dex
 *.iml
+captures/
 
-# IDE
+# macOS / Xcode
+/macos/build/
+/macos/*.app/
+DerivedData/
+
+# IDE / Editors
 .idea/
 .vscode/
 *.swp
+*.swo
+*~
 
-# Local backup test data
+# Local backup / vault test data
 /backups/
 *.shadowrepo/
+
+# Logs / Temp
+*.log
+tmp/
+*.tmp

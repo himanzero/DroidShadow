@@ -32,6 +32,7 @@
 ```text
 DriodShadow/
 ├── android/               # V1 Android Companion App (Kotlin + Jetpack Compose)
+├── data/                  # Local server runtime state (gitignored, e.g. excludes.json; override via DRIODSHADOW_DATA_DIR)
 ├── docs/
 │   ├── ARCHITECTURE.md    # System architecture, storage engine, and incremental sync design
 │   └── PROTOCOL.md        # HTTP v1 device-to-PC synchronization protocol specification

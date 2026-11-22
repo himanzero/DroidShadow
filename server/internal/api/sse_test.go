@@ -457,3 +457,111 @@ func TestWirelessCommitInheritsSandboxFilesFromBaseline(t *testing.T) {
 		t.Fatalf("unexpected stats after sandbox inheritance: %+v", snap.Stats)
 	}
 }
+
+type excludesBackupRunner struct{}
+
+func (e *excludesBackupRunner) Run(_ context.Context, args ...string) ([]byte, []byte, error) {
+	if len(args) >= 1 && args[0] == "devices" {
+		return []byte("List of devices attached\nUSB1\tdevice product:P model:M device:D\n"), nil, nil
+	}
+	if len(args) >= 4 && args[0] == "-s" && args[2] == "shell" {
+		cmd := args[3]
+		if strings.Contains(cmd, "excludes.json") {
+			return []byte(`{"excludes":["Download/skip_me"],"updated_at":1700000000}`), nil, nil
+		}
+		if strings.Contains(cmd, "find ") {
+			return []byte(strings.Join([]string{
+				"4 1700000100 660 /sdcard/Download/skip_me/a.bin",
+				"4 1700000100 660 /sdcard/DCIM/keep.jpg",
+			}, "\n")), nil, nil
+		}
+		if strings.Contains(cmd, "getprop") {
+			return []byte("[ro.serialno]: [USB1]\n[ro.product.model]: [M]\n"), nil, nil
+		}
+		return []byte(""), nil, nil
+	}
+	return nil, nil, nil
+}
+
+func (e *excludesBackupRunner) Stream(_ context.Context, args ...string) (io.ReadCloser, func() ([]byte, error), error) {
+	return io.NopCloser(strings.NewReader("data")), func() ([]byte, error) { return nil, nil }, nil
+}
+
+func TestHandleADBBackupUsesCompanionExcludesWhenOmitted(t *testing.T) {
+	r := openTestRepo(t)
+	srv := NewServerWithOptions(
+		r,
+		"",
+		WithDataDir(t.TempDir()),
+		WithADBClient(adb.NewClientWithRunner(&excludesBackupRunner{})),
+	)
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	var job ADBBackupState
+	doJSONReq(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/adb/backup", "", map[string]any{
+		"include_companion": false,
+		"include_apps":      false,
+	}, http.StatusAccepted, &job)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		doJSONReq(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/adb/backup/status", "", nil, http.StatusOK, &job)
+		if job.State == "succeeded" || job.State == "failed" {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if job.State != "succeeded" || job.Snapshot == nil {
+		t.Fatalf("expected backup to succeed, got %+v", job)
+	}
+	if len(job.Snapshot.Files) != 1 || job.Snapshot.Files[0].Path != "DCIM/keep.jpg" {
+		t.Fatalf("expected Download/skip_me/a.bin to be excluded by companion excludes.json, got %+v", job.Snapshot.Files)
+	}
+}
+
+func TestServerExcludesSyncServerNewerThanDevice(t *testing.T) {
+	r := openTestRepo(t)
+	dataDir := t.TempDir()
+	srv := NewServerWithOptions(
+		r,
+		"",
+		WithDataDir(dataDir),
+		WithADBClient(adb.NewClientWithRunner(&excludesBackupRunner{})),
+	)
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// Save newer exclude rules on the server (updated_at > device's 1700000000).
+	var putResp map[string]any
+	doJSONReq(t, ts.Client(), http.MethodPut, ts.URL+"/api/v1/adb/excludes", "", map[string]any{
+		"excludes":   []string{"DCIM/keep.jpg"},
+		"updated_at": 1800000000,
+	}, http.StatusOK, &putResp)
+
+	// Trigger backup without excludes; server's newer data/excludes.json must win over device's older excludes.json.
+	var job ADBBackupState
+	doJSONReq(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/adb/backup", "", map[string]any{
+		"include_companion": false,
+		"include_apps":      false,
+	}, http.StatusAccepted, &job)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		doJSONReq(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/adb/backup/status", "", nil, http.StatusOK, &job)
+		if job.State == "succeeded" || job.State == "failed" {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if job.State != "succeeded" || job.Snapshot == nil {
+		t.Fatalf("expected backup to succeed, got %+v", job)
+	}
+	if len(job.Snapshot.Files) != 1 || job.Snapshot.Files[0].Path != "Download/skip_me/a.bin" {
+		t.Fatalf("expected newer server excludes.json to exclude DCIM/keep.jpg, got %+v", job.Snapshot.Files)
+	}
+}

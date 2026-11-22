@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -222,11 +223,24 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 			altDeviceIDs = append(altDeviceIDs, id)
 		}
 
+		effectiveExcludes := excludes
+		if req.Excludes == nil {
+			exCtx, exCancel := context.WithTimeout(ctx, 5*time.Second)
+			if dev, devErr := client.ResolveDevice(exCtx, strings.TrimSpace(req.Serial)); devErr == nil {
+				if synced, ok := s.syncExcludesBetweenServerAndDevice(exCtx, client, dev.Serial); ok {
+					effectiveExcludes = synced.Excludes
+				}
+			} else if srvCfg, exists, srvErr := s.readServerExcludes(); srvErr == nil && exists {
+				effectiveExcludes = srvCfg.Excludes
+			}
+			exCancel()
+		}
+
 		res, runErr := adb.BackupDevice(ctx, client, activeRepo, adb.BackupOptions{
 			Serial:            strings.TrimSpace(req.Serial),
 			AltDeviceIDs:      altDeviceIDs,
 			RemoteRoot:        remoteRoot,
-			Excludes:          excludes,
+			Excludes:          effectiveExcludes,
 			Concurrency:       4,
 			IncludeApps:       includeApps,
 			IncludeSystemApps: req.AllApps,
@@ -849,31 +863,128 @@ func sanitizeExcludePatterns(raw []string) ([]string, error) {
 	return out, nil
 }
 
-func (s *Server) handleADBExcludesGet(w http.ResponseWriter, r *http.Request) {
-	client, err := s.resolveADBClient()
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, err.Error())
-		return
+func (s *Server) serverExcludesPath() string {
+	dir := strings.TrimSpace(s.dataDir)
+	if dir == "" {
+		dir = defaultDataDir()
 	}
+	return filepath.Join(dir, "excludes.json")
+}
+
+func (s *Server) readServerExcludes() (adb.CompanionExcludesConfig, bool, error) {
+	s.excludesMu.Lock()
+	defer s.excludesMu.Unlock()
+
+	raw, err := os.ReadFile(s.serverExcludesPath())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return adb.CompanionExcludesConfig{}, false, nil
+		}
+		return adb.CompanionExcludesConfig{}, false, err
+	}
+	var cfg adb.CompanionExcludesConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return adb.CompanionExcludesConfig{}, false, err
+	}
+	cleaned, err := sanitizeExcludePatterns(cfg.Excludes)
+	if err != nil {
+		return adb.CompanionExcludesConfig{}, false, err
+	}
+	cfg.Excludes = cleaned
+	return cfg, true, nil
+}
+
+func (s *Server) writeServerExcludes(cfg adb.CompanionExcludesConfig) error {
+	cleaned, err := sanitizeExcludePatterns(cfg.Excludes)
+	if err != nil {
+		return err
+	}
+	cfg.Excludes = cleaned
+	if cfg.UpdatedAt <= 0 {
+		cfg.UpdatedAt = time.Now().UnixMilli()
+	}
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+
+	s.excludesMu.Lock()
+	defer s.excludesMu.Unlock()
+
+	target := s.serverExcludesPath()
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+	tmp := target + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, target)
+}
+
+// syncExcludesBetweenServerAndDevice compares timestamps between data/excludes.json and the
+// phone's excludes.json, syncing the newer rules to the older side before returning them.
+func (s *Server) syncExcludesBetweenServerAndDevice(ctx context.Context, client *adb.Client, serial string) (adb.CompanionExcludesConfig, bool) {
+	srvCfg, srvExists, _ := s.readServerExcludes()
+	devCfg, devExists, devErr := client.ReadCompanionExcludes(ctx, serial)
+
+	if devErr == nil && devExists && (!srvExists || devCfg.UpdatedAt > srvCfg.UpdatedAt) {
+		if cleaned, err := sanitizeExcludePatterns(devCfg.Excludes); err == nil {
+			devCfg.Excludes = cleaned
+			_ = s.writeServerExcludes(devCfg)
+			return devCfg, true
+		}
+	}
+	if srvExists {
+		if devErr == nil && (!devExists || srvCfg.UpdatedAt > devCfg.UpdatedAt) {
+			_ = client.PushCompanionExcludes(ctx, serial, srvCfg)
+		}
+		return srvCfg, true
+	}
+	return adb.CompanionExcludesConfig{}, false
+}
+
+func (s *Server) handleADBExcludesGet(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 
 	serial := strings.TrimSpace(r.URL.Query().Get("serial"))
-	dev, err := client.ResolveDevice(ctx, serial)
+	if client, err := s.resolveADBClient(); err == nil {
+		if dev, devErr := client.ResolveDevice(ctx, serial); devErr == nil {
+			if synced, ok := s.syncExcludesBetweenServerAndDevice(ctx, client, dev.Serial); ok {
+				writeJSON(w, http.StatusOK, map[string]any{
+					"serial":     dev.Serial,
+					"exists":     true,
+					"excludes":   synced.Excludes,
+					"updated_at": synced.UpdatedAt,
+				})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"serial":     dev.Serial,
+				"exists":     false,
+				"excludes":   adb.DefaultExcludes(),
+				"updated_at": 0,
+			})
+			return
+		}
+	}
+
+	srvCfg, srvExists, err := s.readServerExcludes()
 	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	cfg, exists, err := client.ReadCompanionExcludes(ctx, dev.Serial)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
-		return
+	excludes := srvCfg.Excludes
+	if !srvExists {
+		excludes = adb.DefaultExcludes()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"serial":     dev.Serial,
-		"exists":     exists,
-		"excludes":   cfg.Excludes,
-		"updated_at": cfg.UpdatedAt,
+		"serial":     "",
+		"exists":     srvExists,
+		"excludes":   excludes,
+		"updated_at": srvCfg.UpdatedAt,
 	})
 }
 
@@ -884,11 +995,6 @@ type adbExcludesPutReq struct {
 }
 
 func (s *Server) handleADBExcludesPut(w http.ResponseWriter, r *http.Request) {
-	client, err := s.resolveADBClient()
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, err.Error())
-		return
-	}
 	var req adbExcludesPutReq
 	if err := decodeJSONBody(w, r, &req); err != nil {
 		writeDecodeError(w, err)
@@ -904,25 +1010,33 @@ func (s *Server) handleADBExcludesPut(w http.ResponseWriter, r *http.Request) {
 		updatedAt = time.Now().UnixMilli()
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
-	defer cancel()
-
-	dev, err := client.ResolveDevice(ctx, strings.TrimSpace(req.Serial))
-	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
-		return
-	}
-	if err := client.PushCompanionExcludes(ctx, dev.Serial, adb.CompanionExcludesConfig{
+	cfg := adb.CompanionExcludesConfig{
 		Excludes:  cleaned,
 		UpdatedAt: updatedAt,
-	}); err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+	}
+	if err := s.writeServerExcludes(cfg); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+
+	pushedSerial := ""
+	pushedToDevice := false
+	if client, err := s.resolveADBClient(); err == nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		defer cancel()
+		if dev, devErr := client.ResolveDevice(ctx, strings.TrimSpace(req.Serial)); devErr == nil {
+			if pushErr := client.PushCompanionExcludes(ctx, dev.Serial, cfg); pushErr == nil {
+				pushedSerial = dev.Serial
+				pushedToDevice = true
+			}
+		}
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":         true,
-		"serial":     dev.Serial,
-		"excludes":   cleaned,
-		"updated_at": updatedAt,
+		"ok":               true,
+		"serial":           pushedSerial,
+		"pushed_to_device": pushedToDevice,
+		"excludes":         cleaned,
+		"updated_at":       updatedAt,
 	})
 }

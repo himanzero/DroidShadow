@@ -144,12 +144,10 @@ export const VaultStage: React.FC<VaultStageProps> = ({
       };
       setExcludesState(nextState);
       saveExcludesToStorage(nextState);
-      const activeSerial = readySerialRef.current;
-      if (activeSerial) {
-        void pushADBExcludes(activeSerial, next, updatedAt).catch(() => {
-          // Best-effort push; phone will also sync before next backup.
-        });
-      }
+      const activeSerial = readySerialRef.current ?? '';
+      void pushADBExcludes(activeSerial, next, updatedAt).catch(() => {
+        // Best-effort push; phone will also sync before next backup.
+      });
     },
     [],
   );
@@ -235,7 +233,10 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   useEffect(() => {
     const serial = readyDevice?.serial;
     if (!serial) {
-      lastSyncedSerialRef.current = null;
+      if (lastSyncedSerialRef.current !== '__server__') {
+        lastSyncedSerialRef.current = '__server__';
+        void syncExcludesWithDevice('');
+      }
       return;
     }
     if (lastSyncedSerialRef.current === serial) {

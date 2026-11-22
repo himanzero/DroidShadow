@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"driodshadow/server/internal/adb"
@@ -68,11 +69,19 @@ func WithTLSAuth(mgr *tlsauth.Manager, tlsPort int) ServerOption {
 	}
 }
 
+// WithDataDir configures the directory for server-side runtime config files such as excludes.json.
+func WithDataDir(dir string) ServerOption {
+	return func(s *Server) {
+		s.dataDir = strings.TrimSpace(dir)
+	}
+}
+
 // Server exposes the DriodShadow v1 HTTP API over a Repository or VaultManager.
 type Server struct {
 	vault     *VaultManager
 	sessions  *SessionManager
 	authToken string
+	dataDir   string
 	handler   http.Handler
 
 	shutdownFn   func()
@@ -107,6 +116,8 @@ type Server struct {
 	staleWifiFails map[string]int
 	wifiVerified   map[string]bool
 
+	excludesMu sync.Mutex
+
 	mdnsReachable func(addr string) bool
 }
 
@@ -114,6 +125,30 @@ type restoreFilterEntry struct {
 	SnapshotID string
 	RecordIDs  map[string]map[string]struct{}
 	ExpiresAt  time.Time
+}
+
+func defaultDataDir() string {
+	if env := strings.TrimSpace(os.Getenv("DRIODSHADOW_DATA_DIR")); env != "" {
+		return env
+	}
+	if testing.Testing() {
+		return filepath.Join(os.TempDir(), "driodshadow-test-data")
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		if _, err := os.Stat(filepath.Join(cwd, "server", "go.mod")); err == nil {
+			return filepath.Join(cwd, "data")
+		}
+		if _, err := os.Stat(filepath.Join(cwd, "..", "server", "go.mod")); err == nil {
+			return filepath.Join(cwd, "..", "data")
+		}
+		if _, err := os.Stat(filepath.Join(cwd, "data")); err == nil {
+			return filepath.Join(cwd, "data")
+		}
+	}
+	if cfg, err := os.UserConfigDir(); err == nil && cfg != "" {
+		return filepath.Join(cfg, "DriodShadow", "data")
+	}
+	return "data"
 }
 
 // NewServer constructs an API Server backed by r. If authToken is non-empty,
@@ -139,6 +174,9 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 		if opt != nil {
 			opt(s)
 		}
+	}
+	if s.dataDir == "" {
+		s.dataDir = defaultDataDir()
 	}
 	if s.vault == nil {
 		s.vault = NewVaultManagerWithRepo(r, "")
