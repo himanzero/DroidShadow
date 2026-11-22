@@ -85,8 +85,16 @@ func (s *Server) currentADBDevicesPayload(ctx context.Context) map[string]any {
 		}
 	}
 
+	idleForPrune := !s.isADBBackupRunning() && !s.isRestoreRunning()
 	views := make([]ADBDeviceView, 0, len(rawDevices))
 	for _, d := range rawDevices {
+		if idleForPrune && d.State == "offline" && adb.IsHostPortSerial(d.Serial) {
+			discCtx, discCancel := context.WithTimeout(ctx, 2*time.Second)
+			_, _ = client.Disconnect(discCtx, d.Serial)
+			discCancel()
+			s.clearStaleWifiFail(d.Serial)
+			continue
+		}
 		view := ADBDeviceView{
 			Serial:      d.Serial,
 			State:       d.State,
@@ -98,7 +106,18 @@ func (s *Server) currentADBDevicesPayload(ctx context.Context) map[string]any {
 			TransportID: d.TransportID,
 		}
 		if d.State == "device" {
-			if info, infoErr := client.GetDeviceInfo(ctx, d.Serial); infoErr == nil {
+			infoCtx, infoCancel := context.WithTimeout(ctx, 2*time.Second)
+			info, infoErr := client.GetDeviceInfo(infoCtx, d.Serial)
+			infoCancel()
+			if infoErr != nil && idleForPrune && adb.IsHostPortSerial(d.Serial) {
+				discCtx, discCancel := context.WithTimeout(context.Background(), 2*time.Second)
+				_, _ = client.Disconnect(discCtx, d.Serial)
+				discCancel()
+				s.clearStaleWifiFail(d.Serial)
+				log.Printf("adb: disconnected unresponsive wireless endpoint %s during device listing: %v", d.Serial, infoErr)
+				continue
+			}
+			if infoErr == nil {
 				if info.MarketName != "" {
 					view.MarketName = info.MarketName
 				}
@@ -318,6 +337,12 @@ func (s *Server) handleADBMDNS(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
+
+	if !s.isADBBackupRunning() && !s.isRestoreRunning() {
+		pruneCtx, pruneCancel := context.WithTimeout(ctx, 3*time.Second)
+		s.pruneStaleWirelessADB(pruneCtx, 1)
+		pruneCancel()
+	}
 
 	services, err := client.DiscoverMDNS(ctx)
 	if err != nil {

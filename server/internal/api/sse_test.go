@@ -325,11 +325,14 @@ func (z *zombieProbeRunner) Run(_ context.Context, args ...string) ([]byte, []by
 			"USB123 device product:P model:M device:D",
 		}, "\n")), nil, nil
 	}
-	if len(args) >= 4 && args[0] == "-s" && args[2] == "shell" && args[3] == "echo ok" {
+	if len(args) >= 4 && args[0] == "-s" && args[2] == "shell" {
 		if args[1] == "192.168.5.205:41607" {
 			return nil, []byte("error: device offline"), errors.New("exit status 1")
 		}
-		return []byte("ok\n"), nil, nil
+		if args[3] == "echo ok" {
+			return []byte("ok\n"), nil, nil
+		}
+		return []byte(""), nil, nil
 	}
 	if len(args) >= 2 && args[0] == "disconnect" {
 		z.mu.Lock()
@@ -366,6 +369,18 @@ func TestPruneStaleWirelessADB(t *testing.T) {
 	runner.mu.Unlock()
 	if len(got) != 1 || got[0] != "192.168.5.205:41607" {
 		t.Fatalf("expected only zombie 192.168.5.205:41607 disconnected, got %v", got)
+	}
+
+	// Verify currentADBDevicesPayload also skips & disconnects unresponsive host:port immediately.
+	runner.mu.Lock()
+	runner.disconnected = nil
+	runner.mu.Unlock()
+	payload := srv.currentADBDevicesPayload(context.Background())
+	devs, _ := payload["devices"].([]ADBDeviceView)
+	for _, d := range devs {
+		if d.Serial == "192.168.5.205:41607" {
+			t.Fatalf("expected zombie 192.168.5.205:41607 to be excluded from device listing, got %+v", devs)
+		}
 	}
 }
 
