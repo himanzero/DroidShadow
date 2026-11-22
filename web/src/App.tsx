@@ -206,9 +206,9 @@ export const App: React.FC = () => {
     }
   }, [quitDialogOpen]);
 
-  const handleStartBackup = useCallback(async (serial?: string) => {
+  const handleStartBackup = useCallback(async (serial?: string, excludes?: string[]) => {
     try {
-      const started = await startADBBackup(serial);
+      const started = await startADBBackup(serial, excludes);
       setAdbBackup(started);
     } catch (err) {
       if (err instanceof UnauthorizedError) {

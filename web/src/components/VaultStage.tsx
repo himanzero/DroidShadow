@@ -14,10 +14,29 @@ import {
 } from '../lib/api';
 import { formatBytes, formatRelativeTime } from '../lib/format';
 import { EditorialCard } from './EditorialCard';
+import { ExcludesModal } from './ExcludesModal';
 import { ShieldVaultIcon, SmartphoneIcon, UsbIcon, WifiIcon } from './Icons';
 import { LiquidDot, type DotTone } from './LiquidDot';
 import { SetupGuideModal, type GuideTab } from './SetupGuideModal';
 import { WarningsModal } from './WarningsModal';
+
+const ADB_EXCLUDES_STORAGE_KEY = 'driodshadow.adb.excludes.v1';
+const FALLBACK_DEFAULT_EXCLUDES = ['.thumbnails', 'DCIM/.thumbnails', '*.tmp', '.[Cc]ache', '[Cc]ache'];
+
+function loadSavedExcludes(defaults: string[]): { items: string[]; customized: boolean } {
+  try {
+    const raw = window.localStorage.getItem(ADB_EXCLUDES_STORAGE_KEY);
+    if (raw !== null) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.every((v) => typeof v === 'string')) {
+        return { items: parsed, customized: true };
+      }
+    }
+  } catch {
+    // Ignore storage read errors and fall back to defaults.
+  }
+  return { items: defaults, customized: false };
+}
 
 function isWifiSerial(serial: string): boolean {
   return serial.includes('._tcp') || serial.includes(':');
@@ -34,7 +53,7 @@ interface VaultStageProps {
   adbDevices: ADBDevicesResponse | null;
   adbBackup: ADBBackupState;
   wirelessSync?: WirelessSyncState | null;
-  onStartBackup: (serial?: string) => void;
+  onStartBackup: (serial?: string, excludes?: string[]) => void;
   onRefreshDevices?: () => void;
 }
 
@@ -51,6 +70,11 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideTab, setGuideTab] = useState<GuideTab>('coloros');
   const [warningsOpen, setWarningsOpen] = useState(false);
+  const [excludesOpen, setExcludesOpen] = useState(false);
+  const serverDefaultExcludes = adbDevices?.default_excludes ?? FALLBACK_DEFAULT_EXCLUDES;
+  const [excludesState, setExcludesState] = useState<{ items: string[]; customized: boolean }>(() =>
+    loadSavedExcludes(serverDefaultExcludes),
+  );
   const [installingApk, setInstallingApk] = useState(false);
   const [pairedInfo, setPairedInfo] = useState<PairedDevicesResponse | null>(null);
   const [dismissedSyncKey, setDismissedSyncKey] = useState<string | null>(null);
@@ -78,6 +102,21 @@ export const VaultStage: React.FC<VaultStageProps> = ({
       void loadPairedDevices();
     }
   }, [guideOpen, loadPairedDevices]);
+
+  const handleExcludesChange = useCallback((next: string[]) => {
+    setExcludesState({ items: next, customized: true });
+    try {
+      window.localStorage.setItem(ADB_EXCLUDES_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota errors.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!excludesState.customized && adbDevices?.default_excludes) {
+      setExcludesState({ items: adbDevices.default_excludes, customized: false });
+    }
+  }, [adbDevices?.default_excludes, excludesState.customized]);
 
   useEffect(() => {
     if (wirelessSync?.state !== 'committed') {
@@ -425,9 +464,17 @@ export const VaultStage: React.FC<VaultStageProps> = ({
             )}
             <button
               type="button"
+              className="editorial-btn"
+              disabled={isRunning}
+              onClick={() => setExcludesOpen(true)}
+            >
+              <span>{t('stage.excludesBtn', { count: excludesState.items.length })}</span>
+            </button>
+            <button
+              type="button"
               className="editorial-btn editorial-btn-primary"
               disabled={isRunning || !readyDevice}
-              onClick={() => onStartBackup(readyDevice?.serial)}
+              onClick={() => onStartBackup(readyDevice?.serial, excludesState.items)}
             >
               {readyIsWifi ? <WifiIcon size={15} /> : <UsbIcon size={15} />}
               <span>
@@ -555,6 +602,14 @@ export const VaultStage: React.FC<VaultStageProps> = ({
         warnings={adbBackup.warnings ?? []}
         snapshotId={adbBackup.snapshot?.id ?? latestSnapshot?.id ?? null}
         onClose={() => setWarningsOpen(false)}
+      />
+
+      <ExcludesModal
+        open={excludesOpen}
+        excludes={excludesState.items}
+        defaultExcludes={serverDefaultExcludes}
+        onChange={handleExcludesChange}
+        onClose={() => setExcludesOpen(false)}
       />
     </>
   );

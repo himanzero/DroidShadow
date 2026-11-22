@@ -223,3 +223,35 @@ func TestSSEEventsAndCompanionSync(t *testing.T) {
 		t.Fatalf("expected sync-companion ok=true, got %+v", syncResp)
 	}
 }
+
+func TestSanitizeExcludePatternsAndDefaultExcludes(t *testing.T) {
+	cleaned, err := sanitizeExcludePatterns([]string{
+		" /sdcard/Android/data/ ",
+		"Download\\Temp/",
+		"",
+		"Android/data",
+		"*.tmp",
+	})
+	if err != nil {
+		t.Fatalf("sanitizeExcludePatterns failed: %v", err)
+	}
+	want := []string{"Android/data", "Download/Temp", "*.tmp"}
+	if len(cleaned) != len(want) {
+		t.Fatalf("expected %v, got %v", want, cleaned)
+	}
+	for i := range want {
+		if cleaned[i] != want[i] {
+			t.Fatalf("expected %v, got %v", want, cleaned)
+		}
+	}
+
+	if _, err := sanitizeExcludePatterns([]string{"../secret"}); err == nil {
+		t.Fatal("expected path traversal pattern to be rejected")
+	}
+
+	// Empty slice is preserved (allows clearing defaults explicitly).
+	empty, err := sanitizeExcludePatterns([]string{})
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("expected empty slice preserved, got len=%d err=%v", len(empty), err)
+	}
+}

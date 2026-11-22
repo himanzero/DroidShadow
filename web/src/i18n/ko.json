@@ -387,5 +387,19 @@
   "warnings.appCountBadge": "{count}건",
   "warnings.otherGroupTitle": "기타 경로 경고",
   "warnings.otherGroupDesc": "앱 외 폴더 권한, 사라진 임시 파일 또는 스캔 알림",
-  "warnings.backToApps": "← 앱 요약으로 돌아가기"
+  "warnings.backToApps": "← 앱 요약으로 돌아가기",
+  "stage.excludesBtn": "제외 규칙 ({count})",
+  "excludes.kicker": "스캔 필터",
+  "excludes.title": "제외 폴더 및 패턴",
+  "excludes.close": "닫기",
+  "excludes.desc": "/sdcard 아래의 일치하는 폴더나 패턴은 ADB 백업 시 건너뜁니다. 시스템 기본값도 자유롭게 삭제하거나 수정할 수 있습니다.",
+  "excludes.placeholder": "예: Android/data 또는 Download/Temp",
+  "excludes.addBtn": "추가",
+  "excludes.invalidPattern": "잘못된 패턴: '..' 경로 탐색은 허용되지 않습니다.",
+  "excludes.quickAdd": "빠른 추가:",
+  "excludes.empty": "제외 규칙이 없습니다 — 스캔된 모든 파일이 백업됩니다.",
+  "excludes.removeAria": "{pattern} 제거",
+  "excludes.resetDefault": "기본값 복원",
+  "excludes.clearAll": "모두 지우기",
+  "excludes.done": "완료"
 }

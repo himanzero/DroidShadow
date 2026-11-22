@@ -387,5 +387,19 @@
   "warnings.appCountBadge": "{count} warning(s)",
   "warnings.otherGroupTitle": "Other Path Warnings",
   "warnings.otherGroupDesc": "Non-app folders, vanished temp files, or scan notices",
-  "warnings.backToApps": "← Back to Apps"
+  "warnings.backToApps": "← Back to Apps",
+  "stage.excludesBtn": "Excludes ({count})",
+  "excludes.kicker": "SCAN FILTER",
+  "excludes.title": "Excluded Folders & Patterns",
+  "excludes.close": "Close",
+  "excludes.desc": "Matching folders or file patterns under /sdcard are skipped during ADB backup. System defaults are pre-filled and can be freely edited or removed.",
+  "excludes.placeholder": "e.g. Android/data or Download/Temp",
+  "excludes.addBtn": "Add",
+  "excludes.invalidPattern": "Invalid pattern: '..' path traversal is not allowed.",
+  "excludes.quickAdd": "Quick add:",
+  "excludes.empty": "No exclude patterns active — all scanned files will be backed up.",
+  "excludes.removeAria": "Remove {pattern}",
+  "excludes.resetDefault": "Reset Defaults",
+  "excludes.clearAll": "Clear All",
+  "excludes.done": "Done"
 }

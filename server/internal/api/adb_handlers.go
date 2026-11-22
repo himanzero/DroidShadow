@@ -48,12 +48,13 @@ type ADBBackupState struct {
 }
 
 type adbBackupStartReq struct {
-	Serial           string `json:"serial"`
-	RemoteRoot       string `json:"remote_root"`
-	IncludeApps      *bool  `json:"include_apps"`
-	AllApps          bool   `json:"all_apps"`
-	IncludeCompanion *bool  `json:"include_companion"`
-	ReversePort      int    `json:"reverse_port"`
+	Serial           string    `json:"serial"`
+	RemoteRoot       string    `json:"remote_root"`
+	IncludeApps      *bool     `json:"include_apps"`
+	AllApps          bool      `json:"all_apps"`
+	IncludeCompanion *bool     `json:"include_companion"`
+	ReversePort      int       `json:"reverse_port"`
+	Excludes         *[]string `json:"excludes,omitempty"`
 }
 
 func (s *Server) resolveADBClient() (*adb.Client, error) {
@@ -67,18 +68,20 @@ func (s *Server) currentADBDevicesPayload(ctx context.Context) map[string]any {
 	client, err := s.resolveADBClient()
 	if err != nil {
 		return map[string]any{
-			"available": false,
-			"error":     err.Error(),
-			"devices":   []ADBDeviceView{},
+			"available":        false,
+			"error":            err.Error(),
+			"devices":          []ADBDeviceView{},
+			"default_excludes": adb.DefaultExcludes(),
 		}
 	}
 
 	rawDevices, err := client.ListDevices(ctx)
 	if err != nil {
 		return map[string]any{
-			"available": true,
-			"error":     err.Error(),
-			"devices":   []ADBDeviceView{},
+			"available":        true,
+			"error":            err.Error(),
+			"devices":          []ADBDeviceView{},
+			"default_excludes": adb.DefaultExcludes(),
 		}
 	}
 
@@ -109,8 +112,9 @@ func (s *Server) currentADBDevicesPayload(ctx context.Context) map[string]any {
 	}
 
 	return map[string]any{
-		"available": true,
-		"devices":   views,
+		"available":        true,
+		"devices":          views,
+		"default_excludes": adb.DefaultExcludes(),
 	}
 }
 
@@ -154,6 +158,16 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 		remoteRoot = "/sdcard"
 	}
 
+	excludes := adb.DefaultExcludes()
+	if req.Excludes != nil {
+		cleanedExcludes, exErr := sanitizeExcludePatterns(*req.Excludes)
+		if exErr != nil {
+			writeError(w, http.StatusBadRequest, exErr.Error())
+			return
+		}
+		excludes = cleanedExcludes
+	}
+
 	s.adbMu.Lock()
 	if s.adbState.State == "running" {
 		s.adbMu.Unlock()
@@ -188,7 +202,7 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 		res, runErr := adb.BackupDevice(ctx, client, activeRepo, adb.BackupOptions{
 			Serial:            strings.TrimSpace(req.Serial),
 			RemoteRoot:        remoteRoot,
-			Excludes:          adb.DefaultExcludes(),
+			Excludes:          excludes,
 			Concurrency:       4,
 			IncludeApps:       includeApps,
 			IncludeSystemApps: req.AllApps,
@@ -726,4 +740,34 @@ func findCompanionAPK(override string) (string, error) {
 		}
 	}
 	return "", errors.New("companion APK not found; build android/ first with ./gradlew assembleDebug")
+}
+
+func sanitizeExcludePatterns(raw []string) ([]string, error) {
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		p := strings.TrimSpace(item)
+		if p == "" {
+			continue
+		}
+		if strings.ContainsRune(p, '\x00') {
+			return nil, fmt.Errorf("invalid exclude pattern %q", item)
+		}
+		p = strings.ReplaceAll(p, `\`, "/")
+		p = strings.TrimPrefix(p, "/sdcard/")
+		p = strings.Trim(p, "/")
+		if p == "" {
+			continue
+		}
+		for _, seg := range strings.Split(p, "/") {
+			if seg == ".." {
+				return nil, fmt.Errorf("invalid exclude pattern %q: path traversal not allowed", item)
+			}
+		}
+		if _, dup := seen[p]; !dup {
+			seen[p] = struct{}{}
+			out = append(out, p)
+		}
+	}
+	return out, nil
 }

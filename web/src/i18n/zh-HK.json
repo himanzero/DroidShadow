@@ -387,5 +387,19 @@
   "warnings.appCountBadge": "{count} 條",
   "warnings.otherGroupTitle": "其他路徑警告",
   "warnings.otherGroupDesc": "非應用程式目錄權限、傳輸前消失的暫存檔或掃描提示",
-  "warnings.backToApps": "← 返回應用程式摘要"
+  "warnings.backToApps": "← 返回應用程式摘要",
+  "stage.excludesBtn": "排除規則 ({count})",
+  "excludes.kicker": "掃描過濾",
+  "excludes.title": "排除資料夾與規則",
+  "excludes.close": "關閉",
+  "excludes.desc": "以下列出的 /sdcard 目錄或萬用字元規則將在 ADB 掃描備份時跳過。系統預設排除項已預填，你可以自由刪除、修改或新增。",
+  "excludes.placeholder": "例如 Android/data 或 Download/Temp",
+  "excludes.addBtn": "新增",
+  "excludes.invalidPattern": "規則無效：唔允許包含 '..' 路徑遍歷。",
+  "excludes.quickAdd": "快速新增：",
+  "excludes.empty": "目前無排除規則 — 將備份所有掃描到嘅檔案。",
+  "excludes.removeAria": "移除 {pattern}",
+  "excludes.resetDefault": "恢復預設",
+  "excludes.clearAll": "清空全部",
+  "excludes.done": "完成"
 }

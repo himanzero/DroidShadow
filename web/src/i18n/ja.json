@@ -387,5 +387,19 @@
   "warnings.appCountBadge": "{count} 件",
   "warnings.otherGroupTitle": "その他のパス警告",
   "warnings.otherGroupDesc": "アプリ以外のフォルダ権限、消失した一時ファイルなど",
-  "warnings.backToApps": "← アプリ一覧に戻る"
+  "warnings.backToApps": "← アプリ一覧に戻る",
+  "stage.excludesBtn": "除外ルール ({count})",
+  "excludes.kicker": "スキャンフィルター",
+  "excludes.title": "除外フォルダとパターン",
+  "excludes.close": "閉じる",
+  "excludes.desc": "/sdcard 配下のこれらのフォルダやパターンは ADB バックアップ時にスキップされます。システムの既定値も自由に削除・編集できます。",
+  "excludes.placeholder": "例: Android/data または Download/Temp",
+  "excludes.addBtn": "追加",
+  "excludes.invalidPattern": "無効なパターン: '..' は使用できません。",
+  "excludes.quickAdd": "クイック追加:",
+  "excludes.empty": "除外ルールはありません — すべてのファイルがバックアップされます。",
+  "excludes.removeAria": "{pattern} を削除",
+  "excludes.resetDefault": "既定に戻す",
+  "excludes.clearAll": "すべてクリア",
+  "excludes.done": "完了"
 }

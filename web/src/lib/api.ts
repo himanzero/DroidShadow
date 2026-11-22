@@ -95,6 +95,7 @@ export interface ADBDevicesResponse {
   available: boolean;
   error?: string;
   devices: ADBDeviceView[];
+  default_excludes?: string[];
 }
 
 export interface ADBBackupState {
@@ -404,11 +405,21 @@ export async function installCompanionAPK(serial?: string): Promise<ADBInstallCo
   });
 }
 
-export async function startADBBackup(serial?: string): Promise<ADBBackupState> {
+export async function startADBBackup(
+  serial?: string,
+  excludes?: string[],
+): Promise<ADBBackupState> {
+  const payload: { serial?: string; excludes?: string[] } = {};
+  if (serial) {
+    payload.serial = serial;
+  }
+  if (excludes !== undefined) {
+    payload.excludes = excludes;
+  }
   return requestJSON<ADBBackupState>('/api/v1/adb/backup', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(serial ? { serial } : {}),
+    body: JSON.stringify(payload),
   });
 }
 

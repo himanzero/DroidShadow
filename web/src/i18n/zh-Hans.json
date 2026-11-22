@@ -387,5 +387,19 @@
   "warnings.appCountBadge": "{count} 条",
   "warnings.otherGroupTitle": "其他路径告警",
   "warnings.otherGroupDesc": "非应用目录权限、传输前消失的临时文件或扫描提示",
-  "warnings.backToApps": "← 返回应用摘要"
+  "warnings.backToApps": "← 返回应用摘要",
+  "stage.excludesBtn": "排除规则 ({count})",
+  "excludes.kicker": "扫描过滤",
+  "excludes.title": "排除文件夹与规则",
+  "excludes.close": "关闭",
+  "excludes.desc": "以下列出的 /sdcard 目录或通配符规则将在 ADB 扫描备份时跳过。系统默认排除项已预填，你可以自由删除、修改或新增。",
+  "excludes.placeholder": "例如 Android/data 或 Download/Temp",
+  "excludes.addBtn": "添加",
+  "excludes.invalidPattern": "规则无效：不允许包含 '..' 路径穿越。",
+  "excludes.quickAdd": "快捷添加：",
+  "excludes.empty": "当前无排除规则 — 将备份所有扫描到的文件。",
+  "excludes.removeAria": "移除 {pattern}",
+  "excludes.resetDefault": "恢复默认",
+  "excludes.clearAll": "清空全部",
+  "excludes.done": "完成"
 }

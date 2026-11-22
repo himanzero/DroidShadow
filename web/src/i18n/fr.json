@@ -387,5 +387,19 @@
   "warnings.appCountBadge": "{count}",
   "warnings.otherGroupTitle": "Autres avertissements",
   "warnings.otherGroupDesc": "Dossiers hors app, fichiers temporaires disparus ou avis",
-  "warnings.backToApps": "← Retour aux apps"
+  "warnings.backToApps": "← Retour aux apps",
+  "stage.excludesBtn": "Exclusions ({count})",
+  "excludes.kicker": "FILTRE DE SCAN",
+  "excludes.title": "Dossiers et motifs exclus",
+  "excludes.close": "Fermer",
+  "excludes.desc": "Les dossiers ou motifs sous /sdcard listés ici sont ignorés lors de la sauvegarde ADB. Les valeurs par défaut sont pré-remplies et modifiables.",
+  "excludes.placeholder": "ex. Android/data ou Download/Temp",
+  "excludes.addBtn": "Ajouter",
+  "excludes.invalidPattern": "Motif invalide : '..' n'est pas autorisé.",
+  "excludes.quickAdd": "Ajout rapide :",
+  "excludes.empty": "Aucune exclusion active — tous les fichiers seront sauvegardés.",
+  "excludes.removeAria": "Supprimer {pattern}",
+  "excludes.resetDefault": "Réinitialiser",
+  "excludes.clearAll": "Tout effacer",
+  "excludes.done": "Terminé"
 }

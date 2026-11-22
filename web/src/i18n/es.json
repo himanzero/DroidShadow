@@ -387,5 +387,19 @@
   "warnings.appCountBadge": "{count}",
   "warnings.otherGroupTitle": "Otras advertencias",
   "warnings.otherGroupDesc": "Carpetas externas, archivos temporales o avisos",
-  "warnings.backToApps": "← Volver a apps"
+  "warnings.backToApps": "← Volver a apps",
+  "stage.excludesBtn": "Exclusiones ({count})",
+  "excludes.kicker": "FILTRO DE ESCANEO",
+  "excludes.title": "Carpetas y patrones excluidos",
+  "excludes.close": "Cerrar",
+  "excludes.desc": "Las carpetas o patrones en /sdcard listados aquí se omiten en el respaldo ADB. Los predeterminados están precargados y puedes editarlos o quitarlos.",
+  "excludes.placeholder": "ej. Android/data o Download/Temp",
+  "excludes.addBtn": "Añadir",
+  "excludes.invalidPattern": "Patrón inválido: no se permite '..'.",
+  "excludes.quickAdd": "Añadir rápido:",
+  "excludes.empty": "Sin exclusiones — se respaldarán todos los archivos.",
+  "excludes.removeAria": "Quitar {pattern}",
+  "excludes.resetDefault": "Restablecer",
+  "excludes.clearAll": "Limpiar todo",
+  "excludes.done": "Listo"
 }
