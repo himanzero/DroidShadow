@@ -9,14 +9,12 @@ import type {
   WirelessSyncState,
 } from '../lib/api';
 import {
-  APIError,
   fetchPairedDevices,
   installCompanionAPK,
-  syncCompanion,
 } from '../lib/api';
 import { formatBytes, formatRelativeTime } from '../lib/format';
 import { EditorialCard } from './EditorialCard';
-import { RefreshIcon, ShieldVaultIcon, SmartphoneIcon, UsbIcon, WifiIcon } from './Icons';
+import { ShieldVaultIcon, SmartphoneIcon, UsbIcon, WifiIcon } from './Icons';
 import { LiquidDot, type DotTone } from './LiquidDot';
 import { SetupGuideModal, type GuideTab } from './SetupGuideModal';
 import { WarningsModal } from './WarningsModal';
@@ -54,7 +52,6 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   const [guideTab, setGuideTab] = useState<GuideTab>('coloros');
   const [warningsOpen, setWarningsOpen] = useState(false);
   const [installingApk, setInstallingApk] = useState(false);
-  const [syncingCompanion, setSyncingCompanion] = useState(false);
   const [pairedInfo, setPairedInfo] = useState<PairedDevicesResponse | null>(null);
   const [dismissedSyncKey, setDismissedSyncKey] = useState<string | null>(null);
   const [apkBanner, setApkBanner] = useState<{
@@ -145,41 +142,6 @@ export const VaultStage: React.FC<VaultStageProps> = ({
       });
     } finally {
       setInstallingApk(false);
-    }
-  }, [readyDevice]);
-
-  const handleSyncCompanion = useCallback(async () => {
-    if (!readyDevice) {
-      return;
-    }
-    setSyncingCompanion(true);
-    setApkBanner(null);
-    try {
-      const resp = await syncCompanion(readyDevice.serial);
-      setApkBanner({
-        ok: true,
-        key: 'stage.syncCompanionSuccess',
-        vars: {
-          serial: resp.serial,
-        },
-      });
-    } catch (err) {
-      if (err instanceof APIError && err.code === 'companion_not_installed') {
-        setApkBanner({
-          ok: false,
-          key: 'stage.syncCompanionNotInstalled',
-        });
-      } else {
-        setApkBanner({
-          ok: false,
-          key: 'stage.syncCompanionFailed',
-          vars: {
-            error: err instanceof Error ? err.message : String(err),
-          },
-        });
-      }
-    } finally {
-      setSyncingCompanion(false);
     }
   }, [readyDevice]);
 
@@ -447,34 +409,19 @@ export const VaultStage: React.FC<VaultStageProps> = ({
               <span>{t('stage.wifiConnectBtn')}</span>
             </button>
             {readyDevice && (
-              <>
-                <button
-                  type="button"
-                  className="editorial-btn"
-                  disabled={isRunning || installingApk || syncingCompanion}
-                  onClick={() => void handleInstallCompanion()}
-                >
-                  <SmartphoneIcon size={14} />
-                  <span>
-                    {installingApk
-                      ? t('stage.installingCompanionBtn')
-                      : t('stage.installCompanionBtn')}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="editorial-btn"
-                  disabled={isRunning || installingApk || syncingCompanion}
-                  onClick={() => void handleSyncCompanion()}
-                >
-                  <RefreshIcon size={14} />
-                  <span>
-                    {syncingCompanion
-                      ? t('stage.syncingCompanionBtn')
-                      : t('stage.syncCompanionBtn')}
-                  </span>
-                </button>
-              </>
+              <button
+                type="button"
+                className="editorial-btn"
+                disabled={isRunning || installingApk}
+                onClick={() => void handleInstallCompanion()}
+              >
+                <SmartphoneIcon size={14} />
+                <span>
+                  {installingApk
+                    ? t('stage.installingCompanionBtn')
+                    : t('stage.installCompanionBtn')}
+                </span>
+              </button>
             )}
             <button
               type="button"
