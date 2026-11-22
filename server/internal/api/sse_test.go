@@ -565,3 +565,66 @@ func TestServerExcludesSyncServerNewerThanDevice(t *testing.T) {
 		t.Fatalf("expected newer server excludes.json to exclude DCIM/keep.jpg, got %+v", job.Snapshot.Files)
 	}
 }
+
+type multiWifiSamePhoneRunner struct{}
+
+func (m *multiWifiSamePhoneRunner) Run(_ context.Context, args ...string) ([]byte, []byte, error) {
+	if len(args) >= 1 && args[0] == "devices" {
+		return []byte(strings.Join([]string{
+			"List of devices attached",
+			"192.168.5.205:38265\tdevice product:PGEM10 model:PGEM10 device:OP528BL1",
+			"adb-c8dd2c1c-sGLHjH._adb-tls-connect._tcp\tdevice product:PGEM10 model:PGEM10 device:OP528BL1",
+		}, "\n")), nil, nil
+	}
+	if len(args) >= 4 && args[0] == "-s" && args[2] == "shell" {
+		cmd := args[3]
+		if strings.Contains(cmd, "getprop") {
+			sep := "\n__DS_SEP__\n"
+			return []byte(strings.Join([]string{
+				"OPPO", "PGEM10", "OPPO Find X6 Pro", "OPPO Find X6 Pro",
+				"14", "34", "fp", "c8dd2c1c", "c8dd2c1c",
+			}, sep)), nil, nil
+		}
+		if strings.Contains(cmd, "find ") {
+			return []byte("4 1700000100 660 /sdcard/DCIM/keep.jpg\n"), nil, nil
+		}
+		return []byte(""), nil, nil
+	}
+	return nil, nil, nil
+}
+
+func (m *multiWifiSamePhoneRunner) Stream(_ context.Context, _ ...string) (io.ReadCloser, func() ([]byte, error), error) {
+	return io.NopCloser(strings.NewReader("data")), func() ([]byte, error) { return nil, nil }, nil
+}
+
+func TestHandleADBBackupResolvesSamePhoneMultipleWifiTransports(t *testing.T) {
+	r := openTestRepo(t)
+	srv := NewServerWithOptions(
+		r,
+		"",
+		WithDataDir(t.TempDir()),
+		WithADBClient(adb.NewClientWithRunner(&multiWifiSamePhoneRunner{})),
+	)
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	var job ADBBackupState
+	doJSONReq(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/adb/backup", "", map[string]any{
+		"include_companion": false,
+		"include_apps":      false,
+	}, http.StatusAccepted, &job)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		doJSONReq(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/adb/backup/status", "", nil, http.StatusOK, &job)
+		if job.State == "succeeded" || job.State == "failed" {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if job.State != "succeeded" || job.Snapshot == nil {
+		t.Fatalf("expected backup to succeed across duplicate Wi-Fi transports of same phone, got %+v", job)
+	}
+}

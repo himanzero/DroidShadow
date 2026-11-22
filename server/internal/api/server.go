@@ -135,20 +135,37 @@ func defaultDataDir() string {
 		return filepath.Join(os.TempDir(), "driodshadow-test-data")
 	}
 	if cwd, err := os.Getwd(); err == nil {
-		if _, err := os.Stat(filepath.Join(cwd, "server", "go.mod")); err == nil {
-			return filepath.Join(cwd, "data")
-		}
-		if _, err := os.Stat(filepath.Join(cwd, "..", "server", "go.mod")); err == nil {
-			return filepath.Join(cwd, "..", "data")
+		if found := findRepoDataDir(cwd); found != "" {
+			return found
 		}
 		if _, err := os.Stat(filepath.Join(cwd, "data")); err == nil {
 			return filepath.Join(cwd, "data")
+		}
+	}
+	if exe, err := os.Executable(); err == nil {
+		if found := findRepoDataDir(filepath.Dir(exe)); found != "" {
+			return found
 		}
 	}
 	if cfg, err := os.UserConfigDir(); err == nil && cfg != "" {
 		return filepath.Join(cfg, "DriodShadow", "data")
 	}
 	return "data"
+}
+
+func findRepoDataDir(start string) string {
+	dir := filepath.Clean(start)
+	for i := 0; i < 6; i++ {
+		if _, err := os.Stat(filepath.Join(dir, "server", "go.mod")); err == nil {
+			return filepath.Join(dir, "data")
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return ""
 }
 
 // NewServer constructs an API Server backed by r. If authToken is non-empty,

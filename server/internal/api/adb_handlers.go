@@ -223,10 +223,24 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 			altDeviceIDs = append(altDeviceIDs, id)
 		}
 
+		targetSerial := strings.TrimSpace(req.Serial)
+		if targetSerial == "" {
+			resCtx, resCancel := context.WithTimeout(ctx, 5*time.Second)
+			if resolved := s.resolveAutoBackupSerial(resCtx, client); resolved != "" {
+				targetSerial = resolved
+				s.adbMu.Lock()
+				if s.adbState.State == "running" {
+					s.adbState.Serial = resolved
+				}
+				s.adbMu.Unlock()
+			}
+			resCancel()
+		}
+
 		effectiveExcludes := excludes
 		if req.Excludes == nil {
 			exCtx, exCancel := context.WithTimeout(ctx, 5*time.Second)
-			if dev, devErr := client.ResolveDevice(exCtx, strings.TrimSpace(req.Serial)); devErr == nil {
+			if dev, devErr := client.ResolveDevice(exCtx, targetSerial); devErr == nil {
 				if synced, ok := s.syncExcludesBetweenServerAndDevice(exCtx, client, dev.Serial); ok {
 					effectiveExcludes = synced.Excludes
 				}
@@ -237,7 +251,7 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 		}
 
 		res, runErr := adb.BackupDevice(ctx, client, activeRepo, adb.BackupOptions{
-			Serial:            strings.TrimSpace(req.Serial),
+			Serial:            targetSerial,
 			AltDeviceIDs:      altDeviceIDs,
 			RemoteRoot:        remoteRoot,
 			Excludes:          effectiveExcludes,
@@ -317,6 +331,85 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	writeJSON(w, http.StatusAccepted, initialCopy)
+}
+
+// resolveAutoBackupSerial picks a single live transport serial when an automated caller
+// (such as the Android companion app) omits `serial` and multiple transports for the same
+// physical device (e.g. host:port + _adb-tls-connect._tcp) or a zombie Wi-Fi entry exist.
+func (s *Server) resolveAutoBackupSerial(ctx context.Context, client *adb.Client) string {
+	devices, err := client.ListDevices(ctx)
+	if err != nil {
+		return ""
+	}
+	var ready []adb.Device
+	for _, d := range devices {
+		if d.State != "device" {
+			continue
+		}
+		isWifi := d.Transport == "wifi" || adb.IsWirelessSerial(d.Serial)
+		if isWifi && s.isZombieWifiHidden(d.Serial) {
+			continue
+		}
+		ready = append(ready, d)
+	}
+	if len(ready) <= 1 {
+		if len(ready) == 1 {
+			return ready[0].Serial
+		}
+		return ""
+	}
+
+	var usbReady []adb.Device
+	for _, d := range ready {
+		if d.Transport != "wifi" {
+			usbReady = append(usbReady, d)
+		}
+	}
+	if len(usbReady) == 1 {
+		return usbReady[0].Serial
+	}
+
+	type probedDev struct {
+		dev  adb.Device
+		hwID string
+	}
+	var alive []probedDev
+	for _, d := range ready {
+		infoCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		info, infoErr := client.GetDeviceInfo(infoCtx, d.Serial)
+		cancel()
+		if infoErr != nil {
+			continue
+		}
+		if d.Transport == "wifi" || adb.IsWirelessSerial(d.Serial) {
+			s.markWifiVerified(d.Serial)
+		}
+		alive = append(alive, probedDev{dev: d, hwID: strings.TrimSpace(info.HardwareSerial)})
+	}
+	if len(alive) == 0 {
+		return ""
+	}
+	if len(alive) == 1 {
+		return alive[0].dev.Serial
+	}
+
+	// If all alive transports share the same hardware serial (e.g. same phone over both
+	// host:port and _adb-tls-connect._tcp), pick one deterministically (prefer host:port).
+	commonHW := alive[0].hwID
+	if commonHW == "" {
+		return ""
+	}
+	for _, a := range alive[1:] {
+		if a.hwID != commonHW {
+			return ""
+		}
+	}
+	for _, a := range alive {
+		if adb.IsHostPortSerial(a.dev.Serial) {
+			return a.dev.Serial
+		}
+	}
+	return alive[0].dev.Serial
 }
 
 func (s *Server) handleADBBackupStatus(w http.ResponseWriter, r *http.Request) {
