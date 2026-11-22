@@ -1187,3 +1187,65 @@ func TestBackupDeviceInheritsBaselinePersonalStructured(t *testing.T) {
 		t.Fatalf("expected new ADB snapshot to inherit contacts from baseline, got %+v", res.Snapshot.Structured)
 	}
 }
+
+func TestBackupDeviceReusesProtocolV1BaselineWithMillisMtime(t *testing.T) {
+	r, err := repo.Init(filepath.Join(t.TempDir(), "vault.shadowrepo"), "pw", nil)
+	if err != nil {
+		t.Fatalf("repo.Init failed: %v", err)
+	}
+	defer r.Close()
+
+	// Seed a prior protocol-v1 (wireless companion) snapshot whose DeviceID is the mTLS
+	// slug ("oppo-pgem10") and whose MtimeNs has millisecond precision.
+	photoBytes := []byte("already-synced-photo-bytes")
+	putRes, err := r.PutStream(bytes.NewReader(photoBytes))
+	if err != nil {
+		t.Fatalf("PutStream failed: %v", err)
+	}
+	priorSnap := &repo.Snapshot{
+		DeviceID:    "oppo-pgem10",
+		DeviceModel: "OPPO PGEM10",
+		Source:      "protocol-v1",
+		CreatedAt:   time.Now().Add(-time.Hour).UTC(),
+		Files: []repo.FileEntry{
+			{
+				Path:        "DCIM/Camera/IMG_001.jpg",
+				Size:        int64(len(photoBytes)),
+				MtimeNs:     1700000100456000000, // millisecond precision
+				Mode:        "660",
+				Chunks:      putRes.Chunks,
+				ContentHash: putRes.ContentHash,
+			},
+		},
+		Stats: repo.SnapshotStats{TotalFiles: 1, TotalBytes: int64(len(photoBytes))},
+	}
+	if err := r.WriteSnapshot(priorSnap); err != nil {
+		t.Fatalf("WriteSnapshot failed: %v", err)
+	}
+
+	m := &mockRunner{
+		devicesOut: "List of devices attached\n192.168.5.205:39821\tdevice product:PGEM10 model:PGEM10 device:OP528BL1\n",
+		propsOut:   "[ro.serialno]: [c8dd2c1c]\n[ro.product.model]: [PGEM10]\n",
+		files: map[string]*virtualFile{
+			"/sdcard/DCIM/Camera/IMG_001.jpg": {
+				data:     photoBytes,
+				mtimeSec: 1700000100, // whole-second precision from ADB stat -c '%Y'
+				mode:     "660",
+			},
+		},
+	}
+	client := NewClientWithRunner(m)
+	res, err := BackupDevice(context.Background(), client, r, BackupOptions{
+		RemoteRoot:   "/sdcard",
+		AltDeviceIDs: []string{"oppo-pgem10"},
+	})
+	if err != nil {
+		t.Fatalf("BackupDevice failed: %v", err)
+	}
+	if res.Snapshot.Stats.UnchangedFiles != 1 {
+		t.Fatalf("expected 1 unchanged file reused from protocol-v1 baseline, got %+v", res.Snapshot.Stats)
+	}
+	if res.Snapshot.ParentID != priorSnap.ID {
+		t.Fatalf("expected parent snapshot %s, got %s", priorSnap.ID, res.Snapshot.ParentID)
+	}
+}

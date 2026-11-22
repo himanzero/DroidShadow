@@ -50,6 +50,7 @@ type ADBBackupState struct {
 
 type adbBackupStartReq struct {
 	Serial           string    `json:"serial"`
+	DeviceID         string    `json:"device_id"`
 	RemoteRoot       string    `json:"remote_root"`
 	IncludeApps      *bool     `json:"include_apps"`
 	AllApps          bool      `json:"all_apps"`
@@ -216,8 +217,14 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 		defer s.adbWG.Done()
 		defer cancel()
 
+		var altDeviceIDs []string
+		if id := strings.TrimSpace(req.DeviceID); id != "" {
+			altDeviceIDs = append(altDeviceIDs, id)
+		}
+
 		res, runErr := adb.BackupDevice(ctx, client, activeRepo, adb.BackupOptions{
 			Serial:            strings.TrimSpace(req.Serial),
+			AltDeviceIDs:      altDeviceIDs,
 			RemoteRoot:        remoteRoot,
 			Excludes:          excludes,
 			Concurrency:       4,

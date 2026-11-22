@@ -225,7 +225,13 @@ object DriodShadowClient {
         mtlsStore: MTLSStore? = null,
     ): PcAdbBackupStatusResp {
         val mtls = mtlsConfigIfNeeded(baseUrl, mtlsStore)
-        val body = """{"include_companion":false}""".toByteArray(StandardCharsets.UTF_8)
+        val devId = mtlsStore?.deviceId?.trim().orEmpty()
+        val payload = if (devId.isNotEmpty()) {
+            """{"include_companion":false,"device_id":${json.encodeToString(kotlinx.serialization.serializer<String>(), devId)}}"""
+        } else {
+            """{"include_companion":false}"""
+        }
+        val body = payload.toByteArray(StandardCharsets.UTF_8)
         val raw = request(
             method = "POST",
             url = "${normalizeBase(baseUrl)}/api/v1/adb/backup",

@@ -29,6 +29,7 @@ type BackupOptions struct {
 	Serial            string
 	RemoteRoot        string
 	DeviceID          string
+	AltDeviceIDs      []string
 	ParentID          string
 	Excludes          []string
 	Concurrency       int
@@ -95,7 +96,7 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 		displayModel = dev.Model
 	}
 
-	baselineID, baselineFiles, baselineStructured, err := resolveBaseline(r, deviceID, dev.Serial, opts.ParentID)
+	baselineID, baselineFiles, baselineStructured, err := resolveBaseline(r, deviceID, dev.Serial, opts.ParentID, displayModel, opts.AltDeviceIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +117,7 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 	)
 
 	for _, rf := range remoteFiles {
-		if prev, ok := baselineFiles[rf.RelPath]; ok && prev.Size == rf.Size && prev.MtimeNs == rf.MtimeNs {
+		if prev, ok := baselineFiles[rf.RelPath]; ok && prev.Size == rf.Size && sameFileMtime(prev.MtimeNs, rf.MtimeNs) {
 			prev.Mode = rf.Mode
 			files = append(files, prev)
 			stats.TotalFiles++
@@ -329,7 +330,25 @@ func extractMDNSSerial(serial string) string {
 	return ""
 }
 
-func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID string) (string, map[string]repo.FileEntry, map[string]repo.BlobRef, error) {
+func sameFileMtime(prevNs, remoteNs int64) bool {
+	if prevNs == remoteNs {
+		return true
+	}
+	// ADB stat -c '%Y' reports whole-second precision while protocol-v1 sync records
+	// millisecond precision; treat matching whole seconds as unchanged.
+	return remoteNs%1_000_000_000 == 0 && prevNs/1_000_000_000 == remoteNs/1_000_000_000
+}
+
+func sameDeviceModel(snapModel, adbModel string) bool {
+	a := strings.ToLower(strings.TrimSpace(snapModel))
+	b := strings.ToLower(strings.TrimSpace(adbModel))
+	if a == "" || b == "" {
+		return false
+	}
+	return a == b || strings.HasSuffix(a, " "+b) || strings.HasSuffix(b, " "+a)
+}
+
+func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID, displayModel string, altDeviceIDs []string) (string, map[string]repo.FileEntry, map[string]repo.BlobRef, error) {
 	baseline := make(map[string]repo.FileEntry)
 	inheritedStructured := make(map[string]repo.BlobRef)
 	copyPersonalStructured := func(src map[string]repo.BlobRef) {
@@ -357,17 +376,25 @@ func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID string) (
 	if err != nil {
 		return "", nil, nil, err
 	}
+	altSet := make(map[string]struct{}, len(altDeviceIDs))
+	for _, id := range altDeviceIDs {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			altSet[trimmed] = struct{}{}
+		}
+	}
 	var (
 		matching []*repo.Snapshot
 		fallback []*repo.Snapshot
 	)
 	for _, s := range snaps {
-		if s.Source != "adb" {
+		if s.Source != "adb" && s.Source != "protocol-v1" {
 			continue
 		}
-		if s.DeviceID == deviceID {
+		if _, isAlt := altSet[s.DeviceID]; s.DeviceID == deviceID || isAlt {
 			matching = append(matching, s)
-		} else if (transportSerial != "" && s.DeviceID == transportSerial) || (deviceID != "" && extractMDNSSerial(s.DeviceID) == deviceID) {
+		} else if (transportSerial != "" && s.DeviceID == transportSerial) ||
+			(deviceID != "" && extractMDNSSerial(s.DeviceID) == deviceID) ||
+			(s.Source == "protocol-v1" && sameDeviceModel(s.DeviceModel, displayModel)) {
 			fallback = append(fallback, s)
 		}
 	}
