@@ -644,6 +644,26 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
                   <div className="wifi-mdns-chips">
                     {connectedWifiDevices.map((dev) => {
                       const label = dev.market_name || dev.model || dev.device;
+                      const text = label ? `${label} · ${dev.serial}` : dev.serial;
+                      const isHostPort = !dev.serial.includes('._tcp') && /:\d+$/.test(dev.serial);
+                      if (isHostPort) {
+                        return (
+                          <button
+                            key={dev.serial}
+                            type="button"
+                            className="wifi-chip-btn font-mono-num"
+                            onClick={() => {
+                              setConnectAddr(dev.serial);
+                              setConnectError(null);
+                            }}
+                          >
+                            <span className="tag-chip tag-chip-ok">
+                              {t('guide.wifiMdnsConnectedBadge')}
+                            </span>
+                            <span>{text}</span>
+                          </button>
+                        );
+                      }
                       return (
                         <div
                           key={dev.serial}
@@ -653,7 +673,7 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
                           <span className="tag-chip tag-chip-ok">
                             {t('guide.wifiMdnsConnectedBadge')}
                           </span>
-                          <span>{label ? `${label} · ${dev.serial}` : dev.serial}</span>
+                          <span>{text}</span>
                         </div>
                       );
                     })}
