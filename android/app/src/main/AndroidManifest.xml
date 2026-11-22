@@ -53,6 +53,12 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".QrScannerActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.DriodShadow" />
+
         <!-- Default SMS role stub components for SMS database restore -->
         <receiver
             android:name=".ExcludesSyncReceiver"

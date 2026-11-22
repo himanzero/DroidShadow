@@ -1,10 +1,9 @@
-<?xml version="1.0" encoding="utf-8"?>
+<?xml version='1.0' encoding='utf-8'?>
 <resources>
     <string name="app_name">DriodShadow</string>
     <string name="hero_kicker">COMPANION BRIDGE</string>
     <string name="hero_title">个人隐私数据加密同步</string>
     <string name="hero_subtitle">免 Root 提取联系人、短信、通话记录与日历，经由 USB 或局域网加密写入电脑 DriodShadow 保险库。</string>
-
     <string name="server_section_title">电脑服务端连接</string>
     <string name="server_url_label">服务端地址</string>
     <string name="server_url_hint">http://127.0.0.1:8765 (USB) 或 http://192.168.x.x:8765</string>
@@ -12,18 +11,15 @@
     <string name="server_token_hint">未启用 --token 时留空即可</string>
     <string name="btn_test_connection">测试连接</string>
     <string name="btn_testing_connection">正在检测…</string>
-
     <string name="status_idle">尚未检测连接</string>
     <string name="status_connected_unlocked">保险库已解锁 · v%1$s（已有 %2$d 个快照）</string>
     <string name="status_connected_locked">已连上服务端 (v%1$s)，但保险库处于锁定状态——请先在电脑网页端解锁。</string>
     <string name="status_connection_error">连接失败：%1$s</string>
-
     <string name="categories_section_title">待同步隐私数据集</string>
     <string name="btn_grant_permissions">一键授权</string>
     <string name="perm_granted">已授权</string>
     <string name="perm_missing">待授权</string>
     <string name="record_count">%1$d 条记录</string>
-
     <string name="cat_contacts">通讯录联系人</string>
     <string name="cat_contacts_desc">姓名、电话号码、邮箱、公司与备注</string>
     <string name="cat_sms">短信记录</string>
@@ -32,7 +28,6 @@
     <string name="cat_call_logs_desc">来电、去电、未接与通话时长</string>
     <string name="cat_calendar">日历日程</string>
     <string name="cat_calendar_desc">日程标题、起止时间、地点与重复规则</string>
-
     <string name="btn_sync_now">立即同步至加密仓库</string>
     <string name="btn_syncing">正在读取并加密上传…</string>
     <string name="sync_progress_reading">正在从手机读取 %1$s…</string>
@@ -44,7 +39,6 @@
     <string name="sync_success_with_files">快照 %1$s 封存成功！已同步 %2$d 项数据集，上传 %3$d 个文件（%4$d 个未变更）。</string>
     <string name="sync_err_no_category">请至少开启一项已授权的隐私数据集或文件备份目录后再同步。</string>
     <string name="sync_err_failed">同步失败：%1$s</string>
-
     <string name="file_backup_section_title">相册与文件增量备份</string>
     <string name="file_backup_desc">使用 FastCDC 与 BLAKE3 分块去重，全盘增量加密同步共享存储 (/sdcard)，并与 Web UI 排除规则双向同步。</string>
     <string name="file_backup_enable">同步时包含相册与文件</string>
@@ -63,17 +57,14 @@
     <string name="dir_pictures">图片 (Pictures)</string>
     <string name="dir_documents">文档 (Documents)</string>
     <string name="dir_download">下载 (Download)</string>
-
     <string name="notif_sync_channel_name">后台加密同步</string>
     <string name="notif_sync_channel_desc">在后台向电脑保险库备份隐私数据与文件时显示实时进度。</string>
     <string name="notif_sync_title">DriodShadow 正在同步</string>
     <string name="notif_sync_starting">正在连接电脑端 DriodShadow 保险库…</string>
     <string name="notif_sync_files_progress">正在备份文件：%1$d / %2$d（已上传 %3$d 个分块）</string>
     <string name="notif_sync_committing">正在封存加密快照…</string>
-
     <string name="usb_tip_title">USB 通道小贴士</string>
     <string name="usb_tip_body">使用 USB 本机回环地址 (http://127.0.0.1:8765) 时，请在电脑终端执行 adb reverse tcp:8765 tcp:8765；或在同一 Wi-Fi 下直接填写电脑局域网 IP。</string>
-
     <string name="mtls_section_title">mTLS 二维码安全配对（局域网双向认证）</string>
     <string name="mtls_paired_badge">已通过 mTLS 配对 · CA %1$s</string>
     <string name="mtls_unpaired_desc">在电脑端 Web UI 打开「mTLS 扫码配对」，扫码即可自动固定 CA 指纹并签发客户端证书，支持免密局域网同步。</string>
@@ -87,7 +78,6 @@
     <string name="mtls_pair_invalid_uri">配对 URI 无效（应为 driodshadow://pair?url=…&amp;fp=…&amp;token=…）</string>
     <string name="mtls_pair_failed">配对失败：%1$s</string>
     <string name="mtls_scan_prompt">请将摄像头对准电脑端 DriodShadow 的 mTLS 配对二维码</string>
-
     <string name="bg_sync_section_title">后台定时自动同步 (WorkManager)</string>
     <string name="bg_sync_enable">开启 Wi-Fi 定时同步</string>
     <string name="bg_sync_charging_only">仅在充电时同步</string>
@@ -95,7 +85,6 @@
     <string name="bg_sync_interval_hours">每 %1$d 小时</string>
     <string name="bg_sync_last_none">尚未触发过后台同步</string>
     <string name="bg_sync_last_status">上次后台运行：%1$s</string>
-
     <string name="restore_section_title">恢复个人数据到本机</string>
     <string name="restore_section_desc">从电脑端已解锁的保险库快照拉取联系人、短信、通话记录与日历，自动去重后写回当前手机。</string>
     <string name="btn_load_snapshots">读取保险库快照</string>
@@ -120,7 +109,6 @@
     <string name="tab_backup">备份</string>
     <string name="tab_restore">恢复</string>
     <string name="tab_settings">设置与配对</string>
-
     <string name="mode_wireless_title">方式一：手机端全无线备份 (mTLS)</string>
     <string name="mode_wireless_notice">无需数据线与无线调试。直接通过 mTLS 上传个人数据与共享存储 (/sdcard) 文件。受 Android 沙盒与 ROM 隔离限制，手机端不会导出已安装应用列表 (installed_apps)，且无法读取 Android/data、Android/obb 以及部分受限的 Android/media/&lt;包名&gt; 或非本应用 UID 创建的受限目录（Android/data 与 obb 会自动继承电脑端最近一次 ADB 快照的数据）。</string>
     <string name="mode_pc_adb_title">方式二：通知电脑端拉起 ADB 备份</string>
@@ -134,4 +122,19 @@
     <string name="pc_adb_success">电脑端 ADB 备份已完成！快照 ID：%1$s</string>
     <string name="pc_adb_failed">电脑端 ADB 备份失败：%1$s</string>
     <string name="conn_prefill_mtls_hint">已自动预填已配对的 mTLS 服务端地址（%1$s）。</string>
+    <string name="settings_sec_lang_title">界面语言</string>
+    <string name="settings_sec_lang_sub">自由切换 App 语言或跟随系统设置</string>
+    <string name="lang_system">跟随系统</string>
+    <string name="settings_sec_mtls_title">无线安全配对 (mTLS)</string>
+    <string name="settings_sec_mtls_sub">局域网双向证书免密认证</string>
+    <string name="settings_sec_conn_title">电脑服务端连接</string>
+    <string name="settings_sec_conn_sub">服务地址、令牌与连通性测试</string>
+    <string name="settings_sec_files_title">全盘扫描与排除规则</string>
+    <string name="settings_sec_files_sub">/sdcard 增量备份开关与 Glob 过滤规则</string>
+    <string name="settings_sec_bg_title">后台自动同步</string>
+    <string name="settings_sec_bg_sub">基于 WorkManager 的周期性 Wi-Fi 增量同步</string>
+    <string name="scanner_close">关闭</string>
+    <string name="scanner_torch_on">打开闪光灯</string>
+    <string name="scanner_torch_off">关闭闪光灯</string>
+    <string name="scanner_camera_needed">需要相机权限以扫描 mTLS 配对二维码。</string>
 </resources>

@@ -1,6 +1,8 @@
 package com.driodshadow.companion
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -45,6 +47,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -80,10 +83,11 @@ import com.driodshadow.companion.ui.theme.PrismCobalt
 import com.driodshadow.companion.ui.theme.PrismCoral
 import com.driodshadow.companion.ui.theme.PrismEmerald
 import com.driodshadow.companion.ui.theme.PrismViolet
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LocaleHelper.wrap(newBase))
+    }
     data class RemoteSyncRequest(
         val seq: Int,
         val port: Int,
@@ -253,11 +257,12 @@ fun DriodShadowCompanionScreen(
         vm.refreshPermissionsAndCounts()
     }
 
-    val scanPrompt = stringResource(R.string.mtls_scan_prompt)
     val qrLauncher = rememberLauncherForActivityResult(
-        contract = ScanContract(),
+        contract = ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        val raw = result.contents ?: return@rememberLauncherForActivityResult
+        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val raw = result.data?.getStringExtra(QrScannerActivity.EXTRA_QR_CONTENT)
+            ?: return@rememberLauncherForActivityResult
         vm.pairWithUri(raw) {
             view.post { haptics.success() }
         }
@@ -557,17 +562,33 @@ fun DriodShadowCompanionScreen(
                     }
 
                     else -> {
+                        SettingsSectionHeader(
+                            step = "01",
+                            title = stringResource(R.string.settings_sec_lang_title),
+                            subtitle = stringResource(R.string.settings_sec_lang_sub),
+                        )
+                        LanguageSelectorCard(
+                            currentTag = state.appLocaleTag,
+                            onSelectTag = { tag ->
+                                haptics.snap()
+                                if (state.appLocaleTag != tag) {
+                                    vm.updateAppLocale(tag)
+                                    (context as? Activity)?.recreate()
+                                }
+                            },
+                        )
+
+                        Spacer(modifier = Modifier.height(2.dp))
+                        SettingsSectionHeader(
+                            step = "02",
+                            title = stringResource(R.string.settings_sec_mtls_title),
+                            subtitle = stringResource(R.string.settings_sec_mtls_sub),
+                        )
                         MtlsPairingCard(
                             state = state,
                             onScanQR = {
                                 haptics.tap()
-                                val opts = ScanOptions().apply {
-                                    setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                                    setPrompt(scanPrompt)
-                                    setBeepEnabled(false)
-                                    setOrientationLocked(false)
-                                }
-                                qrLauncher.launch(opts)
+                                qrLauncher.launch(Intent(context, QrScannerActivity::class.java))
                             },
                             onPairUri = { uri ->
                                 haptics.toggle()
@@ -581,20 +602,20 @@ fun DriodShadowCompanionScreen(
                             },
                         )
 
+                        Spacer(modifier = Modifier.height(2.dp))
+                        SettingsSectionHeader(
+                            step = "03",
+                            title = stringResource(R.string.settings_sec_conn_title),
+                            subtitle = stringResource(R.string.settings_sec_conn_sub),
+                        )
                         Card(
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(20.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         ) {
                             Column(
-                                modifier = Modifier.padding(16.dp),
+                                modifier = Modifier.padding(18.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Text(
-                                    text = stringResource(R.string.server_section_title),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-
                                 if (state.mtlsPaired && state.mtlsServerUrl.isNotBlank()) {
                                     Text(
                                         text = stringResource(R.string.conn_prefill_mtls_hint, state.mtlsServerUrl),
@@ -648,6 +669,12 @@ fun DriodShadowCompanionScreen(
                             }
                         }
 
+                        Spacer(modifier = Modifier.height(2.dp))
+                        SettingsSectionHeader(
+                            step = "04",
+                            title = stringResource(R.string.settings_sec_files_title),
+                            subtitle = stringResource(R.string.settings_sec_files_sub),
+                        )
                         FileBackupCard(
                             state = state,
                             onToggleEnabled = { checked ->
@@ -688,6 +715,12 @@ fun DriodShadowCompanionScreen(
                             },
                         )
 
+                        Spacer(modifier = Modifier.height(2.dp))
+                        SettingsSectionHeader(
+                            step = "05",
+                            title = stringResource(R.string.settings_sec_bg_title),
+                            subtitle = stringResource(R.string.settings_sec_bg_sub),
+                        )
                         BackgroundSyncCard(
                             state = state,
                             onUpdate = { enabled, hours, charging ->
@@ -697,7 +730,7 @@ fun DriodShadowCompanionScreen(
                         )
 
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -717,6 +750,91 @@ fun DriodShadowCompanionScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(
+    step: String,
+    title: String,
+    subtitle: String,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = PrismCobalt.copy(alpha = 0.14f),
+        ) {
+            Text(
+                text = step,
+                color = PrismCobalt,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LanguageSelectorCard(
+    currentTag: String,
+    onSelectTag: (String) -> Unit,
+) {
+    val options = listOf(
+        "" to stringResource(R.string.lang_system),
+        "en" to "English",
+        "zh-CN" to "简体中文",
+        "zh-TW" to "繁體(台灣)",
+        "zh-HK" to "繁體(香港)",
+        "ja" to "日本語",
+        "ko" to "한국어",
+        "fr" to "Français",
+        "es" to "Español",
+    )
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            options.forEach { (tag, label) ->
+                FilterChip(
+                    selected = currentTag == tag,
+                    onClick = { onSelectTag(tag) },
+                    label = {
+                        Text(
+                            text = label,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    },
+                )
             }
         }
     }

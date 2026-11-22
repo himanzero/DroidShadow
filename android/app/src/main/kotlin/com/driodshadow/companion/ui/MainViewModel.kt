@@ -116,6 +116,7 @@ data class MainUiState(
     val smsRestoreCompletedBanner: Boolean = false,
     val restoreFilterId: String = "",
     val restoreFilterSelectedCount: Int = 0,
+    val appLocaleTag: String = "",
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -181,6 +182,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             bgIntervalHours = prefs.getLong("bg_interval_hours", 12L),
             bgRequireCharging = prefs.getBoolean("bg_require_charging", true),
             lastBgSyncSummary = formatBgSummary(),
+            appLocaleTag = prefs.getString("app_locale_tag", "").orEmpty(),
         )
     }
 
@@ -203,6 +205,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateToken(token: String) {
         prefs.edit().putString("token", token).apply()
         _uiState.update { it.copy(token = token) }
+    }
+
+    fun updateAppLocale(tag: String) {
+        prefs.edit().putString("app_locale_tag", tag).commit()
+        _uiState.update { it.copy(appLocaleTag = tag) }
     }
 
     fun pairWithUri(rawUri: String, onSuccessHaptic: () -> Unit = {}) {
