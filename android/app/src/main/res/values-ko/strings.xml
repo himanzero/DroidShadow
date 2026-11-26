@@ -119,6 +119,7 @@
     <string name="pc_adb_progress_pull">PC가 파일 전송 중: %1$d / %2$d</string>
     <string name="pc_adb_progress_apps">PC가 앱 목록을 내보내는 중…</string>
     <string name="pc_adb_progress_commit">PC가 스냅샷을 암호화 저장 중…</string>
+    <string name="pc_adb_reconnecting">PC에 다시 연결 중 (%1$d/%2$d)…</string>
     <string name="pc_adb_success">PC ADB 스냅샷 %1$s 완료!</string>
     <string name="pc_adb_failed">PC ADB 백업 실패: %1$s</string>
     <string name="conn_prefill_mtls_hint">페어링된 mTLS 서버(%1$s)가 자동 입력되었습니다.</string>

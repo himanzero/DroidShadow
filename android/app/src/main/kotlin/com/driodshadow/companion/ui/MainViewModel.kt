@@ -34,7 +34,10 @@ import com.driodshadow.companion.net.DriodShadowClient
 import com.driodshadow.companion.net.MTLSStore
 import com.driodshadow.companion.sms.DefaultSmsHelper
 import com.driodshadow.companion.sync.SyncScheduler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -131,6 +134,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(buildInitialState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
+    @Volatile
+    private var restoreOverrideBaseUrl: String? = null
+
+    @Volatile
+    private var restoreOverrideToken: String? = null
+
+    private var pcAdbPollJob: Job? = null
+
     init {
         refreshPermissionsAndCounts()
         refreshWritePermissions()
@@ -198,11 +209,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateServerUrl(url: String) {
+        restoreOverrideBaseUrl = null
+        restoreOverrideToken = null
         prefs.edit().putString("server_url", url).apply()
         _uiState.update { it.copy(serverUrl = url) }
     }
 
     fun updateToken(token: String) {
+        restoreOverrideBaseUrl = null
+        restoreOverrideToken = null
         prefs.edit().putString("token", token).apply()
         _uiState.update { it.copy(token = token) }
     }
@@ -266,6 +281,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     expiresAt = resp.expiresAt,
                 )
                 prefs.edit().putString("server_url", serverUrl).apply()
+                restoreOverrideBaseUrl = null
+                restoreOverrideToken = null
 
                 _uiState.update {
                     it.copy(
@@ -298,6 +315,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun unpairMtls() {
         mtlsStore.clear()
+        restoreOverrideBaseUrl = null
+        restoreOverrideToken = null
         _uiState.update {
             it.copy(
                 mtlsPaired = false,
@@ -328,12 +347,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun handleRemoteSyncIntent(serverPort: Int, token: String?, structuredOnly: Boolean = false) {
-        if (serverPort in 1..65535) {
-            updateServerUrl("http://127.0.0.1:$serverPort")
-        }
-        if (!token.isNullOrEmpty()) {
-            updateToken(token)
-        }
+        val overrideUrl = if (serverPort in 1..65535) "http://127.0.0.1:$serverPort" else null
+        val overrideToken = token?.takeIf { it.isNotEmpty() }
         val ctx = getApplication<Application>()
         val refreshed = _uiState.value.categories.map { cat ->
             val granted = ContextCompat.checkSelfPermission(ctx, cat.permission) == PackageManager.PERMISSION_GRANTED
@@ -354,7 +369,71 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val hasCategories = state.categories.any { it.granted && it.enabled }
         val hasFiles = !structuredOnly && state.fileBackupEnabled && storageGranted
         if (!state.syncing && (hasCategories || hasFiles)) {
-            syncSelected(structuredOnly = structuredOnly) {}
+            syncSelected(
+                structuredOnly = structuredOnly,
+                overrideBaseUrl = overrideUrl,
+                overrideToken = overrideToken,
+            ) {}
+        }
+    }
+
+    fun syncExcludesWithServer() {
+        val state = _uiState.value
+        viewModelScope.launch(Dispatchers.IO) {
+            performExcludesSync(state.serverUrl, state.token)
+        }
+    }
+
+    private fun performExcludesSync(baseUrl: String, token: String): List<String> {
+        val ctx = getApplication<Application>()
+        val local = ExcludesStore.load(ctx)
+        val localExists = ExcludesStore.configFile(ctx)?.isFile == true
+        val remote = runCatching {
+            DriodShadowClient.fetchAdbExcludes(baseUrl, token, mtlsStore)
+        }.getOrNull() ?: return local.excludes
+
+        if (local.updated_at > 0L && (!remote.exists || local.updated_at > remote.updatedAt)) {
+            val cleanedLocal = ExcludesStore.sanitize(local.excludes)
+            runCatching {
+                DriodShadowClient.pushAdbExcludes(
+                    baseUrl = baseUrl,
+                    token = token,
+                    excludes = cleanedLocal,
+                    updatedAt = local.updated_at,
+                    mtlsStore = mtlsStore,
+                )
+            }
+            _uiState.update { it.copy(excludePatterns = cleanedLocal) }
+            return cleanedLocal
+        }
+
+        if (remote.exists && (remote.updatedAt > local.updated_at || !localExists)) {
+            val cleanedRemote = ExcludesStore.sanitize(remote.excludes)
+            ExcludesStore.save(ctx, cleanedRemote, remote.updatedAt)
+            _uiState.update { it.copy(excludePatterns = cleanedRemote) }
+            return cleanedRemote
+        }
+
+        _uiState.update { it.copy(excludePatterns = local.excludes) }
+        return local.excludes
+    }
+
+    private fun persistAndPushExcludes(next: List<String>) {
+        val ctx = getApplication<Application>()
+        val updatedAt = System.currentTimeMillis()
+        ExcludesStore.save(ctx, next, updatedAt)
+        _uiState.update { it.copy(excludePatterns = next) }
+        val state = _uiState.value
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                DriodShadowClient.pushAdbExcludes(
+                    baseUrl = state.serverUrl,
+                    token = state.token,
+                    excludes = next,
+                    updatedAt = updatedAt,
+                    mtlsStore = mtlsStore,
+                )
+            }
         }
     }
 
@@ -362,33 +441,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val cleaned = ExcludesStore.sanitize(listOf(raw)).firstOrNull() ?: return
         val current = _uiState.value.excludePatterns
         if (cleaned in current) return
-        val next = current + cleaned
-        ExcludesStore.save(getApplication(), next, System.currentTimeMillis())
-        _uiState.update { it.copy(excludePatterns = next) }
+        persistAndPushExcludes(current + cleaned)
     }
 
     fun removeExcludePattern(pattern: String) {
         val next = _uiState.value.excludePatterns.filterNot { it == pattern }
-        ExcludesStore.save(getApplication(), next, System.currentTimeMillis())
-        _uiState.update { it.copy(excludePatterns = next) }
+        persistAndPushExcludes(next)
     }
 
     fun resetDefaultExcludes() {
-        val next = ExcludesStore.DEFAULT_EXCLUDES
-        ExcludesStore.save(getApplication(), next, System.currentTimeMillis())
-        _uiState.update { it.copy(excludePatterns = next) }
+        persistAndPushExcludes(ExcludesStore.DEFAULT_EXCLUDES)
     }
 
     fun clearAllExcludes() {
-        ExcludesStore.save(getApplication(), emptyList(), System.currentTimeMillis())
-        _uiState.update { it.copy(excludePatterns = emptyList()) }
+        persistAndPushExcludes(emptyList())
     }
 
     fun triggerPcAdbBackup(onSuccessHaptic: () -> Unit = {}) {
         val state = _uiState.value
         if (state.pcAdbRunning) return
         val ctx = getApplication<Application>()
-        viewModelScope.launch(Dispatchers.IO) {
+        pcAdbPollJob?.cancel()
+        pcAdbPollJob = viewModelScope.launch(Dispatchers.IO) {
             _uiState.update {
                 it.copy(
                     pcAdbRunning = true,
@@ -398,50 +472,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             try {
+                val excludes = performExcludesSync(state.serverUrl, state.token)
                 var status = DriodShadowClient.triggerPcAdbBackup(
                     baseUrl = state.serverUrl,
                     token = state.token,
                     mtlsStore = mtlsStore,
+                    excludes = excludes,
                 )
+                var consecutiveErrors = 0
                 while (status.state == "running") {
-                    val text = when {
-                        status.phase == "pull" && status.total > 0 ->
-                            ctx.getString(R.string.pc_adb_progress_pull, status.current, status.total)
-                        status.phase == "apps" ->
-                            ctx.getString(R.string.pc_adb_progress_apps)
-                        status.phase == "commit" ->
-                            ctx.getString(R.string.pc_adb_progress_commit)
-                        else ->
-                            ctx.getString(R.string.pc_adb_progress_scan)
+                    if (consecutiveErrors == 0) {
+                        val text = formatPcAdbProgress(ctx, status)
+                        _uiState.update { it.copy(pcAdbStatusText = text) }
+                        delay(PC_ADB_POLL_INTERVAL_MS)
                     }
-                    _uiState.update { it.copy(pcAdbStatusText = text) }
-                    kotlinx.coroutines.delay(1200)
-                    status = DriodShadowClient.fetchPcAdbBackupStatus(
-                        baseUrl = state.serverUrl,
-                        token = state.token,
-                        mtlsStore = mtlsStore,
-                    )
-                }
-                if (status.state == "succeeded") {
-                    val snapId = status.snapshot?.id.orEmpty()
-                    _uiState.update {
-                        it.copy(
-                            pcAdbRunning = false,
-                            pcAdbStatusText = "",
-                            pcAdbSuccessId = snapId,
-                            pcAdbError = "",
+                    try {
+                        status = DriodShadowClient.fetchPcAdbBackupStatus(
+                            baseUrl = state.serverUrl,
+                            token = state.token,
+                            mtlsStore = mtlsStore,
                         )
-                    }
-                    onSuccessHaptic()
-                } else {
-                    _uiState.update {
-                        it.copy(
-                            pcAdbRunning = false,
-                            pcAdbStatusText = "",
-                            pcAdbError = status.error.ifBlank { status.state },
-                        )
+                        consecutiveErrors = 0
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        consecutiveErrors++
+                        if (consecutiveErrors > PC_ADB_MAX_POLL_FAILURES) {
+                            throw e
+                        }
+                        _uiState.update {
+                            it.copy(
+                                pcAdbStatusText = ctx.getString(
+                                    R.string.pc_adb_reconnecting,
+                                    consecutiveErrors,
+                                    PC_ADB_MAX_POLL_FAILURES,
+                                ),
+                            )
+                        }
+                        val backoffMs = minOf(5000L, 1000L + consecutiveErrors * 1000L)
+                        delay(backoffMs)
                     }
                 }
+                applyPcAdbTerminalStatus(status, onSuccessHaptic)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -450,6 +524,67 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         pcAdbError = e.message ?: e.javaClass.simpleName,
                     )
                 }
+            }
+        }
+    }
+
+    fun refreshPcAdbStatusIfRunning(onSuccessHaptic: () -> Unit = {}) {
+        val state = _uiState.value
+        if (!state.pcAdbRunning) return
+        val ctx = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val status = DriodShadowClient.fetchPcAdbBackupStatus(
+                    baseUrl = state.serverUrl,
+                    token = state.token,
+                    mtlsStore = mtlsStore,
+                )
+                if (status.state == "running") {
+                    _uiState.update { it.copy(pcAdbStatusText = formatPcAdbProgress(ctx, status)) }
+                } else {
+                    pcAdbPollJob?.cancel()
+                    applyPcAdbTerminalStatus(status, onSuccessHaptic)
+                }
+            } catch (_: Exception) {
+                // Active poll loop handles transient errors and backoff.
+            }
+        }
+    }
+
+    private fun formatPcAdbProgress(ctx: Context, status: com.driodshadow.companion.model.PcAdbBackupStatusResp): String =
+        when {
+            status.phase == "pull" && status.total > 0 ->
+                ctx.getString(R.string.pc_adb_progress_pull, status.current, status.total)
+            status.phase == "apps" ->
+                ctx.getString(R.string.pc_adb_progress_apps)
+            status.phase == "commit" ->
+                ctx.getString(R.string.pc_adb_progress_commit)
+            else ->
+                ctx.getString(R.string.pc_adb_progress_scan)
+        }
+
+    private fun applyPcAdbTerminalStatus(
+        status: com.driodshadow.companion.model.PcAdbBackupStatusResp,
+        onSuccessHaptic: () -> Unit,
+    ) {
+        if (status.state == "succeeded") {
+            val snapId = status.snapshot?.id.orEmpty()
+            _uiState.update {
+                it.copy(
+                    pcAdbRunning = false,
+                    pcAdbStatusText = "",
+                    pcAdbSuccessId = snapId,
+                    pcAdbError = "",
+                )
+            }
+            onSuccessHaptic()
+        } else {
+            _uiState.update {
+                it.copy(
+                    pcAdbRunning = false,
+                    pcAdbStatusText = "",
+                    pcAdbError = status.error.ifBlank { status.state },
+                )
             }
         }
     }
@@ -537,9 +672,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun syncSelected(structuredOnly: Boolean = false, onSuccessHaptic: () -> Unit) {
+    fun syncSelected(
+        structuredOnly: Boolean = false,
+        overrideBaseUrl: String? = null,
+        overrideToken: String? = null,
+        onSuccessHaptic: () -> Unit,
+    ) {
         val ctx = getApplication<Application>()
         val state = _uiState.value
+        val effectiveBaseUrl = overrideBaseUrl?.trim()?.takeIf { it.isNotEmpty() } ?: state.serverUrl
+        val effectiveToken = overrideToken ?: state.token
         val selected = state.categories.filter { it.granted && it.enabled }
         val storageGranted = FileBackupUploader.hasStoragePermission(ctx)
         val orderedDirs = FileBackupScanner.DEFAULT_DIRECTORIES.filter { it in state.selectedBackupDirs }
@@ -571,8 +713,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "${profile.manufacturer}-${profile.model}".lowercase().replace(' ', '-')
                 }
                 val session = DriodShadowClient.startSession(
-                    baseUrl = state.serverUrl,
-                    token = state.token,
+                    baseUrl = effectiveBaseUrl,
+                    token = effectiveToken,
                     req = StartSessionReq(
                         deviceId = devId,
                         deviceModel = profile.marketName,
@@ -585,8 +727,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val profileBytes = json.encodeToString(DeviceProfile.serializer(), profile)
                     .toByteArray(StandardCharsets.UTF_8)
                 DriodShadowClient.uploadStructured(
-                    baseUrl = state.serverUrl,
-                    token = state.token,
+                    baseUrl = effectiveBaseUrl,
+                    token = effectiveToken,
                     sessionId = session.sessionId,
                     kind = "device_info",
                     jsonPayload = profileBytes,
@@ -629,8 +771,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(progressText = ctx.getString(R.string.sync_progress_uploading, label, rowCount))
                     }
                     DriodShadowClient.uploadStructured(
-                        baseUrl = state.serverUrl,
-                        token = state.token,
+                        baseUrl = effectiveBaseUrl,
+                        token = effectiveToken,
                         sessionId = session.sessionId,
                         kind = cat.kind.apiKind,
                         jsonPayload = bytes,
@@ -644,10 +786,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(progressText = ctx.getString(R.string.sync_progress_scanning_files))
                     }
-                    val excludes = ExcludesStore.load(ctx).excludes
+                    val excludes = performExcludesSync(effectiveBaseUrl, effectiveToken)
                     fileResult = FileBackupUploader.syncFiles(
-                        baseUrl = state.serverUrl,
-                        token = state.token,
+                        baseUrl = effectiveBaseUrl,
+                        token = effectiveToken,
                         sessionId = session.sessionId,
                         mtlsStore = mtlsStore,
                         rootDir = Environment.getExternalStorageDirectory(),
@@ -679,8 +821,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (doFileBackup) add("files")
                 }
                 val snap = DriodShadowClient.commitSession(
-                    baseUrl = state.serverUrl,
-                    token = state.token,
+                    baseUrl = effectiveBaseUrl,
+                    token = effectiveToken,
                     sessionId = session.sessionId,
                     tags = tags,
                     mtlsStore = mtlsStore,
@@ -763,12 +905,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         filterId: String? = null,
         selectedCount: Int = 0,
     ) {
-        if (serverPort in 1..65535) {
-            updateServerUrl("http://127.0.0.1:$serverPort")
-        }
-        if (!token.isNullOrEmpty()) {
-            updateToken(token)
-        }
+        restoreOverrideBaseUrl = if (serverPort in 1..65535) "http://127.0.0.1:$serverPort" else null
+        restoreOverrideToken = token?.takeIf { it.isNotEmpty() }
         refreshWritePermissions()
         val parsedKinds = kindsCsv
             ?.split(',')
@@ -781,6 +919,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             preferredKinds = parsedKinds,
             filterId = filterId.orEmpty().trim(),
             filterSelectedCount = selectedCount,
+            useRemoteOverride = true,
         )
     }
 
@@ -795,9 +934,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         preferredKinds: Set<DatasetKind>? = null,
         filterId: String = "",
         filterSelectedCount: Int = 0,
+        useRemoteOverride: Boolean = false,
     ) {
+        if (!useRemoteOverride) {
+            restoreOverrideBaseUrl = null
+            restoreOverrideToken = null
+        }
         val ctx = getApplication<Application>()
         val state = _uiState.value
+        val effectiveBaseUrl = restoreOverrideBaseUrl ?: state.serverUrl
+        val effectiveToken = restoreOverrideToken ?: state.token
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.update {
                 it.copy(
@@ -810,7 +956,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             try {
-                val all = DriodShadowClient.listSnapshots(state.serverUrl, state.token, mtlsStore)
+                val all = DriodShadowClient.listSnapshots(effectiveBaseUrl, effectiveToken, mtlsStore)
                 val personalKeys = DatasetKind.entries.map { it.apiKind }.toSet()
                 val personalSnaps = all.filter { snap ->
                     snap.structured.keys.any { it in personalKeys }
@@ -920,6 +1066,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             try {
                 val resolver = ctx.contentResolver
+                val effectiveBaseUrl = restoreOverrideBaseUrl ?: state.serverUrl
+                val effectiveToken = restoreOverrideToken ?: state.token
                 val results = mutableListOf<DatasetRestoreStats>()
                 var smsRestored = false
 
@@ -930,8 +1078,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
 
                     val rawJson = DriodShadowClient.fetchStructuredJson(
-                        baseUrl = state.serverUrl,
-                        token = state.token,
+                        baseUrl = effectiveBaseUrl,
+                        token = effectiveToken,
                         snapshotId = snap.id,
                         kind = kind.apiKind,
                         mtlsStore = mtlsStore,
@@ -999,5 +1147,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+    }
+
+    companion object {
+        private const val PC_ADB_POLL_INTERVAL_MS = 2000L
+        private const val PC_ADB_MAX_POLL_FAILURES = 10
     }
 }

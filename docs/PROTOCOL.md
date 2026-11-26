@@ -2,9 +2,9 @@
 
 ## 1. Transport & Authentication
 
-- **USB Channel (`adb reverse` / `adb exec-out`)**:
-  - **Server-initiated ADB pull**: The PC server invokes `adb -s <serial> exec-out` over USB or Wireless ADB to stream `/sdcard` files directly without a phone-side daemon.
-  - **Companion-initiated USB sync**: Run `adb reverse tcp:8765 tcp:8765` so the Android companion app connects to `http://127.0.0.1:8765` over the physical USB cable.
+- **USB & ADB Channel (`adb reverse` / `adb exec-out`)**:
+  - **Server-initiated ADB pull**: The PC server enumerates files using device-side `find ... \( ... \) -prune -o -type f -print0 | xargs -0 -n 100 stat` and streams files over USB or Wireless ADB via framed `adb -s <serial> exec-out` (`sh -c 'if err=$( ( : <"$1" ) 2>&1 ); then printf "__DS_OK__\n"; cat -- "$1" 2>/dev/null; else printf "__DS_ERR__:%s\n" "$err"; exit 1; fi' _ <path>`) behind an idle-read watchdog (`30s` wireless / `60s` USB). Wireless ADB defaults to `concurrency=1` with exponential backoff retry (`max_retries=3`, `base=2s`) and `ProbeDevice`/`Connect`/`DiscoverMDNS` recovery on transport drops.
+  - **Companion-initiated USB sync**: Run `adb reverse tcp:8765 tcp:8765` so the Android companion app connects to `http://127.0.0.1:8765` over the physical USB cable using ephemeral in-memory base URL/token overrides.
 - **LAN / Wireless Channel (Wi-Fi)**:
   - **Wireless ADB (Android 11+)**: Supported via `GET /api/v1/adb/mdns` (`adb mdns services`), `POST /api/v1/adb/pair`, and `POST /api/v1/adb/connect`.
   - **Companion HTTP Sync**: Connects to `http://<PC_LAN_IP>:<PORT>` (when the server is bound with `--addr 0.0.0.0:8765`).
@@ -80,7 +80,7 @@
 - **Response (`200 OK`)**: Immutable `repo.Snapshot` object with `id`, `stats` (`total_files`, `new_chunks`, `reused_chunks`, `dedup_saved_bytes`, `duration_ms`), `structured` blob references, and optional interruption metadata (`incomplete`, `skipped_files`, `interrupt_reason`).
 - **Inheritance & Safety**:
   - When a non-interrupted wireless session commits files, it automatically preserves `Android/data/` and `Android/obb/` entries plus prior personal `structured` datasets (`contacts`, `sms`, `call_logs`, `calendar`) from the latest complete baseline snapshot so sandboxed data is never dropped.
-  - `GetSnapshot("latest")` skips `incomplete: true` snapshots, while ADB `resolveBaseline` merges the latest complete snapshot with newer incomplete snapshots to avoid re-pulling already-transferred files.
+  - `GetSnapshot("latest")` skips `incomplete: true` snapshots, while ADB `resolveBaseline` matches both `displayModel` and raw `ro.product.model`, layers the newest complete `adb` snapshot beneath a newer `protocol-v1` complete snapshot, and overlays any newer `incomplete` snapshots oldest-to-newest to avoid re-pulling already-transferred files or losing `Android/data|obb` baselines.
 
 ---
 
@@ -104,11 +104,11 @@
 | `GET /api/v1/adb/devices` | List attached USB / Wireless ADB devices (USB sorted first) with `transport`, model info, and `default_excludes` | Implemented |
 | `GET /api/v1/adb/mdns` | Discover LAN Wireless Debugging endpoints via `adb mdns services` | Implemented |
 | `POST /api/v1/adb/{pair,connect,disconnect}` | Pair (`IP:Port` + code), connect, or disconnect Wireless ADB | Implemented |
-| `GET / PUT /api/v1/adb/excludes` | Read, persist (`data/excludes.json`), and bidirectionally sync unified Glob exclude rules (`excludes.json`) with Companion by millisecond `updated_at` (works both offline and with an attached device) | Implemented |
+| `GET / PUT /api/v1/adb/excludes` | Read, persist (`data/excludes.json`), and sync unified Glob exclude rules (`{ serial, exists, excludes, updated_at, ok, pushed_to_device }`) over HTTP/mTLS (auto-resolving live ADB when available without failing when no ADB device is attached) | Implemented |
 | `POST /api/v1/adb/install-companion` | Install bundled companion APK and configure `adb reverse` tunnel | Implemented |
 | `POST /api/v1/adb/sync-companion` | Configure `adb reverse` and launch Companion `ACTION_SYNC_NOW` over ADB (`--ez structured_only true` on post-ADB auto-sync) | Implemented |
 | `POST /api/v1/adb/restore-companion` | Configure `adb reverse` and launch Companion `ACTION_RESTORE_PERSONAL` for selected snapshot/datasets (`contacts`, `sms`, `call_logs`, `calendar`) | Implemented |
-| `POST /api/v1/adb/backup`, `GET .../status`, `POST .../cancel` | Start, poll, or cancel async ADB incremental backup (auto-syncing `data/excludes.json` ↔ phone `excludes.json` when `excludes` is omitted), with cross-transport `protocol-v1` baseline reuse | Implemented |
+| `POST /api/v1/adb/backup`, `GET .../status`, `POST .../cancel` | Start, poll, or cancel async ADB incremental backup (preferring mDNS TLS-connect over `host:port`, initializing from `data/excludes.json` and syncing device `excludes.json` when `excludes` is omitted), with layered `adb` + `protocol-v1` baseline reuse | Implemented |
 | `POST /api/v1/pair/start` | Generate a 5-minute single-use mTLS QR pairing URI (`driodshadow://pair?...`) | Implemented |
 | `POST /api/v1/pair/exchange` | Exchange a pairing token + client SPKI public key for a signed X.509 client cert | Implemented |
 | `GET /api/v1/pair/devices` | List paired mTLS companion devices, CA fingerprint, and LAN IPs | Implemented |

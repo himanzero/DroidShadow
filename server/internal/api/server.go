@@ -104,9 +104,10 @@ type Server struct {
 	restoreFilterMu sync.Mutex
 	restoreFilters  map[string]restoreFilterEntry
 
-	hub     *sseHub
-	sseStop chan struct{}
-	sseWG   sync.WaitGroup
+	hub          *sseHub
+	sseStop      chan struct{}
+	sseCloseOnce sync.Once
+	sseWG        sync.WaitGroup
 
 	wirelessMu       sync.Mutex
 	wirelessState    WirelessSyncState
@@ -115,6 +116,7 @@ type Server struct {
 	staleWifiMu    sync.Mutex
 	staleWifiFails map[string]int
 	wifiVerified   map[string]bool
+	wifiInfo       map[string]adb.DeviceInfo
 
 	excludesMu sync.Mutex
 
@@ -184,8 +186,9 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 		wirelessState:  WirelessSyncState{State: "idle"},
 		staleWifiFails: make(map[string]int),
 		wifiVerified:   make(map[string]bool),
+		wifiInfo:       make(map[string]adb.DeviceInfo),
 		hub:            newSSEHub(),
-		sseStop:       make(chan struct{}),
+		sseStop:        make(chan struct{}),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -250,19 +253,22 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 	return s
 }
 
-// Close cancels any active background ADB job, waits for completion, and closes owned repositories.
-func (s *Server) Close() {
-	if s.sseStop != nil {
-		select {
-		case <-s.sseStop:
-		default:
+// CloseSSE idempotently closes all active SSE client streams and stops SSE background watchers.
+func (s *Server) CloseSSE() {
+	s.sseCloseOnce.Do(func() {
+		if s.sseStop != nil {
 			close(s.sseStop)
 		}
-	}
-	if s.hub != nil {
-		s.hub.closeAll()
-	}
+		if s.hub != nil {
+			s.hub.closeAll()
+		}
+	})
 	s.sseWG.Wait()
+}
+
+// Close cancels any active background ADB job, waits for completion, and closes owned repositories.
+func (s *Server) Close() {
+	s.CloseSSE()
 
 	s.adbMu.Lock()
 	cancel := s.adbCancel

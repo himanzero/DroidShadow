@@ -1,5 +1,7 @@
 package com.driodshadow.companion.net
 
+import com.driodshadow.companion.model.AdbExcludesPutReq
+import com.driodshadow.companion.model.AdbExcludesResp
 import com.driodshadow.companion.model.ChunkPutResp
 import com.driodshadow.companion.model.ChunksExistsReq
 import com.driodshadow.companion.model.ChunksExistsResp
@@ -19,6 +21,7 @@ import com.driodshadow.companion.model.SnapshotSummary
 import com.driodshadow.companion.model.SnapshotsListResp
 import com.driodshadow.companion.model.StartSessionReq
 import com.driodshadow.companion.model.StartSessionResp
+import com.driodshadow.companion.model.TriggerPcAdbBackupReq
 import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -219,18 +222,67 @@ object DriodShadowClient {
         return json.decodeFromString(SnapshotResp.serializer(), raw)
     }
 
+    fun fetchAdbExcludes(
+        baseUrl: String,
+        token: String,
+        mtlsStore: MTLSStore? = null,
+    ): AdbExcludesResp {
+        val mtls = mtlsConfigIfNeeded(baseUrl, mtlsStore)
+        val raw = request(
+            method = "GET",
+            url = "${normalizeBase(baseUrl)}/api/v1/adb/excludes",
+            token = token,
+            bodyBytes = null,
+            contentType = null,
+            sslSocketFactory = mtls?.sslSocketFactory,
+            hostnameVerifier = mtls?.hostnameVerifier,
+        )
+        return json.decodeFromString(AdbExcludesResp.serializer(), raw)
+    }
+
+    fun pushAdbExcludes(
+        baseUrl: String,
+        token: String,
+        excludes: List<String>,
+        updatedAt: Long,
+        mtlsStore: MTLSStore? = null,
+    ): AdbExcludesResp {
+        val mtls = mtlsConfigIfNeeded(baseUrl, mtlsStore)
+        val payload = json.encodeToString(
+            AdbExcludesPutReq.serializer(),
+            AdbExcludesPutReq(
+                excludes = excludes,
+                updatedAt = updatedAt,
+            ),
+        )
+        val raw = request(
+            method = "PUT",
+            url = "${normalizeBase(baseUrl)}/api/v1/adb/excludes",
+            token = token,
+            bodyBytes = payload.toByteArray(StandardCharsets.UTF_8),
+            contentType = "application/json",
+            sslSocketFactory = mtls?.sslSocketFactory,
+            hostnameVerifier = mtls?.hostnameVerifier,
+        )
+        return json.decodeFromString(AdbExcludesResp.serializer(), raw)
+    }
+
     fun triggerPcAdbBackup(
         baseUrl: String,
         token: String,
         mtlsStore: MTLSStore? = null,
+        excludes: List<String>? = null,
     ): PcAdbBackupStatusResp {
         val mtls = mtlsConfigIfNeeded(baseUrl, mtlsStore)
-        val devId = mtlsStore?.deviceId?.trim().orEmpty()
-        val payload = if (devId.isNotEmpty()) {
-            """{"include_companion":false,"device_id":${json.encodeToString(kotlinx.serialization.serializer<String>(), devId)}}"""
-        } else {
-            """{"include_companion":false}"""
-        }
+        val devId = mtlsStore?.state()?.deviceId?.trim().orEmpty()
+        val payload = json.encodeToString(
+            TriggerPcAdbBackupReq.serializer(),
+            TriggerPcAdbBackupReq(
+                includeCompanion = false,
+                deviceId = devId,
+                excludes = excludes,
+            ),
+        )
         val body = payload.toByteArray(StandardCharsets.UTF_8)
         val raw = request(
             method = "POST",

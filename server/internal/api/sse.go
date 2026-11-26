@@ -339,7 +339,7 @@ func (s *Server) startADBDeviceWatcher() {
 	s.sseWG.Add(1)
 	go func() {
 		defer s.sseWG.Done()
-		ticker := time.NewTicker(3 * time.Second)
+		ticker := time.NewTicker(8 * time.Second)
 		defer ticker.Stop()
 
 		var lastDigest string
@@ -351,13 +351,8 @@ func (s *Server) startADBDeviceWatcher() {
 				if s.hub.count() == 0 || s.isADBBackupRunning() {
 					continue
 				}
-				if !s.isRestoreRunning() {
-					probeCtx, probeCancel := context.WithTimeout(context.Background(), 4*time.Second)
-					s.probeStaleWirelessADB(probeCtx, 8)
-					probeCancel()
-				}
-				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-				payload := s.currentADBDevicesPayload(ctx)
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				payload := s.buildADBDevicesPayload(ctx, !s.isRestoreRunning())
 				cancel()
 				raw, err := json.Marshal(payload)
 				if err != nil {
@@ -431,10 +426,10 @@ func (s *Server) startStaleSyncWatcher() {
 	}()
 }
 
-const defaultZombieHideThreshold = 8
+const defaultZombieHideThreshold = 4
 
 // probeStaleWirelessADB probes idle host:port Wi-Fi ADB endpoints without calling
-// `adb disconnect`. After `hideThreshold` consecutive failed probes (8 * 3s = 24s),
+// `adb disconnect`. After `hideThreshold` consecutive failed probes (4 * 8s = 32s),
 // the endpoint is hidden from UI device listings until it responds again or disappears.
 func (s *Server) probeStaleWirelessADB(ctx context.Context, hideThreshold int) {
 	if hideThreshold <= 0 {
@@ -478,7 +473,10 @@ func (s *Server) probeStaleWirelessADB(ctx context.Context, hideThreshold int) {
 		}
 	}
 
-	// Clean up counters for endpoints no longer present.
+	s.pruneStaleWifiState(activeWifi)
+}
+
+func (s *Server) pruneStaleWifiState(activeWifi map[string]struct{}) {
 	s.staleWifiMu.Lock()
 	for serial := range s.staleWifiFails {
 		if _, ok := activeWifi[serial]; !ok {
@@ -488,6 +486,11 @@ func (s *Server) probeStaleWirelessADB(ctx context.Context, hideThreshold int) {
 	for serial := range s.wifiVerified {
 		if _, ok := activeWifi[serial]; !ok {
 			delete(s.wifiVerified, serial)
+		}
+	}
+	for serial := range s.wifiInfo {
+		if _, ok := activeWifi[serial]; !ok {
+			delete(s.wifiInfo, serial)
 		}
 	}
 	s.staleWifiMu.Unlock()
@@ -513,6 +516,29 @@ func (s *Server) markWifiVerified(serial string) {
 		delete(s.staleWifiFails, serial)
 	}
 	s.staleWifiMu.Unlock()
+}
+
+func (s *Server) markWifiVerifiedWithInfo(serial string, info adb.DeviceInfo) {
+	s.staleWifiMu.Lock()
+	if s.wifiVerified == nil {
+		s.wifiVerified = make(map[string]bool)
+	}
+	if s.wifiInfo == nil {
+		s.wifiInfo = make(map[string]adb.DeviceInfo)
+	}
+	s.wifiVerified[serial] = true
+	s.wifiInfo[serial] = info
+	if s.staleWifiFails != nil {
+		delete(s.staleWifiFails, serial)
+	}
+	s.staleWifiMu.Unlock()
+}
+
+func (s *Server) getWifiInfo(serial string) (adb.DeviceInfo, bool) {
+	s.staleWifiMu.Lock()
+	info, ok := s.wifiInfo[serial]
+	s.staleWifiMu.Unlock()
+	return info, ok
 }
 
 func (s *Server) isWifiVerified(serial string) bool {

@@ -53,6 +53,10 @@ class MTLSStore(context: Context) {
     private val certFile = File(dir, "client_cert.pem")
     private val caFile = File(dir, "ca_cert.pem")
     private val prefs = appCtx.getSharedPreferences("driodshadow_mtls", Context.MODE_PRIVATE)
+    private val configLock = Any()
+
+    @Volatile
+    private var cachedConfig: MTLSConfig? = null
 
     fun state(): PairedState {
         val hasFiles = keyFile.isFile && certFile.isFile && caFile.isFile
@@ -79,60 +83,72 @@ class MTLSStore(context: Context) {
         deviceId: String,
         expiresAt: String,
     ) {
-        if (!dir.exists()) {
-            dir.mkdirs()
+        synchronized(configLock) {
+            if (!dir.exists()) {
+                dir.mkdirs()
+            }
+            keyFile.writeBytes(privateKeyPkcs8)
+            certFile.writeText(clientCertPem, StandardCharsets.UTF_8)
+            caFile.writeText(caCertPem, StandardCharsets.UTF_8)
+            prefs.edit()
+                .putString("server_url", serverUrl.trim().trimEnd('/'))
+                .putString("ca_fingerprint", caFingerprint.trim().lowercase())
+                .putString("device_id", deviceId)
+                .putString("expires_at", expiresAt)
+                .apply()
+            cachedConfig = null
         }
-        keyFile.writeBytes(privateKeyPkcs8)
-        certFile.writeText(clientCertPem, StandardCharsets.UTF_8)
-        caFile.writeText(caCertPem, StandardCharsets.UTF_8)
-        prefs.edit()
-            .putString("server_url", serverUrl.trim().trimEnd('/'))
-            .putString("ca_fingerprint", caFingerprint.trim().lowercase())
-            .putString("device_id", deviceId)
-            .putString("expires_at", expiresAt)
-            .apply()
     }
 
     fun clear() {
-        keyFile.delete()
-        certFile.delete()
-        caFile.delete()
-        prefs.edit().clear().apply()
+        synchronized(configLock) {
+            keyFile.delete()
+            certFile.delete()
+            caFile.delete()
+            prefs.edit().clear().apply()
+            cachedConfig = null
+        }
     }
 
     fun buildMTLSConfig(): MTLSConfig? {
-        if (!isPaired()) return null
-        val cf = CertificateFactory.getInstance("X.509")
+        cachedConfig?.let { return it }
+        synchronized(configLock) {
+            cachedConfig?.let { return it }
+            if (!isPaired()) return null
+            val cf = CertificateFactory.getInstance("X.509")
 
-        val caCert = caFile.inputStream().use { cf.generateCertificate(it) as X509Certificate }
-        val clientCert = certFile.inputStream().use { cf.generateCertificate(it) as X509Certificate }
-        val privKeyBytes = keyFile.readBytes()
-        val privKey = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(privKeyBytes))
+            val caCert = caFile.inputStream().use { cf.generateCertificate(it) as X509Certificate }
+            val clientCert = certFile.inputStream().use { cf.generateCertificate(it) as X509Certificate }
+            val privKeyBytes = keyFile.readBytes()
+            val privKey = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(privKeyBytes))
 
-        val trustStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
-            load(null, null)
-            setCertificateEntry("driodshadow-ca", caCert)
-        }
-        val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply {
-            init(trustStore)
-        }
+            val trustStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+                load(null, null)
+                setCertificateEntry("driodshadow-ca", caCert)
+            }
+            val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply {
+                init(trustStore)
+            }
 
-        val keyStore = KeyStore.getInstance("PKCS12").apply {
-            load(null, null)
-            setKeyEntry("companion", privKey, CharArray(0), arrayOf(clientCert, caCert))
-        }
-        val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
-            init(keyStore, CharArray(0))
-        }
+            val keyStore = KeyStore.getInstance("PKCS12").apply {
+                load(null, null)
+                setKeyEntry("companion", privKey, CharArray(0), arrayOf(clientCert, caCert))
+            }
+            val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
+                init(keyStore, CharArray(0))
+            }
 
-        val sslCtx = SSLContext.getInstance("TLS").apply {
-            init(kmf.keyManagers, tmf.trustManagers, SecureRandom())
+            val sslCtx = SSLContext.getInstance("TLS").apply {
+                init(kmf.keyManagers, tmf.trustManagers, SecureRandom())
+            }
+            val defaultVerifier = HttpsURLConnection.getDefaultHostnameVerifier()
+            val verifier = HostnameVerifier { hostname, session ->
+                defaultVerifier.verify(hostname, session)
+            }
+            val cfg = MTLSConfig(sslSocketFactory = sslCtx.socketFactory, hostnameVerifier = verifier)
+            cachedConfig = cfg
+            return cfg
         }
-        val defaultVerifier = HttpsURLConnection.getDefaultHostnameVerifier()
-        val verifier = HostnameVerifier { hostname, session ->
-            defaultVerifier.verify(hostname, session)
-        }
-        return MTLSConfig(sslSocketFactory = sslCtx.socketFactory, hostnameVerifier = verifier)
     }
 
     companion object {

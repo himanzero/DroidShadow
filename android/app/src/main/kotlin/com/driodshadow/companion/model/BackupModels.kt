@@ -222,3 +222,27 @@ data class PcAdbBackupStatusResp(
     val error: String = "",
     val snapshot: SnapshotSummary? = null,
 )
+
+@Serializable
+data class AdbExcludesResp(
+    val serial: String = "",
+    val exists: Boolean = false,
+    val excludes: List<String> = emptyList(),
+    @SerialName("updated_at") val updatedAt: Long = 0L,
+    val ok: Boolean = false,
+    @SerialName("pushed_to_device") val pushedToDevice: Boolean = false,
+)
+
+@Serializable
+data class AdbExcludesPutReq(
+    val serial: String = "",
+    val excludes: List<String>,
+    @SerialName("updated_at") val updatedAt: Long = 0L,
+)
+
+@Serializable
+data class TriggerPcAdbBackupReq(
+    @SerialName("include_companion") val includeCompanion: Boolean = false,
+    @SerialName("device_id") val deviceId: String = "",
+    val excludes: List<String>? = null,
+)

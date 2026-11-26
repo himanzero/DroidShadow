@@ -119,6 +119,7 @@
     <string name="pc_adb_progress_pull">PC pulling files: %1$d / %2$d</string>
     <string name="pc_adb_progress_apps">PC exporting installed apps…</string>
     <string name="pc_adb_progress_commit">PC sealing snapshot…</string>
+    <string name="pc_adb_reconnecting">Reconnecting to PC (%1$d/%2$d)…</string>
     <string name="pc_adb_success">PC ADB snapshot %1$s completed!</string>
     <string name="pc_adb_failed">PC ADB backup failed: %1$s</string>
     <string name="conn_prefill_mtls_hint">Pre-filled from paired mTLS server (%1$s).</string>

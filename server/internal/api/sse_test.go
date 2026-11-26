@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -353,16 +354,16 @@ func TestHideUnreachableZombieWirelessADB(t *testing.T) {
 	srv := NewServerWithOptions(r, "", WithADBClient(adb.NewClientWithRunner(runner)))
 	defer srv.Close()
 
-	// Probes 1..7 keep the endpoint visible and never call adb disconnect.
-	for i := 1; i <= 7; i++ {
-		srv.probeStaleWirelessADB(context.Background(), 8)
+	// Probes 1..3 keep the endpoint visible and never call adb disconnect.
+	for i := 1; i < defaultZombieHideThreshold; i++ {
+		srv.probeStaleWirelessADB(context.Background(), defaultZombieHideThreshold)
 		if srv.isZombieWifiHidden("192.168.5.205:41607") {
 			t.Fatalf("expected endpoint not hidden after %d failed probes", i)
 		}
 	}
 
-	// 8th consecutive failed probe hides the zombie from UI device listings without calling disconnect.
-	srv.probeStaleWirelessADB(context.Background(), 8)
+	// 4th consecutive failed probe hides the zombie from UI device listings without calling disconnect.
+	srv.probeStaleWirelessADB(context.Background(), defaultZombieHideThreshold)
 	runner.mu.Lock()
 	discCount := len(runner.disconnected)
 	runner.mu.Unlock()
@@ -374,7 +375,7 @@ func TestHideUnreachableZombieWirelessADB(t *testing.T) {
 	devs, _ := payload["devices"].([]ADBDeviceView)
 	for _, d := range devs {
 		if d.Serial == "192.168.5.205:41607" {
-			t.Fatalf("expected zombie 192.168.5.205:41607 to be hidden from device listing after 8 failures, got %+v", devs)
+			t.Fatalf("expected zombie 192.168.5.205:41607 to be hidden from device listing after %d failures, got %+v", defaultZombieHideThreshold, devs)
 		}
 	}
 }
@@ -484,7 +485,7 @@ func (e *excludesBackupRunner) Run(_ context.Context, args ...string) ([]byte, [
 }
 
 func (e *excludesBackupRunner) Stream(_ context.Context, args ...string) (io.ReadCloser, func() ([]byte, error), error) {
-	return io.NopCloser(strings.NewReader("data")), func() ([]byte, error) { return nil, nil }, nil
+	return io.NopCloser(strings.NewReader("__DS_OK__\ndata")), func() ([]byte, error) { return nil, nil }, nil
 }
 
 func TestHandleADBBackupUsesCompanionExcludesWhenOmitted(t *testing.T) {
@@ -594,7 +595,7 @@ func (m *multiWifiSamePhoneRunner) Run(_ context.Context, args ...string) ([]byt
 }
 
 func (m *multiWifiSamePhoneRunner) Stream(_ context.Context, _ ...string) (io.ReadCloser, func() ([]byte, error), error) {
-	return io.NopCloser(strings.NewReader("data")), func() ([]byte, error) { return nil, nil }, nil
+	return io.NopCloser(strings.NewReader("__DS_OK__\ndata")), func() ([]byte, error) { return nil, nil }, nil
 }
 
 func TestHandleADBBackupResolvesSamePhoneMultipleWifiTransports(t *testing.T) {
@@ -626,5 +627,226 @@ func TestHandleADBBackupResolvesSamePhoneMultipleWifiTransports(t *testing.T) {
 	}
 	if job.State != "succeeded" || job.Snapshot == nil {
 		t.Fatalf("expected backup to succeed across duplicate Wi-Fi transports of same phone, got %+v", job)
+	}
+	if job.Serial != "adb-c8dd2c1c-sGLHjH._adb-tls-connect._tcp" {
+		t.Fatalf("expected mDNS TLS-connect serial to be preferred over host:port, got %q", job.Serial)
+	}
+}
+
+func TestCloseSSEUnblocksHTTPServerShutdown(t *testing.T) {
+	r := openTestRepo(t)
+	srv := NewServer(r, "")
+	defer srv.Close()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen failed: %v", err)
+	}
+	httpSrv := &http.Server{Handler: srv.Handler()}
+	serveErrCh := make(chan error, 1)
+	go func() {
+		serveErrCh <- httpSrv.Serve(ln)
+	}()
+
+	events, stopSSE := startSSECollector(t, "http://"+ln.Addr().String()+"/api/v1/events", "")
+	defer stopSSE()
+
+	deadline := time.After(3 * time.Second)
+	for subscribed := false; !subscribed; {
+		select {
+		case frame, ok := <-events:
+			if !ok {
+				t.Fatal("SSE stream closed during handshake")
+			}
+			if frame.Event == "adb_backup" {
+				subscribed = true
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for initial SSE handshake")
+		}
+	}
+
+	start := time.Now()
+	srv.CloseSSE()
+	shutCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := httpSrv.Shutdown(shutCtx); err != nil {
+		t.Fatalf("http.Server.Shutdown hung or failed after CloseSSE: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed >= time.Second {
+		t.Fatalf("expected Shutdown to unblock immediately (<1s) after CloseSSE, took %v", elapsed)
+	}
+	if err := <-serveErrCh; !errors.Is(err, http.ErrServerClosed) {
+		t.Fatalf("expected http.ErrServerClosed, got %v", err)
+	}
+}
+
+type singleWifiProbeRunner struct {
+	probeOK bool
+}
+
+func (s *singleWifiProbeRunner) Run(_ context.Context, args ...string) ([]byte, []byte, error) {
+	if len(args) >= 1 && args[0] == "devices" {
+		return []byte("List of devices attached\n192.168.5.205:41607\tdevice product:P model:M device:D\n"), nil, nil
+	}
+	if len(args) >= 4 && args[0] == "-s" && args[2] == "shell" && args[3] == "echo ok" {
+		if !s.probeOK {
+			return nil, []byte("error: device offline"), errors.New("exit status 1")
+		}
+		return []byte("ok\n"), nil, nil
+	}
+	return nil, nil, nil
+}
+
+func (s *singleWifiProbeRunner) Stream(_ context.Context, _ ...string) (io.ReadCloser, func() ([]byte, error), error) {
+	return nil, nil, errors.New("not implemented")
+}
+
+func TestResolveAutoBackupSerialProbesSingleWirelessDevice(t *testing.T) {
+	r := openTestRepo(t)
+
+	failingRunner := &singleWifiProbeRunner{probeOK: false}
+	srvFail := NewServerWithOptions(r, "", WithADBClient(adb.NewClientWithRunner(failingRunner)))
+	defer srvFail.Close()
+
+	if got := srvFail.resolveAutoBackupSerial(context.Background(), adb.NewClientWithRunner(failingRunner)); got != "" {
+		t.Fatalf("expected empty serial when single wireless device fails probe, got %q", got)
+	}
+
+	okRunner := &singleWifiProbeRunner{probeOK: true}
+	srvOK := NewServerWithOptions(r, "", WithADBClient(adb.NewClientWithRunner(okRunner)))
+	defer srvOK.Close()
+
+	if got := srvOK.resolveAutoBackupSerial(context.Background(), adb.NewClientWithRunner(okRunner)); got != "192.168.5.205:41607" {
+		t.Fatalf("expected 192.168.5.205:41607 when single wireless device passes probe, got %q", got)
+	}
+}
+
+type deviceExcludesFailRunner struct{}
+
+func (d *deviceExcludesFailRunner) Run(_ context.Context, args ...string) ([]byte, []byte, error) {
+	if len(args) >= 1 && args[0] == "devices" {
+		return []byte("List of devices attached\nUSB1\tdevice product:P model:M device:D\n"), nil, nil
+	}
+	if len(args) >= 4 && args[0] == "-s" && args[2] == "shell" {
+		cmd := args[3]
+		if strings.Contains(cmd, "excludes.json") {
+			return nil, []byte("device read failed"), errors.New("exit status 1")
+		}
+		if strings.Contains(cmd, "find ") {
+			return []byte(strings.Join([]string{
+				"4 1700000100 660 /sdcard/Download/custom_skip/a.bin",
+				"4 1700000100 660 /sdcard/DCIM/keep.jpg",
+			}, "\n")), nil, nil
+		}
+		if strings.Contains(cmd, "getprop") {
+			return []byte("[ro.serialno]: [USB1]\n[ro.product.model]: [M]\n"), nil, nil
+		}
+		return []byte(""), nil, nil
+	}
+	return nil, nil, nil
+}
+
+func (d *deviceExcludesFailRunner) Stream(_ context.Context, _ ...string) (io.ReadCloser, func() ([]byte, error), error) {
+	return io.NopCloser(strings.NewReader("__DS_OK__\ndata")), func() ([]byte, error) { return nil, nil }, nil
+}
+
+func TestHandleADBBackupRetainsServerExcludesOnDeviceReadFailure(t *testing.T) {
+	r := openTestRepo(t)
+	srv := NewServerWithOptions(
+		r,
+		"",
+		WithDataDir(t.TempDir()),
+		WithADBClient(adb.NewClientWithRunner(&deviceExcludesFailRunner{})),
+	)
+	defer srv.Close()
+
+	if err := srv.writeServerExcludes(adb.CompanionExcludesConfig{
+		Excludes:  []string{"Download/custom_skip"},
+		UpdatedAt: 1700000000,
+	}); err != nil {
+		t.Fatalf("writeServerExcludes failed: %v", err)
+	}
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	var job ADBBackupState
+	doJSONReq(t, ts.Client(), http.MethodPost, ts.URL+"/api/v1/adb/backup", "", map[string]any{
+		"include_companion": false,
+		"include_apps":      false,
+	}, http.StatusAccepted, &job)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		doJSONReq(t, ts.Client(), http.MethodGet, ts.URL+"/api/v1/adb/backup/status", "", nil, http.StatusOK, &job)
+		if job.State == "succeeded" || job.State == "failed" {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if job.State != "succeeded" || job.Snapshot == nil {
+		t.Fatalf("expected backup to succeed, got %+v", job)
+	}
+	if len(job.Snapshot.Files) != 1 || job.Snapshot.Files[0].Path != "DCIM/keep.jpg" {
+		t.Fatalf("expected server excludes.json to exclude Download/custom_skip/a.bin even when device excludes read fails, got %+v", job.Snapshot.Files)
+	}
+}
+
+type countProbeRunner struct {
+	mu           sync.Mutex
+	getpropCount int
+	echoOKCount  int
+}
+
+func (c *countProbeRunner) Run(_ context.Context, args ...string) ([]byte, []byte, error) {
+	if len(args) >= 1 && args[0] == "devices" {
+		return []byte("List of devices attached\nadb-12345._adb-tls-connect._tcp\tdevice product:P model:PGEM10 device:D\n"), nil, nil
+	}
+	if len(args) >= 4 && args[0] == "-s" && args[2] == "shell" {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if args[3] == "echo ok" {
+			c.echoOKCount++
+			return []byte("ok\n"), nil, nil
+		}
+		if strings.Contains(args[3], "getprop") {
+			c.getpropCount++
+			sep := "\n__DS_SEP__\n"
+			return []byte(strings.Join([]string{
+				"OPPO", "PGEM10", "Find X6 Pro", "OPPO Find X6 Pro",
+				"14", "34", "fp", "12345", "12345",
+			}, sep)), nil, nil
+		}
+	}
+	return nil, nil, nil
+}
+
+func (c *countProbeRunner) Stream(_ context.Context, _ ...string) (io.ReadCloser, func() ([]byte, error), error) {
+	return nil, nil, errors.New("not implemented")
+}
+
+func TestADBDeviceWatcherAvoidsDoubleProbing(t *testing.T) {
+	r := openTestRepo(t)
+	runner := &countProbeRunner{}
+	srv := NewServerWithOptions(r, "", WithADBClient(adb.NewClientWithRunner(runner)))
+	defer srv.Close()
+
+	// First tick: unverified wireless device uses GetDeviceInfo once (no echo ok).
+	_ = srv.buildADBDevicesPayload(context.Background(), true)
+	runner.mu.Lock()
+	g1, e1 := runner.getpropCount, runner.echoOKCount
+	runner.mu.Unlock()
+	if g1 != 1 || e1 != 0 {
+		t.Fatalf("expected first tick to run getprop=1 and echo=0, got getprop=%d echo=%d", g1, e1)
+	}
+
+	// Second tick: verified wireless device uses ProbeDevice once (no extra getprop).
+	_ = srv.buildADBDevicesPayload(context.Background(), true)
+	runner.mu.Lock()
+	g2, e2 := runner.getpropCount, runner.echoOKCount
+	runner.mu.Unlock()
+	if g2 != 1 || e2 != 1 {
+		t.Fatalf("expected second tick to run getprop=1 (unchanged) and echo=1, got getprop=%d echo=%d", g2, e2)
 	}
 }

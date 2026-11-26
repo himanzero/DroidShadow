@@ -119,6 +119,7 @@
     <string name="pc_adb_progress_pull">Le PC transfère : %1$d / %2$d</string>
     <string name="pc_adb_progress_apps">Exportation des applications installées…</string>
     <string name="pc_adb_progress_commit">Scellement de l\'instantané sur le PC…</string>
+    <string name="pc_adb_reconnecting">Reconnexion au PC (%1$d/%2$d)…</string>
     <string name="pc_adb_success">Instantané ADB PC %1$s terminé !</string>
     <string name="pc_adb_failed">Échec sauvegarde ADB PC : %1$s</string>
     <string name="conn_prefill_mtls_hint">Pré-rempli depuis le serveur mTLS appairé (%1$s).</string>

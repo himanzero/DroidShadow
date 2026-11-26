@@ -394,6 +394,7 @@
   "warnings.otherGroupDesc": "Carpetas externas, archivos temporales o avisos",
   "warnings.backToApps": "← Volver a apps",
   "stage.excludesBtn": "Exclusiones ({count})",
+  "stage.excludesSyncFailed": "Error al guardar las reglas de exclusión en el servidor: {error}",
   "excludes.kicker": "FILTRO DE ESCANEO",
   "excludes.title": "Carpetas y patrones excluidos",
   "excludes.close": "Cerrar",

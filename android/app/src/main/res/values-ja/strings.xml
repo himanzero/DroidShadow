@@ -119,6 +119,7 @@
     <string name="pc_adb_progress_pull">PC がファイルを転送中: %1$d / %2$d</string>
     <string name="pc_adb_progress_apps">PC がアプリ一覧をエクスポート中…</string>
     <string name="pc_adb_progress_commit">PC がスナップショットを暗号化保存中…</string>
+    <string name="pc_adb_reconnecting">PC に再接続中 (%1$d/%2$d)…</string>
     <string name="pc_adb_success">PC ADB スナップショット %1$s が完了しました！</string>
     <string name="pc_adb_failed">PC ADB バックアップ失敗: %1$s</string>
     <string name="conn_prefill_mtls_hint">ペアリング済み mTLS サーバー (%1$s) を自動入力しました。</string>

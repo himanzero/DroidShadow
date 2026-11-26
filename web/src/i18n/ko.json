@@ -394,6 +394,7 @@
   "warnings.otherGroupDesc": "앱 외 폴더 권한, 사라진 임시 파일 또는 스캔 알림",
   "warnings.backToApps": "← 앱 요약으로 돌아가기",
   "stage.excludesBtn": "제외 규칙 ({count})",
+  "stage.excludesSyncFailed": "제외 규칙을 서버에 저장하지 못했습니다: {error}",
   "excludes.kicker": "스캔 필터",
   "excludes.title": "제외 폴더 및 패턴",
   "excludes.close": "닫기",

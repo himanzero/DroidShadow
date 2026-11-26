@@ -394,6 +394,7 @@
   "warnings.otherGroupDesc": "Dossiers hors app, fichiers temporaires disparus ou avis",
   "warnings.backToApps": "← Retour aux apps",
   "stage.excludesBtn": "Exclusions ({count})",
+  "stage.excludesSyncFailed": "Échec de l’enregistrement des règles d’exclusion sur le serveur : {error}",
   "excludes.kicker": "FILTRE DE SCAN",
   "excludes.title": "Dossiers et motifs exclus",
   "excludes.close": "Fermer",

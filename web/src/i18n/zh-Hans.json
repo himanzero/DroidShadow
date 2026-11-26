@@ -394,6 +394,7 @@
   "warnings.otherGroupDesc": "非应用目录权限、传输前消失的临时文件或扫描提示",
   "warnings.backToApps": "← 返回应用摘要",
   "stage.excludesBtn": "排除规则 ({count})",
+  "stage.excludesSyncFailed": "保存排除规则到服务端失败：{error}",
   "excludes.kicker": "扫描过滤",
   "excludes.title": "排除文件夹与规则",
   "excludes.close": "关闭",

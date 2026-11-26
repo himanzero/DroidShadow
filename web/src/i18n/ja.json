@@ -394,6 +394,7 @@
   "warnings.otherGroupDesc": "アプリ以外のフォルダ権限、消失した一時ファイルなど",
   "warnings.backToApps": "← アプリ一覧に戻る",
   "stage.excludesBtn": "除外ルール ({count})",
+  "stage.excludesSyncFailed": "除外ルールのサーバー保存に失敗しました: {error}",
   "excludes.kicker": "スキャンフィルター",
   "excludes.title": "除外フォルダとパターン",
   "excludes.close": "閉じる",

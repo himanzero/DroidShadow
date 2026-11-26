@@ -24,7 +24,7 @@ type ProgressEvent struct {
 	Bytes   int64
 }
 
-// BackupOptions configures an incremental USB ADB device backup.
+// BackupOptions configures an incremental USB or Wi-Fi ADB device backup.
 type BackupOptions struct {
 	Serial            string
 	RemoteRoot        string
@@ -33,6 +33,9 @@ type BackupOptions struct {
 	ParentID          string
 	Excludes          []string
 	Concurrency       int
+	IdleTimeout       time.Duration
+	MaxRetries        int
+	RetryBaseDelay    time.Duration
 	IncludeApps       bool
 	IncludeSystemApps bool
 	SkipErrors        bool
@@ -55,12 +58,6 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 	if strings.TrimSpace(opts.RemoteRoot) == "" {
 		opts.RemoteRoot = "/sdcard"
 	}
-	concurrency := opts.Concurrency
-	if concurrency <= 0 {
-		concurrency = 4
-	} else if concurrency > 16 {
-		concurrency = 16
-	}
 
 	emit := func(ev ProgressEvent) {
 		if opts.Progress != nil {
@@ -73,8 +70,65 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 		return nil, err
 	}
 
+	isWireless := IsWirelessSerial(dev.Serial)
+	concurrency := opts.Concurrency
+	if concurrency <= 0 {
+		if isWireless {
+			concurrency = 1
+		} else {
+			concurrency = 4
+		}
+	} else if concurrency > 16 {
+		concurrency = 16
+	}
+
+	maxRetries := opts.MaxRetries
+	if maxRetries <= 0 {
+		if isWireless {
+			maxRetries = 3
+		} else {
+			maxRetries = 1
+		}
+	}
+
+	retryBaseDelay := opts.RetryBaseDelay
+	if retryBaseDelay <= 0 {
+		retryBaseDelay = 2 * time.Second
+	}
+
+	idleTimeout := opts.IdleTimeout
+	if idleTimeout <= 0 {
+		if isWireless {
+			idleTimeout = defaultWirelessIdleTimeout
+		} else {
+			idleTimeout = defaultUSBIdleTimeout
+		}
+	}
+
 	var warnings []string
 	devInfo, infoErr := client.GetDeviceInfo(ctx, dev.Serial)
+	if infoErr != nil && isWireless && extractMDNSSerial(dev.Serial) == "" {
+		infoRetryBase := 250 * time.Millisecond
+		if opts.RetryBaseDelay > 0 && opts.RetryBaseDelay < infoRetryBase {
+			infoRetryBase = opts.RetryBaseDelay
+		}
+		for attempt := 0; attempt < 2; attempt++ {
+			timer := time.NewTimer(time.Duration(attempt+1) * infoRetryBase)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
+			devInfo, infoErr = client.GetDeviceInfo(ctx, dev.Serial)
+			if infoErr == nil {
+				break
+			}
+		}
+		if infoErr != nil && strings.TrimSpace(opts.DeviceID) == "" {
+			return nil, fmt.Errorf("failed to read hardware serial from wireless device %s: %w", dev.Serial, infoErr)
+		}
+	}
 	if infoErr != nil {
 		warnings = append(warnings, fmt.Sprintf("failed to read full device properties: %v", infoErr))
 		devInfo = DeviceInfo{
@@ -96,7 +150,7 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 		displayModel = dev.Model
 	}
 
-	baselineID, baselineFiles, baselineStructured, err := resolveBaseline(r, deviceID, dev.Serial, opts.ParentID, displayModel, opts.AltDeviceIDs)
+	baselineID, baselineFiles, baselineStructured, err := resolveBaseline(r, deviceID, dev.Serial, opts.ParentID, displayModel, devInfo.Model, opts.AltDeviceIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -131,6 +185,14 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 
 	emit(ProgressEvent{Phase: "pull", Current: 0, Total: len(toTransfer)})
 
+	activeSerial := dev.Serial
+	var reconnectMu sync.Mutex
+	getActiveSerial := func() string {
+		reconnectMu.Lock()
+		defer reconnectMu.Unlock()
+		return activeSerial
+	}
+
 	if len(toTransfer) > 0 {
 		poolCtx, cancelPool := context.WithCancel(ctx)
 		defer cancelPool()
@@ -152,7 +214,20 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 						return
 					}
 
-					entry, res, streamErr := streamSingleRemoteFile(poolCtx, client, dev.Serial, rf, r)
+					entry, res, streamErr := streamRemoteFileWithRetry(
+						ctx,
+						poolCtx,
+						client,
+						&reconnectMu,
+						&activeSerial,
+						devInfo.HardwareSerial,
+						isWireless,
+						rf,
+						r,
+						idleTimeout,
+						maxRetries,
+						retryBaseDelay,
+					)
 					filesMu.Lock()
 					doneCnt++
 					cur := doneCnt
@@ -255,7 +330,7 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 
 	if opts.IncludeApps {
 		emit(ProgressEvent{Phase: "apps"})
-		apps, appsErr := client.ListInstalledApps(ctx, dev.Serial, opts.IncludeSystemApps)
+		apps, appsErr := client.ListInstalledApps(ctx, getActiveSerial(), opts.IncludeSystemApps)
 		if appsErr != nil {
 			if opts.SkipErrors {
 				warnings = append(warnings, fmt.Sprintf("skipped installed_apps: %v", appsErr))
@@ -339,16 +414,24 @@ func sameFileMtime(prevNs, remoteNs int64) bool {
 	return remoteNs%1_000_000_000 == 0 && prevNs/1_000_000_000 == remoteNs/1_000_000_000
 }
 
-func sameDeviceModel(snapModel, adbModel string) bool {
+func sameDeviceModel(snapModel string, candidates ...string) bool {
 	a := strings.ToLower(strings.TrimSpace(snapModel))
-	b := strings.ToLower(strings.TrimSpace(adbModel))
-	if a == "" || b == "" {
+	if a == "" {
 		return false
 	}
-	return a == b || strings.HasSuffix(a, " "+b) || strings.HasSuffix(b, " "+a)
+	for _, c := range candidates {
+		b := strings.ToLower(strings.TrimSpace(c))
+		if b == "" {
+			continue
+		}
+		if a == b || strings.HasSuffix(a, " "+b) || strings.HasSuffix(b, " "+a) {
+			return true
+		}
+	}
+	return false
 }
 
-func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID, displayModel string, altDeviceIDs []string) (string, map[string]repo.FileEntry, map[string]repo.BlobRef, error) {
+func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID, displayModel, rawModel string, altDeviceIDs []string) (string, map[string]repo.FileEntry, map[string]repo.BlobRef, error) {
 	baseline := make(map[string]repo.FileEntry)
 	inheritedStructured := make(map[string]repo.BlobRef)
 	copyPersonalStructured := func(src map[string]repo.BlobRef) {
@@ -392,7 +475,7 @@ func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID, displayM
 			isAlt ||
 			(transportSerial != "" && s.DeviceID == transportSerial) ||
 			(deviceID != "" && extractMDNSSerial(s.DeviceID) == deviceID) ||
-			(s.Source == "protocol-v1" && sameDeviceModel(s.DeviceModel, displayModel)) {
+			(s.Source == "protocol-v1" && sameDeviceModel(s.DeviceModel, displayModel, rawModel)) {
 			candidates = append(candidates, s)
 		}
 	}
@@ -400,18 +483,35 @@ func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID, displayM
 		return "", baseline, inheritedStructured, nil
 	}
 
-	// Merge files from the newest complete snapshot plus any newer incomplete snapshots
-	// (newest wins per path) so interrupted backups still avoid re-pulling already-transferred files.
+	// Merge files from the newest complete ADB snapshot (when the newest complete snapshot is protocol-v1),
+	// overlay the newest complete snapshot, and then overlay any newer incomplete snapshots oldest-to-newest.
 	var parentSnapID string
 	var newerIncomplete []*repo.Snapshot
 	var baseComplete *repo.Snapshot
+	var baseADB *repo.Snapshot
 	for _, s := range candidates {
-		if !s.Incomplete {
-			baseComplete = s
-			parentSnapID = s.ID
+		if baseComplete == nil {
+			if !s.Incomplete {
+				baseComplete = s
+				parentSnapID = s.ID
+				if s.Source != "protocol-v1" {
+					break
+				}
+				continue
+			}
+			newerIncomplete = append(newerIncomplete, s)
+			continue
+		}
+		if !s.Incomplete && s.Source == "adb" {
+			baseADB = s
 			break
 		}
-		newerIncomplete = append(newerIncomplete, s)
+	}
+	if baseADB != nil {
+		for _, f := range baseADB.Files {
+			baseline[f.Path] = f
+		}
+		copyPersonalStructured(baseADB.Structured)
 	}
 	if baseComplete != nil {
 		for _, f := range baseComplete.Files {
@@ -428,8 +528,118 @@ func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID, displayM
 	return parentSnapID, baseline, inheritedStructured, nil
 }
 
-func streamSingleRemoteFile(ctx context.Context, client *Client, serial string, rf RemoteFile, r *repo.Repo) (repo.FileEntry, repo.StreamResult, error) {
-	rc, waitFn, err := client.OpenRemoteFile(ctx, serial, rf.RemotePath)
+func streamRemoteFileWithRetry(
+	parentCtx context.Context,
+	poolCtx context.Context,
+	client *Client,
+	reconnectMu *sync.Mutex,
+	activeSerial *string,
+	hwSerial string,
+	isWireless bool,
+	rf RemoteFile,
+	r *repo.Repo,
+	idleTimeout time.Duration,
+	maxRetries int,
+	retryBaseDelay time.Duration,
+) (repo.FileEntry, repo.StreamResult, error) {
+	reconnectMu.Lock()
+	serial := *activeSerial
+	reconnectMu.Unlock()
+
+	entry, res, err := streamSingleRemoteFile(poolCtx, client, serial, rf, r, idleTimeout)
+	if err == nil || !isFatalADBDisconnectErr(err) || parentCtx.Err() != nil || poolCtx.Err() != nil {
+		return entry, res, err
+	}
+
+	for attempt := 1; attempt <= maxRetries; attempt++ {
+		shift := attempt - 1
+		if shift > 10 {
+			shift = 10
+		}
+		backoff := retryBaseDelay << uint(shift)
+		timer := time.NewTimer(backoff)
+		select {
+		case <-poolCtx.Done():
+			timer.Stop()
+			return repo.FileEntry{}, repo.StreamResult{}, err
+		case <-parentCtx.Done():
+			timer.Stop()
+			return repo.FileEntry{}, repo.StreamResult{}, err
+		case <-timer.C:
+		}
+
+		if poolCtx.Err() != nil || parentCtx.Err() != nil {
+			return repo.FileEntry{}, repo.StreamResult{}, err
+		}
+
+		if isWireless {
+			reconnectMu.Lock()
+			updatedSerial := ensureWirelessTransportReady(poolCtx, client, *activeSerial, hwSerial)
+			*activeSerial = updatedSerial
+			serial = updatedSerial
+			reconnectMu.Unlock()
+		} else {
+			reconnectMu.Lock()
+			serial = *activeSerial
+			reconnectMu.Unlock()
+		}
+
+		entry, res, err = streamSingleRemoteFile(poolCtx, client, serial, rf, r, idleTimeout)
+		if err == nil || !isFatalADBDisconnectErr(err) || parentCtx.Err() != nil || poolCtx.Err() != nil {
+			return entry, res, err
+		}
+	}
+	return repo.FileEntry{}, repo.StreamResult{}, err
+}
+
+func ensureWirelessTransportReady(ctx context.Context, client *Client, serial, hwSerial string) string {
+	if err := client.ProbeDevice(ctx, serial); err == nil {
+		return serial
+	}
+	if IsHostPortSerial(serial) {
+		if _, err := client.Connect(ctx, serial); err == nil {
+			_ = client.ProbeDevice(ctx, serial)
+		}
+		return serial
+	}
+
+	services, err := client.DiscoverMDNS(ctx)
+	if err != nil {
+		return serial
+	}
+	targetPrefix := strings.SplitN(serial, "._", 2)[0]
+	targetHW := extractMDNSSerial(serial)
+	if targetHW == "" {
+		targetHW = strings.TrimSpace(hwSerial)
+	}
+	var matchedAddr string
+	for _, svc := range services {
+		if svc.Role != "connect" || strings.TrimSpace(svc.Address) == "" {
+			continue
+		}
+		if targetPrefix != "" && svc.Name == targetPrefix {
+			matchedAddr = svc.Address
+			break
+		}
+		if targetHW != "" && strings.HasPrefix(svc.Name, "adb-"+targetHW+"-") {
+			matchedAddr = svc.Address
+		}
+	}
+	if matchedAddr != "" {
+		if _, connErr := client.Connect(ctx, matchedAddr); connErr == nil {
+			if client.ProbeDevice(ctx, serial) == nil {
+				return serial
+			}
+			if client.ProbeDevice(ctx, matchedAddr) == nil {
+				return matchedAddr
+			}
+		}
+	}
+	return serial
+}
+
+func streamSingleRemoteFile(ctx context.Context, client *Client, serial string, rf RemoteFile, r *repo.Repo, idleTimeout time.Duration) (repo.FileEntry, repo.StreamResult, error) {
+	rc, waitFn, err := client.OpenRemoteFileWithTimeout(ctx, serial, rf.RemotePath, idleTimeout)
 	if err != nil {
 		return repo.FileEntry{}, repo.StreamResult{}, err
 	}

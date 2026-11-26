@@ -1,10 +1,13 @@
 package com.driodshadow.companion
 
+import com.driodshadow.companion.model.AdbExcludesPutReq
+import com.driodshadow.companion.model.AdbExcludesResp
 import com.driodshadow.companion.model.CalendarEventRecord
 import com.driodshadow.companion.model.CallLogRecord
 import com.driodshadow.companion.model.ContactRecord
 import com.driodshadow.companion.model.SmsRecord
 import com.driodshadow.companion.model.StartSessionReq
+import com.driodshadow.companion.model.TriggerPcAdbBackupReq
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -40,5 +43,30 @@ class BackupModelsTest {
         assertTrue(json.encodeToString(CallLogRecord.serializer(), call).contains("\"duration_sec\":45"))
         assertTrue(json.encodeToString(CalendarEventRecord.serializer(), event).contains("\"all_day\":false"))
         assertTrue(json.encodeToString(StartSessionReq.serializer(), req).contains("\"device_model\":\"OPPO Find X6 Pro\""))
+    }
+
+    @Test
+    fun adbExcludesAndTriggerBackupSerializeWithExpectedKeys() {
+        val respJson = """{"serial":"abc123","exists":true,"excludes":[".thumbnails","*.tmp"],"updated_at":1795183200000}"""
+        val resp = Json { ignoreUnknownKeys = true }.decodeFromString(AdbExcludesResp.serializer(), respJson)
+        assertEquals("abc123", resp.serial)
+        assertTrue(resp.exists)
+        assertEquals(listOf(".thumbnails", "*.tmp"), resp.excludes)
+        assertEquals(1795183200000L, resp.updatedAt)
+
+        val putRaw = json.encodeToString(
+            AdbExcludesPutReq.serializer(),
+            AdbExcludesPutReq(excludes = listOf("DCIM/.thumbnails"), updatedAt = 12345L),
+        )
+        assertTrue(putRaw.contains("\"updated_at\":12345"))
+        assertTrue(putRaw.contains("\"excludes\":[\"DCIM/.thumbnails\"]"))
+
+        val trigRaw = json.encodeToString(
+            TriggerPcAdbBackupReq.serializer(),
+            TriggerPcAdbBackupReq(includeCompanion = false, deviceId = "dev-1", excludes = listOf("*.tmp")),
+        )
+        assertTrue(trigRaw.contains("\"include_companion\":false"))
+        assertTrue(trigRaw.contains("\"device_id\":\"dev-1\""))
+        assertTrue(trigRaw.contains("\"excludes\":[\"*.tmp\"]"))
     }
 }

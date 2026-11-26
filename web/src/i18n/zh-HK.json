@@ -394,6 +394,7 @@
   "warnings.otherGroupDesc": "非應用程式目錄權限、傳輸前消失的暫存檔或掃描提示",
   "warnings.backToApps": "← 返回應用程式摘要",
   "stage.excludesBtn": "排除規則 ({count})",
+  "stage.excludesSyncFailed": "儲存排除規則到伺服器失敗：{error}",
   "excludes.kicker": "掃描過濾",
   "excludes.title": "排除資料夾與規則",
   "excludes.close": "關閉",

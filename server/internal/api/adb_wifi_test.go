@@ -285,3 +285,56 @@ adb-x6	_adb-tls-connect._tcp	192.168.5.205:41501
 		t.Fatalf("expected only reachable 192.168.5.205:39821, got %+v", resp.Services)
 	}
 }
+
+func TestADBExcludesEndpointsWithoutADBDevice(t *testing.T) {
+	runner := &stubWiFiRunner{
+		devicesOut: "List of devices attached\n",
+	}
+	srv := NewServerWithOptions(
+		nil,
+		"",
+		WithDataDir(t.TempDir()),
+		WithADBClient(adb.NewClientWithRunner(runner)),
+	)
+	defer srv.Close()
+
+	// PUT without serial and without attached ADB device still saves to server excludes.json cleanly.
+	putRec := httptest.NewRecorder()
+	putReq := httptest.NewRequest(http.MethodPut, "/api/v1/adb/excludes", bytes.NewBufferString(`{"serial":"","excludes":["Download/Temp","*.log"],"updated_at":1700001234}`))
+	srv.Handler().ServeHTTP(putRec, putReq)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/v1/adb/excludes expected 200, got %d (%s)", putRec.Code, putRec.Body.String())
+	}
+	var putResp struct {
+		OK             bool     `json:"ok"`
+		PushedToDevice bool     `json:"pushed_to_device"`
+		Excludes       []string `json:"excludes"`
+		UpdatedAt      int64    `json:"updated_at"`
+	}
+	if err := json.Unmarshal(putRec.Body.Bytes(), &putResp); err != nil {
+		t.Fatalf("decode put excludes resp: %v", err)
+	}
+	if !putResp.OK || putResp.PushedToDevice || len(putResp.Excludes) != 2 || putResp.UpdatedAt != 1700001234 {
+		t.Fatalf("unexpected put excludes response: %+v", putResp)
+	}
+
+	// GET without serial returns the saved server excludes cleanly.
+	getRec := httptest.NewRecorder()
+	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/adb/excludes", nil)
+	srv.Handler().ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/adb/excludes expected 200, got %d (%s)", getRec.Code, getRec.Body.String())
+	}
+	var getResp struct {
+		Serial    string   `json:"serial"`
+		Exists    bool     `json:"exists"`
+		Excludes  []string `json:"excludes"`
+		UpdatedAt int64    `json:"updated_at"`
+	}
+	if err := json.Unmarshal(getRec.Body.Bytes(), &getResp); err != nil {
+		t.Fatalf("decode get excludes resp: %v", err)
+	}
+	if !getResp.Exists || getResp.UpdatedAt != 1700001234 || len(getResp.Excludes) != 2 || getResp.Excludes[0] != "Download/Temp" {
+		t.Fatalf("unexpected get excludes response: %+v", getResp)
+	}
+}

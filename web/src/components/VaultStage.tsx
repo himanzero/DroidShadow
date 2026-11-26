@@ -106,6 +106,9 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   );
   const lastSyncedSerialRef = React.useRef<string | null>(null);
   const readySerialRef = React.useRef<string | null>(null);
+  const excludesPushSeqRef = React.useRef(0);
+  const [excludesSyncError, setExcludesSyncError] = useState<string | null>(null);
+  const [startingBackup, setStartingBackup] = useState(false);
   const [installingApk, setInstallingApk] = useState(false);
   const [pairedInfo, setPairedInfo] = useState<PairedDevicesResponse | null>(null);
   const [dismissedSyncKey, setDismissedSyncKey] = useState<string | null>(null);
@@ -145,9 +148,18 @@ export const VaultStage: React.FC<VaultStageProps> = ({
       setExcludesState(nextState);
       saveExcludesToStorage(nextState);
       const activeSerial = readySerialRef.current ?? '';
-      void pushADBExcludes(activeSerial, next, updatedAt).catch(() => {
-        // Best-effort push; phone will also sync before next backup.
-      });
+      const seq = ++excludesPushSeqRef.current;
+      void pushADBExcludes(activeSerial, next, updatedAt)
+        .then(() => {
+          if (excludesPushSeqRef.current === seq) {
+            setExcludesSyncError(null);
+          }
+        })
+        .catch((err) => {
+          if (excludesPushSeqRef.current === seq) {
+            setExcludesSyncError(err instanceof Error ? err.message : String(err));
+          }
+        });
     },
     [],
   );
@@ -167,7 +179,10 @@ export const VaultStage: React.FC<VaultStageProps> = ({
       const latestLocal = loadSavedExcludes(serverDefaultExcludes);
       try {
         const remote = await fetchADBExcludes(serial);
-        if (remote.exists && remote.updated_at > latestLocal.updatedAt) {
+        if (
+          remote.exists &&
+          (remote.updated_at >= latestLocal.updatedAt || !latestLocal.customized)
+        ) {
           const synced: ExcludesStorageState = {
             items: remote.excludes,
             updatedAt: remote.updated_at,
@@ -175,9 +190,13 @@ export const VaultStage: React.FC<VaultStageProps> = ({
           };
           setExcludesState(synced);
           saveExcludesToStorage(synced);
+          setExcludesSyncError(null);
           return remote.excludes;
         }
-        if (!remote.exists || latestLocal.updatedAt > remote.updated_at) {
+        if (
+          latestLocal.customized &&
+          (!remote.exists || latestLocal.updatedAt > remote.updated_at)
+        ) {
           const pushTs = latestLocal.updatedAt > 0 ? latestLocal.updatedAt : Date.now();
           if (latestLocal.updatedAt === 0) {
             const stamped: ExcludesStorageState = { ...latestLocal, updatedAt: pushTs };
@@ -185,9 +204,24 @@ export const VaultStage: React.FC<VaultStageProps> = ({
             saveExcludesToStorage(stamped);
           }
           await pushADBExcludes(serial, latestLocal.items, pushTs);
+          setExcludesSyncError(null);
+          return latestLocal.items;
         }
-      } catch {
-        // Companion may not be installed or readable; continue with local rules.
+        if (!remote.exists && !latestLocal.customized) {
+          const nextItems = Array.isArray(remote.excludes) ? remote.excludes : latestLocal.items;
+          const synced: ExcludesStorageState = {
+            items: nextItems,
+            updatedAt: 0,
+            customized: false,
+          };
+          setExcludesState(synced);
+          saveExcludesToStorage(synced);
+          setExcludesSyncError(null);
+          return nextItems;
+        }
+        setExcludesSyncError(null);
+      } catch (err) {
+        setExcludesSyncError(err instanceof Error ? err.message : String(err));
       }
       return latestLocal.items;
     },
@@ -557,6 +591,12 @@ export const VaultStage: React.FC<VaultStageProps> = ({
             <span>{t(apkBanner.key, apkBanner.vars)}</span>
           </div>
         )}
+
+        {excludesSyncError && (
+          <div className="alert-banner alert-err" style={{ marginTop: 12 }}>
+            <span>{t('stage.excludesSyncFailed', { error: excludesSyncError })}</span>
+          </div>
+        )}
       </div>
 
         <div className="vault-stage-footer">
@@ -597,12 +637,13 @@ export const VaultStage: React.FC<VaultStageProps> = ({
             <button
               type="button"
               className="editorial-btn editorial-btn-primary"
-              disabled={isRunning || !readyDevice}
+              disabled={isRunning || startingBackup || !readyDevice}
               onClick={() => {
-                if (!readyDevice) return;
-                void syncExcludesWithDevice(readyDevice.serial).then((latest) => {
-                  onStartBackup(readyDevice.serial, latest);
-                });
+                if (!readyDevice || startingBackup) return;
+                setStartingBackup(true);
+                void syncExcludesWithDevice(readyDevice.serial)
+                  .then((latest) => onStartBackup(readyDevice.serial, latest))
+                  .finally(() => setStartingBackup(false));
               }}
             >
               {readyIsWifi ? <WifiIcon size={15} /> : <UsbIcon size={15} />}

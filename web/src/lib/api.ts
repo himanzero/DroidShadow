@@ -447,7 +447,13 @@ export async function pushADBExcludes(
   serial: string | undefined,
   excludes: string[],
   updatedAt: number,
-): Promise<{ ok: boolean; serial: string; excludes: string[]; updated_at: number }> {
+): Promise<{
+  ok: boolean;
+  serial: string;
+  pushed_to_device?: boolean;
+  excludes: string[];
+  updated_at: number;
+}> {
   return requestJSON('/api/v1/adb/excludes', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },

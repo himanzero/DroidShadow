@@ -386,12 +386,14 @@ func (m *mockADBRunner) Stream(ctx context.Context, args ...string) (io.ReadClos
 
 	if len(args) >= 4 && args[0] == "-s" && args[2] == "exec-out" {
 		cmdStr := args[3]
-		const prefix = "cat -- '"
-		if strings.HasPrefix(cmdStr, prefix) && strings.HasSuffix(cmdStr, "'") {
-			p := strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(cmdStr, prefix), "'"), `'\''`, "'")
+		if idx := strings.LastIndex(cmdStr, "' _ '"); idx >= 0 && strings.HasSuffix(cmdStr, "'") {
+			quotedPath := cmdStr[idx+len("' _ '") : len(cmdStr)-1]
+			p := strings.ReplaceAll(quotedPath, `'\''`, "'")
 			if data, ok := m.files[p]; ok {
-				cp := append([]byte(nil), data...)
-				return io.NopCloser(bytes.NewReader(cp)), func() ([]byte, error) { return nil, nil }, nil
+				framed := make([]byte, 0, len("__DS_OK__\n")+len(data))
+				framed = append(framed, "__DS_OK__\n"...)
+				framed = append(framed, data...)
+				return io.NopCloser(bytes.NewReader(framed)), func() ([]byte, error) { return nil, nil }, nil
 			}
 		}
 	}

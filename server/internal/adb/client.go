@@ -3,6 +3,7 @@
 package adb
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/hex"
@@ -17,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"driodshadow/server/internal/repo"
@@ -441,7 +443,17 @@ func (c *Client) ScanRemoteFiles(ctx context.Context, serial, remoteRoot string,
 		scanTarget = "/."
 	}
 
-	cmdStr := fmt.Sprintf("find %s -type f -print0 | xargs -0 -n 100 stat -c '%%s %%Y %%a %%n'", ShellQuote(scanTarget))
+	pruneClauses := buildFindPruneClauses(scanTarget, excludes)
+	var cmdStr string
+	if len(pruneClauses) > 0 {
+		cmdStr = fmt.Sprintf(
+			"find %s \\( %s \\) -prune -o -type f -print0 | xargs -0 -n 100 stat -c '%%s %%Y %%a %%n'",
+			ShellQuote(scanTarget),
+			strings.Join(pruneClauses, " -o "),
+		)
+	} else {
+		cmdStr = fmt.Sprintf("find %s -type f -print0 | xargs -0 -n 100 stat -c '%%s %%Y %%a %%n'", ShellQuote(scanTarget))
+	}
 	stdout, stderr, err := c.runner.Run(ctx, "-s", serial, "shell", cmdStr)
 	if err != nil && len(bytes.TrimSpace(stdout)) == 0 {
 		return nil, nil, fmt.Errorf("adb scan %s: %w (stderr: %s)", cleanRoot, err, strings.TrimSpace(string(stderr)))
@@ -587,6 +599,25 @@ func matchesAnyExclude(relPath string, excludes []string) bool {
 	return false
 }
 
+func buildFindPruneClauses(scanTarget string, excludes []string) []string {
+	if len(excludes) == 0 {
+		return nil
+	}
+	clauses := make([]string, 0, len(excludes))
+	for _, rawPat := range excludes {
+		pat := strings.Trim(strings.TrimSpace(rawPat), "/")
+		if pat == "" {
+			continue
+		}
+		if strings.Contains(pat, "/") {
+			clauses = append(clauses, "-path "+ShellQuote(scanTarget+"/"+pat))
+		} else {
+			clauses = append(clauses, "-name "+ShellQuote(pat))
+		}
+	}
+	return clauses
+}
+
 func matchPattern(pat, target string) bool {
 	if pat == target {
 		return true
@@ -595,10 +626,181 @@ func matchPattern(pat, target string) bool {
 	return err == nil && matched
 }
 
-// OpenRemoteFile opens a raw binary stream of remotePath via `adb exec-out`.
+const (
+	defaultUSBIdleTimeout      = 60 * time.Second
+	defaultWirelessIdleTimeout = 30 * time.Second
+	streamHeaderOK             = "__DS_OK__"
+	streamHeaderErrPrefix      = "__DS_ERR__:"
+	maxStreamErrDrainBytes     = 512
+)
+
+type idleTimeoutReader struct {
+	rc       io.ReadCloser
+	timeout  time.Duration
+	cancel   context.CancelFunc
+	mu       sync.Mutex
+	timedOut bool
+}
+
+func (r *idleTimeoutReader) Read(p []byte) (int, error) {
+	if r.timeout <= 0 {
+		return r.rc.Read(p)
+	}
+	timer := time.AfterFunc(r.timeout, func() {
+		r.mu.Lock()
+		r.timedOut = true
+		r.mu.Unlock()
+		if r.cancel != nil {
+			r.cancel()
+		}
+		_ = r.rc.Close()
+	})
+	n, err := r.rc.Read(p)
+	timer.Stop()
+	if err != nil {
+		r.mu.Lock()
+		timedOut := r.timedOut
+		r.mu.Unlock()
+		if timedOut {
+			return n, fmt.Errorf("adb stream idle timeout after %s: %w", r.timeout, context.DeadlineExceeded)
+		}
+	}
+	return n, err
+}
+
+func (r *idleTimeoutReader) Close() error {
+	return r.rc.Close()
+}
+
+type bufferedReadCloser struct {
+	br     *bufio.Reader
+	closer io.Closer
+}
+
+func (b *bufferedReadCloser) Read(p []byte) (int, error) {
+	return b.br.Read(p)
+}
+
+func (b *bufferedReadCloser) Close() error {
+	return b.closer.Close()
+}
+
+// OpenRemoteFile opens a framed binary stream of remotePath via `adb exec-out`
+// with default idle timeouts (30s for wireless, 60s for USB).
 func (c *Client) OpenRemoteFile(ctx context.Context, serial, remotePath string) (io.ReadCloser, func() ([]byte, error), error) {
-	cmdStr := fmt.Sprintf("cat -- %s", ShellQuote(remotePath))
-	return c.runner.Stream(ctx, "-s", serial, "exec-out", cmdStr)
+	timeout := defaultUSBIdleTimeout
+	if IsWirelessSerial(serial) {
+		timeout = defaultWirelessIdleTimeout
+	}
+	return c.OpenRemoteFileWithTimeout(ctx, serial, remotePath, timeout)
+}
+
+// OpenRemoteFileWithTimeout opens a framed binary stream of remotePath via `adb exec-out`
+// and wraps it with an idle-read watchdog timeout.
+func (c *Client) OpenRemoteFileWithTimeout(ctx context.Context, serial, remotePath string, idleTimeout time.Duration) (io.ReadCloser, func() ([]byte, error), error) {
+	cmdStr := fmt.Sprintf(
+		`sh -c 'if err=$( ( : <"$1" ) 2>&1 ); then printf "__DS_OK__\n"; cat -- "$1" 2>/dev/null; else printf "__DS_ERR__:%%s\n" "$err"; exit 1; fi' _ %s`,
+		ShellQuote(remotePath),
+	)
+	streamCtx, cancelStream := context.WithCancel(ctx)
+	rawRC, waitFn, err := c.runner.Stream(streamCtx, "-s", serial, "exec-out", cmdStr)
+	if err != nil {
+		cancelStream()
+		return nil, nil, err
+	}
+
+	wrappedWait := func() ([]byte, error) {
+		if waitFn == nil {
+			cancelStream()
+			return nil, nil
+		}
+		stderrBytes, waitErr := waitFn()
+		cancelStream()
+		return stderrBytes, waitErr
+	}
+
+	idleRC := &idleTimeoutReader{
+		rc:      rawRC,
+		timeout: idleTimeout,
+		cancel:  cancelStream,
+	}
+	br := bufio.NewReader(idleRC)
+
+	headerLine, readErr := br.ReadString('\n')
+	if headerLine == streamHeaderOK+"\n" || headerLine == streamHeaderOK+"\r\n" {
+		return &bufferedReadCloser{br: br, closer: idleRC}, wrappedWait, nil
+	}
+
+	if strings.HasPrefix(headerLine, streamHeaderErrPrefix) {
+		errText := strings.TrimPrefix(headerLine, streamHeaderErrPrefix)
+		if rest, _ := io.ReadAll(io.LimitReader(br, maxStreamErrDrainBytes)); len(rest) > 0 {
+			errText += string(rest)
+		}
+		errText = strings.TrimSpace(errText)
+		if len(errText) > maxStreamErrDrainBytes {
+			errText = errText[:maxStreamErrDrainBytes]
+		}
+		_ = idleRC.Close()
+		stderrBytes, waitErr := wrappedWait()
+		if errText == "" {
+			errText = strings.TrimSpace(string(stderrBytes))
+		}
+		if errText == "" && waitErr != nil {
+			errText = waitErr.Error()
+		}
+		if errText == "" {
+			errText = "remote open failed"
+		}
+		return nil, nil, fmt.Errorf("remote open %s: %s", remotePath, errText)
+	}
+
+	_ = idleRC.Close()
+	stderrBytes, waitErr := wrappedWait()
+	stderrMsg := strings.TrimSpace(string(stderrBytes))
+
+	if readErr != nil && !errors.Is(readErr, io.EOF) {
+		if stderrMsg != "" {
+			return nil, nil, fmt.Errorf("adb stream %s: %s: %w", remotePath, stderrMsg, readErr)
+		}
+		return nil, nil, fmt.Errorf("adb stream %s: %w", remotePath, readErr)
+	}
+
+	detailParts := make([]string, 0, 3)
+	if trimmedHeader := strings.TrimSpace(headerLine); trimmedHeader != "" {
+		detailParts = append(detailParts, fmt.Sprintf("header=%q", trimmedHeader))
+	}
+	if stderrMsg != "" {
+		detailParts = append(detailParts, stderrMsg)
+	}
+	if waitErr != nil {
+		detailParts = append(detailParts, waitErr.Error())
+	}
+	if isPerFileRemoteOpenError(headerLine) || isPerFileRemoteOpenError(stderrMsg) {
+		if len(detailParts) > 0 {
+			return nil, nil, fmt.Errorf("remote open %s: %s", remotePath, strings.Join(detailParts, "; "))
+		}
+		return nil, nil, fmt.Errorf("remote open %s: permission denied or file unavailable", remotePath)
+	}
+	if len(detailParts) > 0 {
+		return nil, nil, fmt.Errorf("adb stream %s closed before header (%s): %w", remotePath, strings.Join(detailParts, "; "), io.ErrUnexpectedEOF)
+	}
+	return nil, nil, fmt.Errorf("adb stream %s closed before header: %w", remotePath, io.ErrUnexpectedEOF)
+}
+
+func isPerFileRemoteOpenError(msg string) bool {
+	lower := strings.ToLower(msg)
+	for _, token := range []string{
+		"permission denied",
+		"no such file",
+		"operation not permitted",
+		"is a directory",
+		"can't open",
+	} {
+		if strings.Contains(lower, token) {
+			return true
+		}
+	}
+	return false
 }
 
 // ReversePort maps devicePort on the Android device to hostPort on the PC over USB ADB.

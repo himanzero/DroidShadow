@@ -430,6 +430,7 @@ func serveWithConfig(cfg serveConfig) error {
 
 	select {
 	case err := <-errCh:
+		apiSrv.CloseSSE()
 		if tlsSrv != nil {
 			shutCtx, c := context.WithTimeout(context.Background(), 5*time.Second)
 			_ = tlsSrv.Shutdown(shutCtx)
@@ -437,6 +438,7 @@ func serveWithConfig(cfg serveConfig) error {
 		}
 		return err
 	case <-runCtx.Done():
+		apiSrv.CloseSSE()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if tlsSrv != nil {

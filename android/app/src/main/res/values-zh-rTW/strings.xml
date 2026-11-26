@@ -119,6 +119,7 @@
     <string name="pc_adb_progress_pull">電腦端正在拉取檔案：%1$d / %2$d</string>
     <string name="pc_adb_progress_apps">電腦端正在匯出應用清單…</string>
     <string name="pc_adb_progress_commit">電腦端正在加密封存快照…</string>
+    <string name="pc_adb_reconnecting">正在重新連線電腦端 (%1$d/%2$d)…</string>
     <string name="pc_adb_success">電腦端 ADB 備份已完成！快照 ID：%1$s</string>
     <string name="pc_adb_failed">電腦端 ADB 備份失敗：%1$s</string>
     <string name="conn_prefill_mtls_hint">已自動預填已配對的 mTLS 伺服器位址（%1$s）。</string>

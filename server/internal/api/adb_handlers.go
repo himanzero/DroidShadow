@@ -67,7 +67,21 @@ func (s *Server) resolveADBClient() (*adb.Client, error) {
 	return adb.NewClient("")
 }
 
+func applyDeviceInfo(view *ADBDeviceView, info adb.DeviceInfo) {
+	if info.MarketName != "" {
+		view.MarketName = info.MarketName
+	}
+	if info.Model != "" {
+		view.Model = info.Model
+	}
+	view.AndroidVersion = info.AndroidVersion
+}
+
 func (s *Server) currentADBDevicesPayload(ctx context.Context) map[string]any {
+	return s.buildADBDevicesPayload(ctx, false)
+}
+
+func (s *Server) buildADBDevicesPayload(ctx context.Context, probeWifi bool) map[string]any {
 	client, err := s.resolveADBClient()
 	if err != nil {
 		return map[string]any{
@@ -88,15 +102,10 @@ func (s *Server) currentADBDevicesPayload(ctx context.Context) map[string]any {
 		}
 	}
 
+	activeWifi := make(map[string]struct{})
 	views := make([]ADBDeviceView, 0, len(rawDevices))
 	for _, d := range rawDevices {
 		isWifi := d.Transport == "wifi" || adb.IsWirelessSerial(d.Serial)
-		if isWifi && s.isZombieWifiHidden(d.Serial) {
-			continue
-		}
-		if isWifi && d.State != "device" && !s.isWifiVerified(d.Serial) {
-			continue
-		}
 		view := ADBDeviceView{
 			Serial:      d.Serial,
 			State:       d.State,
@@ -107,27 +116,73 @@ func (s *Server) currentADBDevicesPayload(ctx context.Context) map[string]any {
 			DeviceName:  d.DeviceName,
 			TransportID: d.TransportID,
 		}
-		if d.State == "device" {
+
+		if isWifi {
+			activeWifi[d.Serial] = struct{}{}
+			if !probeWifi && s.isZombieWifiHidden(d.Serial) {
+				continue
+			}
+			if probeWifi && d.State == "offline" {
+				fails := s.incStaleWifiFail(d.Serial)
+				if fails == defaultZombieHideThreshold {
+					log.Printf("adb: hiding unresponsive zombie wireless endpoint %s from UI after %d failed probes", d.Serial, fails)
+				}
+			}
+			if d.State != "device" && !s.isWifiVerified(d.Serial) {
+				continue
+			}
+			if d.State == "device" {
+				if cached, ok := s.getWifiInfo(d.Serial); ok && s.isWifiVerified(d.Serial) {
+					if probeWifi {
+						probeCtx, probeCancel := context.WithTimeout(ctx, 2*time.Second)
+						probeErr := client.ProbeDevice(probeCtx, d.Serial)
+						probeCancel()
+						if probeErr == nil {
+							s.markWifiVerified(d.Serial)
+						} else {
+							fails := s.incStaleWifiFail(d.Serial)
+							if fails == defaultZombieHideThreshold {
+								log.Printf("adb: hiding unresponsive zombie wireless endpoint %s from UI after %d failed probes", d.Serial, fails)
+							}
+						}
+					}
+					applyDeviceInfo(&view, cached)
+				} else {
+					infoCtx, infoCancel := context.WithTimeout(ctx, 3*time.Second)
+					info, infoErr := client.GetDeviceInfo(infoCtx, d.Serial)
+					infoCancel()
+					if infoErr == nil {
+						s.markWifiVerifiedWithInfo(d.Serial, info)
+						applyDeviceInfo(&view, info)
+					} else if probeWifi {
+						fails := s.incStaleWifiFail(d.Serial)
+						if fails == defaultZombieHideThreshold {
+							log.Printf("adb: hiding unresponsive zombie wireless endpoint %s from UI after %d failed probes", d.Serial, fails)
+						}
+					}
+				}
+			}
+			if s.isZombieWifiHidden(d.Serial) {
+				continue
+			}
+			if d.State == "device" && !s.isWifiVerified(d.Serial) {
+				// Never expose an unverified wireless endpoint that fails its initial info probe.
+				continue
+			}
+		} else if d.State == "device" {
 			infoCtx, infoCancel := context.WithTimeout(ctx, 3*time.Second)
 			info, infoErr := client.GetDeviceInfo(infoCtx, d.Serial)
 			infoCancel()
 			if infoErr == nil {
-				if isWifi {
-					s.markWifiVerified(d.Serial)
-				}
-				if info.MarketName != "" {
-					view.MarketName = info.MarketName
-				}
-				if info.Model != "" {
-					view.Model = info.Model
-				}
-				view.AndroidVersion = info.AndroidVersion
-			} else if isWifi && !s.isWifiVerified(d.Serial) {
-				// Never expose an unverified wireless endpoint that fails its initial info probe.
-				continue
+				applyDeviceInfo(&view, info)
 			}
 		}
+
 		views = append(views, view)
+	}
+
+	if probeWifi {
+		s.pruneStaleWifiState(activeWifi)
 	}
 
 	return map[string]any{
@@ -225,7 +280,7 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 
 		targetSerial := strings.TrimSpace(req.Serial)
 		if targetSerial == "" {
-			resCtx, resCancel := context.WithTimeout(ctx, 5*time.Second)
+			resCtx, resCancel := context.WithTimeout(ctx, 8*time.Second)
 			if resolved := s.resolveAutoBackupSerial(resCtx, client); resolved != "" {
 				targetSerial = resolved
 				s.adbMu.Lock()
@@ -239,13 +294,17 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 
 		effectiveExcludes := excludes
 		if req.Excludes == nil {
-			exCtx, exCancel := context.WithTimeout(ctx, 5*time.Second)
-			if dev, devErr := client.ResolveDevice(exCtx, targetSerial); devErr == nil {
-				if synced, ok := s.syncExcludesBetweenServerAndDevice(exCtx, client, dev.Serial); ok {
-					effectiveExcludes = synced.Excludes
-				}
-			} else if srvCfg, exists, srvErr := s.readServerExcludes(); srvErr == nil && exists {
+			if srvCfg, exists, srvErr := s.readServerExcludes(); srvErr != nil {
+				log.Printf("adb backup: failed to read server excludes: %v", srvErr)
+			} else if exists {
 				effectiveExcludes = srvCfg.Excludes
+			}
+
+			exCtx, exCancel := context.WithTimeout(ctx, 8*time.Second)
+			if dev, devErr := client.ResolveDevice(exCtx, targetSerial); devErr != nil {
+				log.Printf("adb backup: device resolve for excludes sync failed: %v (keeping server/default excludes)", devErr)
+			} else if synced, ok := s.syncExcludesBetweenServerAndDevice(exCtx, client, dev.Serial); ok {
+				effectiveExcludes = synced.Excludes
 			}
 			exCancel()
 		}
@@ -255,7 +314,7 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 			AltDeviceIDs:      altDeviceIDs,
 			RemoteRoot:        remoteRoot,
 			Excludes:          effectiveExcludes,
-			Concurrency:       4,
+			Concurrency:       0,
 			IncludeApps:       includeApps,
 			IncludeSystemApps: req.AllApps,
 			SkipErrors:        true,
@@ -352,16 +411,26 @@ func (s *Server) resolveAutoBackupSerial(ctx context.Context, client *adb.Client
 		}
 		ready = append(ready, d)
 	}
-	if len(ready) <= 1 {
-		if len(ready) == 1 {
-			return ready[0].Serial
-		}
+	if len(ready) == 0 {
 		return ""
+	}
+	if len(ready) == 1 {
+		d := ready[0]
+		if d.Transport == "wifi" || adb.IsWirelessSerial(d.Serial) {
+			probeCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+			probeErr := client.ProbeDevice(probeCtx, d.Serial)
+			cancel()
+			if probeErr != nil {
+				return ""
+			}
+			s.markWifiVerified(d.Serial)
+		}
+		return d.Serial
 	}
 
 	var usbReady []adb.Device
 	for _, d := range ready {
-		if d.Transport != "wifi" {
+		if d.Transport != "wifi" && !adb.IsWirelessSerial(d.Serial) {
 			usbReady = append(usbReady, d)
 		}
 	}
@@ -373,18 +442,31 @@ func (s *Server) resolveAutoBackupSerial(ctx context.Context, client *adb.Client
 		dev  adb.Device
 		hwID string
 	}
-	var alive []probedDev
-	for _, d := range ready {
-		infoCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		info, infoErr := client.GetDeviceInfo(infoCtx, d.Serial)
-		cancel()
-		if infoErr != nil {
-			continue
+	results := make([]*probedDev, len(ready))
+	var wg sync.WaitGroup
+	for i, d := range ready {
+		wg.Add(1)
+		go func(idx int, dev adb.Device) {
+			defer wg.Done()
+			infoCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			info, infoErr := client.GetDeviceInfo(infoCtx, dev.Serial)
+			cancel()
+			if infoErr != nil {
+				return
+			}
+			if dev.Transport == "wifi" || adb.IsWirelessSerial(dev.Serial) {
+				s.markWifiVerifiedWithInfo(dev.Serial, info)
+			}
+			results[idx] = &probedDev{dev: dev, hwID: strings.TrimSpace(info.HardwareSerial)}
+		}(i, d)
+	}
+	wg.Wait()
+
+	alive := make([]probedDev, 0, len(ready))
+	for _, res := range results {
+		if res != nil {
+			alive = append(alive, *res)
 		}
-		if d.Transport == "wifi" || adb.IsWirelessSerial(d.Serial) {
-			s.markWifiVerified(d.Serial)
-		}
-		alive = append(alive, probedDev{dev: d, hwID: strings.TrimSpace(info.HardwareSerial)})
 	}
 	if len(alive) == 0 {
 		return ""
@@ -394,7 +476,8 @@ func (s *Server) resolveAutoBackupSerial(ctx context.Context, client *adb.Client
 	}
 
 	// If all alive transports share the same hardware serial (e.g. same phone over both
-	// host:port and _adb-tls-connect._tcp), pick one deterministically (prefer host:port).
+	// host:port and _adb-tls-connect._tcp), prefer mDNS TLS-connect over static host:port
+	// because Android 11+ rotates wireless debugging ports dynamically.
 	commonHW := alive[0].hwID
 	if commonHW == "" {
 		return ""
@@ -405,7 +488,12 @@ func (s *Server) resolveAutoBackupSerial(ctx context.Context, client *adb.Client
 		}
 	}
 	for _, a := range alive {
-		if adb.IsHostPortSerial(a.dev.Serial) {
+		if strings.Contains(a.dev.Serial, "._adb-tls-connect._tcp") {
+			return a.dev.Serial
+		}
+	}
+	for _, a := range alive {
+		if !adb.IsHostPortSerial(a.dev.Serial) {
 			return a.dev.Serial
 		}
 	}
@@ -1021,6 +1109,9 @@ func (s *Server) writeServerExcludes(cfg adb.CompanionExcludesConfig) error {
 func (s *Server) syncExcludesBetweenServerAndDevice(ctx context.Context, client *adb.Client, serial string) (adb.CompanionExcludesConfig, bool) {
 	srvCfg, srvExists, _ := s.readServerExcludes()
 	devCfg, devExists, devErr := client.ReadCompanionExcludes(ctx, serial)
+	if devErr != nil {
+		log.Printf("adb: failed to read companion excludes from %s: %v", serial, devErr)
+	}
 
 	if devErr == nil && devExists && (!srvExists || devCfg.UpdatedAt > srvCfg.UpdatedAt) {
 		if cleaned, err := sanitizeExcludePatterns(devCfg.Excludes); err == nil {
@@ -1044,23 +1135,29 @@ func (s *Server) handleADBExcludesGet(w http.ResponseWriter, r *http.Request) {
 
 	serial := strings.TrimSpace(r.URL.Query().Get("serial"))
 	if client, err := s.resolveADBClient(); err == nil {
-		if dev, devErr := client.ResolveDevice(ctx, serial); devErr == nil {
-			if synced, ok := s.syncExcludesBetweenServerAndDevice(ctx, client, dev.Serial); ok {
+		targetSerial := serial
+		if targetSerial == "" {
+			targetSerial = s.resolveAutoBackupSerial(ctx, client)
+		}
+		if targetSerial != "" {
+			if dev, devErr := client.ResolveDevice(ctx, targetSerial); devErr == nil {
+				if synced, ok := s.syncExcludesBetweenServerAndDevice(ctx, client, dev.Serial); ok {
+					writeJSON(w, http.StatusOK, map[string]any{
+						"serial":     dev.Serial,
+						"exists":     true,
+						"excludes":   synced.Excludes,
+						"updated_at": synced.UpdatedAt,
+					})
+					return
+				}
 				writeJSON(w, http.StatusOK, map[string]any{
 					"serial":     dev.Serial,
-					"exists":     true,
-					"excludes":   synced.Excludes,
-					"updated_at": synced.UpdatedAt,
+					"exists":     false,
+					"excludes":   adb.DefaultExcludes(),
+					"updated_at": 0,
 				})
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{
-				"serial":     dev.Serial,
-				"exists":     false,
-				"excludes":   adb.DefaultExcludes(),
-				"updated_at": 0,
-			})
-			return
 		}
 	}
 
@@ -1117,10 +1214,16 @@ func (s *Server) handleADBExcludesPut(w http.ResponseWriter, r *http.Request) {
 	if client, err := s.resolveADBClient(); err == nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
-		if dev, devErr := client.ResolveDevice(ctx, strings.TrimSpace(req.Serial)); devErr == nil {
-			if pushErr := client.PushCompanionExcludes(ctx, dev.Serial, cfg); pushErr == nil {
-				pushedSerial = dev.Serial
-				pushedToDevice = true
+		targetSerial := strings.TrimSpace(req.Serial)
+		if targetSerial == "" {
+			targetSerial = s.resolveAutoBackupSerial(ctx, client)
+		}
+		if targetSerial != "" {
+			if dev, devErr := client.ResolveDevice(ctx, targetSerial); devErr == nil {
+				if pushErr := client.PushCompanionExcludes(ctx, dev.Serial, cfg); pushErr == nil {
+					pushedSerial = dev.Serial
+					pushedToDevice = true
+				}
 			}
 		}
 	}

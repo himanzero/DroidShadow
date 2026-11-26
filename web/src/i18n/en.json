@@ -394,6 +394,7 @@
   "warnings.otherGroupDesc": "Non-app folders, vanished temp files, or scan notices",
   "warnings.backToApps": "← Back to Apps",
   "stage.excludesBtn": "Excludes ({count})",
+  "stage.excludesSyncFailed": "Failed to save exclude rules to server: {error}",
   "excludes.kicker": "SCAN FILTER",
   "excludes.title": "Excluded Folders & Patterns",
   "excludes.close": "Close",

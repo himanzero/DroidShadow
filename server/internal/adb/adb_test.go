@@ -26,27 +26,35 @@ type virtualFile struct {
 	reportedSize int64
 	mtimeSec     int64
 	mode         string
+	openErr      string
 	catErr       error
 }
 
 type mockRunner struct {
-	mu           sync.Mutex
-	devicesOut   string
-	propsOut     string
-	pmModernOut  string
-	pmModernErr  error
-	pmLegacyOut  string
-	pmLegacyErr  error
-	pmSystemOut  string
+	mu            sync.Mutex
+	devicesOut    string
+	propsOut      string
+	propsHook     func(call int) ([]byte, []byte, error)
+	propsCalls    int
+	probeHook     func(call int, serial string) error
+	probeCalls    int
+	pmModernOut   string
+	pmModernErr   error
+	pmLegacyOut   string
+	pmLegacyErr   error
+	pmSystemOut   string
 	scanWarnings  string
 	scanErr       error
 	lastScanCmd   string
 	files         map[string]*virtualFile
 	streamCount   int
+	streamHook    func(ctx context.Context, serial, remotePath string, call int) (io.ReadCloser, func() ([]byte, error), error, bool)
 	pairOut       string
 	pairErr       error
 	connectOut    string
 	connectErr    error
+	connectCalls  []string
+	connectHook   func(addr string) (string, error)
 	disconnectOut string
 	mdnsOut       string
 	installOut    string
@@ -63,6 +71,11 @@ func (m *mockRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, e
 		return []byte(m.pairOut), nil, m.pairErr
 	}
 	if len(args) >= 2 && args[0] == "connect" {
+		m.connectCalls = append(m.connectCalls, args[1])
+		if m.connectHook != nil {
+			out, err := m.connectHook(args[1])
+			return []byte(out), nil, err
+		}
 		return []byte(m.connectOut), nil, m.connectErr
 	}
 	if len(args) >= 2 && args[0] == "disconnect" {
@@ -76,8 +89,10 @@ func (m *mockRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, e
 	}
 
 	// Strip optional "-s <serial>" prefix.
+	serial := ""
 	rest := args
 	if len(rest) >= 2 && rest[0] == "-s" {
+		serial = rest[1]
 		rest = rest[2:]
 	}
 	if len(rest) >= 3 && rest[0] == "push" {
@@ -94,6 +109,14 @@ func (m *mockRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, e
 	if len(rest) >= 2 && rest[0] == "shell" {
 		cmdStr := strings.Join(rest[1:], " ")
 		switch {
+		case cmdStr == "echo ok":
+			m.probeCalls++
+			if m.probeHook != nil {
+				if err := m.probeHook(m.probeCalls, serial); err != nil {
+					return nil, []byte(err.Error()), err
+				}
+			}
+			return []byte("ok\n"), nil, nil
 		case strings.HasPrefix(cmdStr, "mkdir -p "):
 			return nil, nil, nil
 		case strings.HasPrefix(cmdStr, "TZ=UTC0 touch -m -t "):
@@ -109,6 +132,10 @@ func (m *mockRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, e
 			}
 			return nil, nil, nil
 		case strings.Contains(cmdStr, "getprop "):
+			m.propsCalls++
+			if m.propsHook != nil {
+				return m.propsHook(m.propsCalls)
+			}
 			return []byte(m.propsOut), nil, nil
 		case strings.Contains(cmdStr, "pm list packages") && strings.Contains(cmdStr, "--show-versioncode"):
 			return []byte(m.pmModernOut), nil, m.pmModernErr
@@ -120,8 +147,12 @@ func (m *mockRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, e
 			m.lastScanCmd = cmdStr
 			scanRoot := "/sdcard"
 			if afterFind, ok := strings.CutPrefix(cmdStr, "find "); ok {
-				if idx := strings.Index(afterFind, " -type f"); idx > 0 {
-					quoted := strings.TrimSpace(afterFind[:idx])
+				endIdx := strings.Index(afterFind, ` \(`)
+				if endIdx < 0 {
+					endIdx = strings.Index(afterFind, " -type f")
+				}
+				if endIdx > 0 {
+					quoted := strings.TrimSpace(afterFind[:endIdx])
 					target := unquoteShell(quoted)
 					scanRoot = strings.TrimSuffix(target, "/.")
 					if scanRoot == "" {
@@ -131,12 +162,18 @@ func (m *mockRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, e
 			}
 			cleanRoot := path.Clean(scanRoot)
 			prefix := cleanRoot + "/"
+			if cleanRoot == "/" {
+				prefix = "/"
+			}
 			var out strings.Builder
 			for p, vf := range m.files {
 				if !strings.HasPrefix(p, prefix) {
 					continue
 				}
 				statPath := cleanRoot + "/./" + strings.TrimPrefix(p, prefix)
+				if cleanRoot == "/" {
+					statPath = "/./" + strings.TrimPrefix(p, "/")
+				}
 				mode := vf.mode
 				if mode == "" {
 					mode = "660"
@@ -155,36 +192,59 @@ func (m *mockRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, e
 
 func (m *mockRunner) Stream(ctx context.Context, args ...string) (io.ReadCloser, func() ([]byte, error), error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
+	serial := ""
 	rest := args
 	if len(rest) >= 2 && rest[0] == "-s" {
+		serial = rest[1]
 		rest = rest[2:]
 	}
 	if len(rest) >= 2 && rest[0] == "exec-out" {
 		m.streamCount++
+		callNum := m.streamCount
 		cmdStr := rest[1]
-		const prefix = "cat -- "
-		if strings.HasPrefix(cmdStr, prefix) {
-			quoted := strings.TrimPrefix(cmdStr, prefix)
-			remotePath := unquoteShell(quoted)
+		const framedPrefix = `sh -c 'if err=$( ( : <"$1" ) 2>&1 ); then printf "__DS_OK__\n"; cat -- "$1" 2>/dev/null; else printf "__DS_ERR__:%s\n" "$err"; exit 1; fi' _ `
+		if strings.HasPrefix(cmdStr, framedPrefix) {
+			remotePath := unquoteShell(strings.TrimPrefix(cmdStr, framedPrefix))
+			hook := m.streamHook
 			vf, ok := m.files[remotePath]
+			m.mu.Unlock()
+
+			if hook != nil {
+				if rc, waitFn, err, handled := hook(ctx, serial, remotePath, callNum); handled {
+					return rc, waitFn, err
+				}
+			}
 			if !ok {
-				return io.NopCloser(bytes.NewReader(nil)), func() ([]byte, error) {
-					return []byte("cat: No such file or directory\n"), errors.New("exit status 1")
+				msg := fmt.Sprintf("__DS_ERR__:sh: can't open '%s': No such file or directory\n", remotePath)
+				return io.NopCloser(strings.NewReader(msg)), func() ([]byte, error) {
+					return nil, errors.New("exit status 1")
+				}, nil
+			}
+			if vf.openErr != "" {
+				msg := fmt.Sprintf("__DS_ERR__:%s\n", vf.openErr)
+				return io.NopCloser(strings.NewReader(msg)), func() ([]byte, error) {
+					return nil, errors.New("exit status 1")
 				}, nil
 			}
 			if vf.catErr != nil {
-				return io.NopCloser(bytes.NewReader(nil)), func() ([]byte, error) {
+				if isFatalADBDisconnectErr(vf.catErr) {
+					return io.NopCloser(bytes.NewReader(nil)), func() ([]byte, error) {
+						return nil, vf.catErr
+					}, nil
+				}
+				return io.NopCloser(strings.NewReader("__DS_OK__\n")), func() ([]byte, error) {
 					return []byte("cat: vanished during pull\n"), vf.catErr
 				}, nil
 			}
-			cp := append([]byte(nil), vf.data...)
-			return io.NopCloser(bytes.NewReader(cp)), func() ([]byte, error) {
+			payload := make([]byte, 0, len("__DS_OK__\n")+len(vf.data))
+			payload = append(payload, "__DS_OK__\n"...)
+			payload = append(payload, vf.data...)
+			return io.NopCloser(bytes.NewReader(payload)), func() ([]byte, error) {
 				return nil, nil
 			}, nil
 		}
 	}
+	m.mu.Unlock()
 	return nil, nil, fmt.Errorf("unexpected mock adb Stream call: %v", args)
 }
 
@@ -1268,5 +1328,553 @@ func TestBackupDeviceReusesProtocolV1BaselineWithMillisMtime(t *testing.T) {
 	}
 	if res2.Snapshot.Stats.UnchangedFiles != 1 {
 		t.Fatalf("expected 1 unchanged file when newer protocol-v1 snapshot coexists with older adb snapshot, got %+v", res2.Snapshot.Stats)
+	}
+}
+
+func TestOpenRemoteFileFramingWatchdogAndNoOrphanChunks(t *testing.T) {
+	ctx := context.Background()
+	repoDir := filepath.Join(t.TempDir(), "vault.shadowrepo")
+	kdf := crypto.KDFParams{
+		Algorithm: "argon2id",
+		Salt:      []byte("adb-frame-salt16"),
+		Time:      1,
+		MemoryKiB: 8 * 1024,
+		Threads:   1,
+		KeyLen:    crypto.MasterKeySize,
+	}
+	r, err := repo.Init(repoDir, "pw", &repo.InitOptions{
+		Chunker:     chunker.Config{MinSize: 4096, AvgSize: 8192, MaxSize: 32768},
+		MaxPackSize: 1024 * 1024,
+		KDFParams:   &kdf,
+	})
+	if err != nil {
+		t.Fatalf("repo.Init failed: %v", err)
+	}
+	defer r.Close()
+
+	// 1. Verify OpenRemoteFile preserves exact binary bytes (even if body starts with "__DS_ERR__:")
+	//    and turns __DS_ERR__: into a non-fatal error without invoking PutStream.
+	sizeCollidingErr := "Permission denied (size match)"
+	m := &mockRunner{
+		devicesOut: "List of devices attached\nUSB1\tdevice product:P model:M device:D\n",
+		propsOut: strings.Join([]string{
+			"OPPO", "PGEM10", "Find X6 Pro", "OPPO Find X6 Pro", "15", "35", "fp", "HW1", "HW1",
+		}, "\n"+propSeparator+"\n"),
+		files: map[string]*virtualFile{
+			"/sdcard/Documents/tricky.txt": {
+				data:     []byte("__DS_ERR__:literal body content\nsecond line\x00\x01"),
+				mtimeSec: 1700000100,
+				mode:     "644",
+			},
+			"/sdcard/Documents/zero_unreadable.bin": {
+				data:         nil,
+				reportedSize: 0,
+				mtimeSec:     1700000101,
+				mode:         "600",
+				openErr:      "sh: can't open '/sdcard/Documents/zero_unreadable.bin': Permission denied",
+			},
+			"/sdcard/Documents/size_collide.bin": {
+				data:         nil,
+				reportedSize: int64(len(sizeCollidingErr)),
+				mtimeSec:     1700000102,
+				mode:         "600",
+				openErr:      sizeCollidingErr,
+			},
+		},
+	}
+	client := NewClientWithRunner(m)
+
+	rc, waitFn, err := client.OpenRemoteFile(ctx, "USB1", "/sdcard/Documents/tricky.txt")
+	if err != nil {
+		t.Fatalf("OpenRemoteFile tricky.txt failed: %v", err)
+	}
+	gotBody, err := io.ReadAll(rc)
+	_ = rc.Close()
+	_, waitErr := waitFn()
+	if err != nil || waitErr != nil {
+		t.Fatalf("read tricky.txt failed: read=%v wait=%v", err, waitErr)
+	}
+	if string(gotBody) != "__DS_ERR__:literal body content\nsecond line\x00\x01" {
+		t.Fatalf("unexpected body bytes: %q", string(gotBody))
+	}
+
+	if _, _, err := client.OpenRemoteFile(ctx, "USB1", "/sdcard/Documents/zero_unreadable.bin"); err == nil || isFatalADBDisconnectErr(err) {
+		t.Fatalf("expected non-fatal per-file error for __DS_ERR__, got: %v", err)
+	}
+
+	// Backup first with only valid tricky.txt so we establish baseline ChunkCount (including device_info).
+	resBase, err := BackupDevice(ctx, client, r, BackupOptions{
+		RemoteRoot: "/sdcard",
+		SkipErrors: true,
+		Excludes:   []string{"zero_unreadable.bin", "size_collide.bin"},
+	})
+	if err != nil {
+		t.Fatalf("baseline backup failed: %v", err)
+	}
+	if len(resBase.Snapshot.Files) != 1 {
+		t.Fatalf("expected 1 file in baseline, got %d", len(resBase.Snapshot.Files))
+	}
+	chunksBefore := r.ChunkCount()
+
+	// Now run without excluding the 0-byte and size-colliding unreadable files.
+	// Neither file may write any orphan chunk into the repo.
+	res2, err := BackupDevice(ctx, client, r, BackupOptions{
+		RemoteRoot: "/sdcard",
+		SkipErrors: true,
+	})
+	if err != nil {
+		t.Fatalf("backup with unreadable files failed: %v", err)
+	}
+	if res2.SkippedFiles != 2 {
+		t.Fatalf("expected 2 skipped unreadable files, got %d (warnings=%v)", res2.SkippedFiles, res2.Warnings)
+	}
+	// Note: device_info JSON contains identical content, so its chunk is deduped and ChunkCount stays identical.
+	if gotChunks := r.ChunkCount(); gotChunks != chunksBefore {
+		t.Fatalf("expected repo.ChunkCount() unchanged at %d after __DS_ERR__ skips, got %d", chunksBefore, gotChunks)
+	}
+
+	// 2. Verify abrupt EOF before header triggers io.ErrUnexpectedEOF / fatal disconnect.
+	m.streamHook = func(ctx context.Context, serial, remotePath string, call int) (io.ReadCloser, func() ([]byte, error), error, bool) {
+		return io.NopCloser(bytes.NewReader(nil)), func() ([]byte, error) {
+			return []byte("adb: device offline"), errors.New("exit status 1")
+		}, nil, true
+	}
+	_, _, err = client.OpenRemoteFile(ctx, "USB1", "/sdcard/Documents/tricky.txt")
+	if err == nil || !errors.Is(err, io.ErrUnexpectedEOF) || !isFatalADBDisconnectErr(err) {
+		t.Fatalf("expected fatal io.ErrUnexpectedEOF on abrupt EOF before header, got: %v", err)
+	}
+
+	// 3. Verify idleTimeoutReader aborts stalled streams promptly both before header and mid-body.
+	m.streamHook = func(ctx context.Context, serial, remotePath string, call int) (io.ReadCloser, func() ([]byte, error), error, bool) {
+		pr, pw := io.Pipe()
+		if call%2 == 0 {
+			// Mid-body hang: send header, then stall forever until closed.
+			go func() {
+				_, _ = pw.Write([]byte("__DS_OK__\npartial"))
+			}()
+		}
+		return pr, func() ([]byte, error) {
+			_ = pw.Close()
+			return nil, nil
+		}, nil, true
+	}
+
+	start := time.Now()
+	if _, _, err := client.OpenRemoteFileWithTimeout(ctx, "USB1", "/sdcard/Documents/tricky.txt", 40*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected DeadlineExceeded on header idle timeout, got: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("header idle timeout took too long: %s", elapsed)
+	}
+
+	rcMid, waitMid, err := client.OpenRemoteFileWithTimeout(ctx, "USB1", "/sdcard/Documents/tricky.txt", 40*time.Millisecond)
+	if err != nil {
+		t.Fatalf("unexpected error opening mid-body stall stream: %v", err)
+	}
+	startMid := time.Now()
+	_, readMidErr := io.ReadAll(rcMid)
+	_ = rcMid.Close()
+	_, _ = waitMid()
+	if !errors.Is(readMidErr, context.DeadlineExceeded) {
+		t.Fatalf("expected DeadlineExceeded on mid-body idle timeout, got: %v", readMidErr)
+	}
+	if elapsed := time.Since(startMid); elapsed > 500*time.Millisecond {
+		t.Fatalf("mid-body idle timeout took too long: %s", elapsed)
+	}
+}
+
+func TestScanRemoteFilesPruneCommand(t *testing.T) {
+	m := &mockRunner{
+		files: map[string]*virtualFile{
+			"/sdcard/DCIM/Camera/a.jpg": {data: []byte("jpg"), mtimeSec: 1700000100, mode: "660"},
+		},
+	}
+	client := NewClientWithRunner(m)
+
+	if _, _, err := client.ScanRemoteFiles(context.Background(), "SER1", "/sdcard", DefaultExcludes()); err != nil {
+		t.Fatalf("ScanRemoteFiles failed: %v", err)
+	}
+	want := `find '/sdcard/.' \( -name '.thumbnails' -o -path '/sdcard/./DCIM/.thumbnails' -o -name '*.tmp' -o -name '.[Cc]ache' -o -name '[Cc]ache' \) -prune -o -type f -print0 | xargs -0 -n 100 stat -c '%s %Y %a %n'`
+	if m.lastScanCmd != want {
+		t.Fatalf("unexpected prune command:\n got: %s\nwant: %s", m.lastScanCmd, want)
+	}
+
+	// Root "/" scanTarget should be "/." and slash-trimmed patterns should work cleanly.
+	if _, _, err := client.ScanRemoteFiles(context.Background(), "SER1", "/", []string{" /Android/data/ ", "  ", "///"}); err != nil {
+		t.Fatalf("ScanRemoteFiles root failed: %v", err)
+	}
+	wantRoot := `find '/.' \( -path '/./Android/data' \) -prune -o -type f -print0 | xargs -0 -n 100 stat -c '%s %Y %a %n'`
+	if m.lastScanCmd != wantRoot {
+		t.Fatalf("unexpected root prune command:\n got: %s\nwant: %s", m.lastScanCmd, wantRoot)
+	}
+
+	// Empty-only excludes should omit -prune group entirely.
+	if _, _, err := client.ScanRemoteFiles(context.Background(), "SER1", "/sdcard", []string{" ", "///"}); err != nil {
+		t.Fatalf("ScanRemoteFiles empty excludes failed: %v", err)
+	}
+	wantNoExcludes := `find '/sdcard/.' -type f -print0 | xargs -0 -n 100 stat -c '%s %Y %a %n'`
+	if m.lastScanCmd != wantNoExcludes {
+		t.Fatalf("unexpected no-exclude command:\n got: %s\nwant: %s", m.lastScanCmd, wantNoExcludes)
+	}
+}
+
+func TestWirelessBackupDefaultConcurrencyAndRetryRecovery(t *testing.T) {
+	ctx := context.Background()
+	repoDir := filepath.Join(t.TempDir(), "vault.shadowrepo")
+	r, err := repo.Init(repoDir, "pw", nil)
+	if err != nil {
+		t.Fatalf("repo.Init failed: %v", err)
+	}
+	defer r.Close()
+
+	var (
+		activeMu    sync.Mutex
+		activeCount int
+		maxActive   int
+	)
+	m := &mockRunner{
+		devicesOut: "List of devices attached\n192.168.1.50:37891\tdevice product:PGEM10 model:PGEM10\n",
+		propsOut: strings.Join([]string{
+			"OPPO", "PGEM10", "Find X6 Pro", "OPPO Find X6 Pro", "15", "35", "fp", "HW_WIFI_1", "HW_WIFI_1",
+		}, "\n"+propSeparator+"\n"),
+		files: map[string]*virtualFile{
+			"/sdcard/DCIM/1.jpg": {data: []byte("photo-1"), mtimeSec: 1700001000, mode: "660"},
+			"/sdcard/DCIM/2.jpg": {data: []byte("photo-2"), mtimeSec: 1700001001, mode: "660"},
+			"/sdcard/DCIM/3.jpg": {data: []byte("photo-3"), mtimeSec: 1700001002, mode: "660"},
+		},
+	}
+
+	probeFailOnce := true
+	m.probeHook = func(call int, serial string) error {
+		if probeFailOnce {
+			probeFailOnce = false
+			return errors.New("adb: device offline")
+		}
+		return nil
+	}
+	m.connectHook = func(addr string) (string, error) {
+		return "connected to " + addr, nil
+	}
+
+	failStreamCall := 2
+	m.streamHook = func(ctx context.Context, serial, remotePath string, call int) (io.ReadCloser, func() ([]byte, error), error, bool) {
+		activeMu.Lock()
+		activeCount++
+		if activeCount > maxActive {
+			maxActive = activeCount
+		}
+		activeMu.Unlock()
+
+		// Slight sleep so concurrent workers, if any existed, would overlap.
+		time.Sleep(15 * time.Millisecond)
+
+		dec := func() {
+			activeMu.Lock()
+			activeCount--
+			activeMu.Unlock()
+		}
+
+		if call == failStreamCall {
+			dec()
+			return io.NopCloser(bytes.NewReader(nil)), func() ([]byte, error) {
+				return []byte("broken pipe"), errors.New("exit status 1")
+			}, nil, true
+		}
+
+		m.mu.Lock()
+		vf := m.files[remotePath]
+		m.mu.Unlock()
+		payload := append([]byte("__DS_OK__\n"), vf.data...)
+		return io.NopCloser(bytes.NewReader(payload)), func() ([]byte, error) {
+			dec()
+			return nil, nil
+		}, nil, true
+	}
+
+	client := NewClientWithRunner(m)
+	res, err := BackupDevice(ctx, client, r, BackupOptions{
+		RemoteRoot:     "/sdcard",
+		RetryBaseDelay: 5 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("wireless BackupDevice recovery failed: %v", err)
+	}
+	if maxActive != 1 {
+		t.Fatalf("expected wireless default concurrency=1 (maxActive=1), got %d", maxActive)
+	}
+	if res.Snapshot.Incomplete || res.Snapshot.Stats.ChangedFiles != 3 {
+		t.Fatalf("expected complete snapshot with 3 files after transient disconnect recovery, got %+v", res.Snapshot)
+	}
+	if len(m.connectCalls) != 1 || m.connectCalls[0] != "192.168.1.50:37891" {
+		t.Fatalf("expected reconnect via adb connect 192.168.1.50:37891, got %v", m.connectCalls)
+	}
+
+	// Also verify mDNS wireless serial recovers via DiscoverMDNS + Connect.
+	m2 := &mockRunner{
+		devicesOut: "List of devices attached\nadb-HW_MDNS-xyz._adb-tls-connect._tcp\tdevice product:PGEM10 model:PGEM10\n",
+		propsOut: strings.Join([]string{
+			"OPPO", "PGEM10", "Find X6 Pro", "OPPO Find X6 Pro", "15", "35", "fp", "HW_MDNS", "HW_MDNS",
+		}, "\n"+propSeparator+"\n"),
+		mdnsOut: "List of discovered mdns services\nadb-HW_MDNS-xyz\t_adb-tls-connect._tcp.\t192.168.1.77:39999\n",
+		files: map[string]*virtualFile{
+			"/sdcard/DCIM/only.jpg": {data: []byte("mdns-photo"), mtimeSec: 1700002000, mode: "660"},
+		},
+	}
+	mdnsProbeFail := true
+	m2.probeHook = func(call int, serial string) error {
+		if mdnsProbeFail {
+			mdnsProbeFail = false
+			return errors.New("device not found")
+		}
+		return nil
+	}
+	m2.connectHook = func(addr string) (string, error) {
+		return "connected to " + addr, nil
+	}
+	m2.streamHook = func(ctx context.Context, serial, remotePath string, call int) (io.ReadCloser, func() ([]byte, error), error, bool) {
+		if call == 1 {
+			return io.NopCloser(bytes.NewReader(nil)), func() ([]byte, error) {
+				return []byte("transport error"), errors.New("exit status 1")
+			}, nil, true
+		}
+		return nil, nil, nil, false
+	}
+	client2 := NewClientWithRunner(m2)
+	resMDNS, err := BackupDevice(ctx, client2, r, BackupOptions{
+		RemoteRoot:     "/sdcard",
+		RetryBaseDelay: 5 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("mDNS wireless BackupDevice recovery failed: %v", err)
+	}
+	if resMDNS.Snapshot.Stats.ChangedFiles != 1 || len(m2.connectCalls) != 1 || m2.connectCalls[0] != "192.168.1.77:39999" {
+		t.Fatalf("unexpected mDNS reconnect behavior: snap=%+v connectCalls=%v", resMDNS.Snapshot, m2.connectCalls)
+	}
+}
+
+func TestLayeredBaselineADBAndProtocolV1WithModelMatching(t *testing.T) {
+	ctx := context.Background()
+	r, err := repo.Init(filepath.Join(t.TempDir(), "vault.shadowrepo"), "pw", nil)
+	if err != nil {
+		t.Fatalf("repo.Init failed: %v", err)
+	}
+	defer r.Close()
+
+	put := func(s string) repo.StreamResult {
+		res, putErr := r.PutStream(strings.NewReader(s))
+		if putErr != nil {
+			t.Fatalf("PutStream failed: %v", putErr)
+		}
+		return res
+	}
+
+	appState := put("app-state-bytes")
+	obbData := put("game-obb-bytes")
+	oldPhoto := put("photo-v1")
+	newerPhoto := put("photo-v2")
+	companionPhoto := put("companion-photo")
+	calBlob := put(`[{"title":"Meeting"}]`)
+	contactsBlob := put(`[{"name":"Ada"}]`)
+
+	// Older complete ADB snapshot (has Android/data, Android/obb, and calendar).
+	adbSnap := &repo.Snapshot{
+		ID:          "20261121T080000Z-adb11111",
+		DeviceID:    "X6SERIAL",
+		DeviceModel: "OPPO Find X6 Pro",
+		Source:      "adb",
+		CreatedAt:   time.Now().Add(-2 * time.Hour).UTC(),
+		Files: []repo.FileEntry{
+			{Path: "Android/data/com.app/state.bin", Size: appState.TotalBytes, MtimeNs: 1700000100 * int64(time.Second), Mode: "660", Chunks: appState.Chunks, ContentHash: appState.ContentHash},
+			{Path: "Android/obb/com.game/main.obb", Size: obbData.TotalBytes, MtimeNs: 1700000101 * int64(time.Second), Mode: "660", Chunks: obbData.Chunks, ContentHash: obbData.ContentHash},
+			{Path: "DCIM/Camera/shared.jpg", Size: oldPhoto.TotalBytes, MtimeNs: 1700000102 * int64(time.Second), Mode: "660", Chunks: oldPhoto.Chunks, ContentHash: oldPhoto.ContentHash},
+		},
+		Structured: map[string]repo.BlobRef{
+			"calendar": {Name: "calendar", Size: calBlob.TotalBytes, Chunks: calBlob.Chunks, ContentHash: calBlob.ContentHash, UpdatedAt: time.Now().UTC()},
+		},
+	}
+	if err := r.WriteSnapshot(adbSnap); err != nil {
+		t.Fatalf("WriteSnapshot adbSnap failed: %v", err)
+	}
+
+	// Newer complete protocol-v1 snapshot (matches via devInfo.Model "PGEM10" against "OPPO PGEM10",
+	// even though displayModel is ColorOS marketing name "OPPO Find X6 Pro").
+	protoSnap := &repo.Snapshot{
+		ID:          "20261121T090000Z-prv22222",
+		DeviceID:    "oppo-pgem10",
+		DeviceModel: "OPPO PGEM10",
+		Source:      "protocol-v1",
+		CreatedAt:   time.Now().Add(-1 * time.Hour).UTC(),
+		Files: []repo.FileEntry{
+			{Path: "DCIM/Camera/shared.jpg", Size: newerPhoto.TotalBytes, MtimeNs: 1700000200456000000, Mode: "660", Chunks: newerPhoto.Chunks, ContentHash: newerPhoto.ContentHash},
+			{Path: "DCIM/Camera/companion.jpg", Size: companionPhoto.TotalBytes, MtimeNs: 1700000201789000000, Mode: "660", Chunks: companionPhoto.Chunks, ContentHash: companionPhoto.ContentHash},
+		},
+		Structured: map[string]repo.BlobRef{
+			"contacts": {Name: "contacts", Size: contactsBlob.TotalBytes, Chunks: contactsBlob.Chunks, ContentHash: contactsBlob.ContentHash, UpdatedAt: time.Now().UTC()},
+		},
+	}
+	if err := r.WriteSnapshot(protoSnap); err != nil {
+		t.Fatalf("WriteSnapshot protoSnap failed: %v", err)
+	}
+
+	m := &mockRunner{
+		devicesOut: "List of devices attached\n192.168.1.90:40123\tdevice product:PGEM10 model:PGEM10\n",
+		propsOut: strings.Join([]string{
+			"OPPO", "PGEM10", "Find X6 Pro", "OPPO Find X6 Pro", "15", "35", "fp", "X6SERIAL", "X6SERIAL",
+		}, "\n"+propSeparator+"\n"),
+		files: map[string]*virtualFile{
+			"/sdcard/Android/data/com.app/state.bin": {data: []byte("app-state-bytes"), mtimeSec: 1700000100, mode: "660"},
+			"/sdcard/Android/obb/com.game/main.obb":  {data: []byte("game-obb-bytes"), mtimeSec: 1700000101, mode: "660"},
+			"/sdcard/DCIM/Camera/shared.jpg":         {data: []byte("photo-v2"), mtimeSec: 1700000200, mode: "660"},
+			"/sdcard/DCIM/Camera/companion.jpg":      {data: []byte("companion-photo"), mtimeSec: 1700000201, mode: "660"},
+			"/sdcard/Documents/new_adb.txt":          {data: []byte("brand-new"), mtimeSec: 1700000300, mode: "644"},
+		},
+	}
+	client := NewClientWithRunner(m)
+
+	// Intentionally omit AltDeviceIDs so model matching ("OPPO PGEM10" vs devInfo.Model "PGEM10") must match protoSnap.
+	res, err := BackupDevice(ctx, client, r, BackupOptions{
+		RemoteRoot: "/sdcard",
+	})
+	if err != nil {
+		t.Fatalf("BackupDevice failed: %v", err)
+	}
+	if m.streamCount != 1 {
+		t.Fatalf("expected only 1 new file streamed (4 reused across layered adb + protocol-v1), got %d streams", m.streamCount)
+	}
+	if res.Snapshot.ParentID != protoSnap.ID {
+		t.Fatalf("expected ParentID=%s, got %s", protoSnap.ID, res.Snapshot.ParentID)
+	}
+	if res.Snapshot.Stats.UnchangedFiles != 4 || res.Snapshot.Stats.ChangedFiles != 1 {
+		t.Fatalf("unexpected stats: %+v", res.Snapshot.Stats)
+	}
+	if _, ok := res.Snapshot.Structured["calendar"]; !ok {
+		t.Fatalf("expected calendar inherited from baseADB")
+	}
+	if _, ok := res.Snapshot.Structured["contacts"]; !ok {
+		t.Fatalf("expected contacts inherited from baseComplete protocol-v1")
+	}
+}
+
+func TestWirelessHostPortGetDeviceInfoRetryAndFailCleanly(t *testing.T) {
+	ctx := context.Background()
+	r, err := repo.Init(filepath.Join(t.TempDir(), "vault.shadowrepo"), "pw", nil)
+	if err != nil {
+		t.Fatalf("repo.Init failed: %v", err)
+	}
+	defer r.Close()
+
+	validProps := []byte(strings.Join([]string{
+		"OPPO", "PGEM10", "Find X6 Pro", "OPPO Find X6 Pro", "15", "35", "fp", "X6_HW_SERIAL", "X6_HW_SERIAL",
+	}, "\n"+propSeparator+"\n"))
+
+	// 1. Fails first 2 GetDeviceInfo attempts, succeeds on 3rd -> uses HardwareSerial X6_HW_SERIAL.
+	m := &mockRunner{
+		devicesOut: "List of devices attached\n192.168.1.88:41234\tdevice product:PGEM10 model:PGEM10\n",
+		files: map[string]*virtualFile{
+			"/sdcard/Documents/a.txt": {data: []byte("hello"), mtimeSec: 1700000100, mode: "644"},
+		},
+		propsHook: func(call int) ([]byte, []byte, error) {
+			if call <= 2 {
+				return nil, []byte("device offline"), errors.New("exit status 1")
+			}
+			return validProps, nil, nil
+		},
+	}
+	client := NewClientWithRunner(m)
+	res, err := BackupDevice(ctx, client, r, BackupOptions{
+		RemoteRoot:     "/sdcard",
+		RetryBaseDelay: 5 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("expected GetDeviceInfo retry to succeed, got: %v", err)
+	}
+	if m.propsCalls != 3 || res.Snapshot.DeviceID != "X6_HW_SERIAL" {
+		t.Fatalf("expected 3 propsCalls and DeviceID=X6_HW_SERIAL, got calls=%d deviceID=%s", m.propsCalls, res.Snapshot.DeviceID)
+	}
+
+	// 2. Always fails GetDeviceInfo on host:port with empty opts.DeviceID -> returns error and creates no snapshot.
+	mFail := &mockRunner{
+		devicesOut: "List of devices attached\n192.168.1.88:41234\tdevice product:PGEM10 model:PGEM10\n",
+		files: map[string]*virtualFile{
+			"/sdcard/Documents/a.txt": {data: []byte("hello"), mtimeSec: 1700000100, mode: "644"},
+		},
+		propsHook: func(call int) ([]byte, []byte, error) {
+			return nil, []byte("closed"), errors.New("exit status 1")
+		},
+	}
+	snapsBefore, _ := r.ListSnapshots()
+	if _, err := BackupDevice(ctx, NewClientWithRunner(mFail), r, BackupOptions{
+		RemoteRoot:     "/sdcard",
+		RetryBaseDelay: 5 * time.Millisecond,
+	}); err == nil {
+		t.Fatal("expected error when GetDeviceInfo persistently fails on host:port wireless serial without DeviceID")
+	}
+	if mFail.propsCalls != 3 {
+		t.Fatalf("expected 1 initial + 2 retries = 3 GetDeviceInfo calls, got %d", mFail.propsCalls)
+	}
+	snapsAfter, _ := r.ListSnapshots()
+	if len(snapsAfter) != len(snapsBefore) {
+		t.Fatalf("expected no orphaned IP:port snapshot written on GetDeviceInfo failure")
+	}
+}
+
+func TestOpenRemoteFileRawMkshPermissionDeniedSkippedCleanly(t *testing.T) {
+	ctx := context.Background()
+	r, err := repo.Init(filepath.Join(t.TempDir(), "vault.shadowrepo"), "pw", nil)
+	if err != nil {
+		t.Fatalf("repo.Init failed: %v", err)
+	}
+	defer r.Close()
+
+	m := &mockRunner{
+		devicesOut: "List of devices attached\nUSB1\tdevice product:P model:M\n",
+		propsOut: strings.Join([]string{
+			"OPPO", "PGEM10", "Find X6 Pro", "OPPO Find X6 Pro", "15", "35", "fp", "HW_MKSH", "HW_MKSH",
+		}, "\n"+propSeparator+"\n"),
+		files: map[string]*virtualFile{
+			"/sdcard/Android/data/com.alltrails.alltrails/files/tiles/tiles.db-shm": {
+				data:     []byte("ignored"),
+				mtimeSec: 1700000100,
+				mode:     "600",
+			},
+			"/sdcard/DCIM/good.jpg": {
+				data:     []byte("good-bytes"),
+				mtimeSec: 1700000101,
+				mode:     "660",
+			},
+		},
+		streamHook: func(ctx context.Context, serial, remotePath string, call int) (io.ReadCloser, func() ([]byte, error), error, bool) {
+			if strings.HasSuffix(remotePath, "tiles.db-shm") {
+				// Simulate raw mksh failure emitted without __DS_ERR__: prefix.
+				rawErr := fmt.Sprintf("_: can't open %s: Permission denied\n", remotePath)
+				return io.NopCloser(strings.NewReader(rawErr)), func() ([]byte, error) {
+					return nil, errors.New("exit status 1")
+				}, nil, true
+			}
+			return nil, nil, nil, false
+		},
+	}
+
+	client := NewClientWithRunner(m)
+	_, _, openErr := client.OpenRemoteFile(ctx, "USB1", "/sdcard/Android/data/com.alltrails.alltrails/files/tiles/tiles.db-shm")
+	if openErr == nil {
+		t.Fatal("expected error for raw mksh Permission denied")
+	}
+	if errors.Is(openErr, io.ErrUnexpectedEOF) {
+		t.Fatalf("raw mksh Permission denied must not wrap io.ErrUnexpectedEOF: %v", openErr)
+	}
+	if isFatalADBDisconnectErr(openErr) {
+		t.Fatalf("raw mksh Permission denied must not be treated as fatal ADB disconnect: %v", openErr)
+	}
+
+	res, err := BackupDevice(ctx, client, r, BackupOptions{
+		RemoteRoot: "/sdcard",
+		SkipErrors: true,
+	})
+	if err != nil {
+		t.Fatalf("BackupDevice with SkipErrors=true should skip raw mksh Permission denied, got: %v", err)
+	}
+	if res.Snapshot.Incomplete || res.SkippedFiles != 1 || len(res.Snapshot.Files) != 1 || res.Snapshot.Files[0].Path != "DCIM/good.jpg" {
+		t.Fatalf("unexpected backup result: res=%+v snap=%+v", res, res.Snapshot)
 	}
 }
