@@ -222,6 +222,7 @@
   "structured.smsFilterAll": "전체 ({count})",
   "structured.smsFilterInbox": "수신 ({count})",
   "structured.smsFilterSent": "발신 ({count})",
+  "structured.smsSandboxNote": "Android 표준 SMS 데이터베이스의 일반 문자만 포함됩니다. 5G 메시지(RCS) 및 일부 제조사가 보호하는 인증번호(OTP) 문자는 OS 샌드박스로 격리되어 시스템 기본 백업으로만 저장할 수 있습니다.",
   "structured.callsSearchPlaceholder": "이름 또는 번호로 통화 기록 검색…",
   "structured.calendarSearchPlaceholder": "제목 또는 위치로 일정 검색…",
   "structured.recordsCount": "{shown} / {total}건",

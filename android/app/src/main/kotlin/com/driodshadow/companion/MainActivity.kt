@@ -1422,6 +1422,13 @@ private fun CategoryRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (cat.kind == DatasetKind.SMS) {
+                    Text(
+                        text = stringResource(R.string.cat_sms_sandbox_note),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    )
+                }
                 if (cat.granted) {
                     Text(
                         text = stringResource(R.string.record_count, cat.count),

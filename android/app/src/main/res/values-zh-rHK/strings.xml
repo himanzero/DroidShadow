@@ -24,6 +24,7 @@
     <string name="cat_contacts_desc">姓名、電話號碼、電子郵件、公司職稱</string>
     <string name="cat_sms">短訊內容</string>
     <string name="cat_sms_desc">收件箱、已傳送短訊、對話與時間戳</string>
+    <string name="cat_sms_sandbox_note">僅含標準短訊；5G 訊息（RCS）及部分廠商保護的驗證碼受系統沙盒限制無法讀取。</string>
     <string name="cat_call_logs">通話紀錄</string>
     <string name="cat_call_logs_desc">來電、去電、未接來電與通話時長</string>
     <string name="cat_calendar">日曆行程</string>

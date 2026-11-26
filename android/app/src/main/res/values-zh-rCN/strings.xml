@@ -24,6 +24,7 @@
     <string name="cat_contacts_desc">姓名、电话号码、邮箱、公司与备注</string>
     <string name="cat_sms">短信记录</string>
     <string name="cat_sms_desc">收发短信正文、号码、会话与时间戳</string>
+    <string name="cat_sms_sandbox_note">仅含标准短信；5G 消息（RCS）及部分厂商保护的验证码受系统沙盒限制无法读取。</string>
     <string name="cat_call_logs">通话记录</string>
     <string name="cat_call_logs_desc">来电、去电、未接与通话时长</string>
     <string name="cat_calendar">日历日程</string>

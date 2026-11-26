@@ -24,6 +24,7 @@
     <string name="cat_contacts_desc">Names, phone numbers, emails, orgs</string>
     <string name="cat_sms">SMS Messages</string>
     <string name="cat_sms_desc">Inbox, sent messages, threads, timestamps</string>
+    <string name="cat_sms_sandbox_note">Standard SMS only. 5G Messages (RCS) and some OEM-protected OTP codes are isolated by Android.</string>
     <string name="cat_call_logs">Call Logs</string>
     <string name="cat_call_logs_desc">Incoming, outgoing, missed calls &amp; duration</string>
     <string name="cat_calendar">Calendar Events</string>

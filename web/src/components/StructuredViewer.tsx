@@ -921,6 +921,19 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
             </div>
           </div>
           <div
+            className="alert-banner"
+            style={{
+              marginBottom: 10,
+              padding: '8px 12px',
+              background: 'var(--surface-elevated)',
+              color: 'var(--fg-muted)',
+              fontSize: 12,
+              lineHeight: 1.5,
+            }}
+          >
+            <span>{t('structured.smsSandboxNote')}</span>
+          </div>
+          <div
             className="kv-list"
             style={{ maxHeight: '60vh', overflowY: 'auto', paddingRight: 4 }}
             onScroll={handleListScroll(filteredSms.length)}

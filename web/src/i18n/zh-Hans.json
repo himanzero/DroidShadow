@@ -222,6 +222,7 @@
   "structured.smsFilterAll": "全部 ({count})",
   "structured.smsFilterInbox": "已接收 ({count})",
   "structured.smsFilterSent": "已发送 ({count})",
+  "structured.smsSandboxNote": "仅包含 Android 标准短信数据库中的传统短信。5G 消息（RCS）及部分厂商受保护的验证码短信受系统沙盒隔离，仅系统自带备份可读取。",
   "structured.callsSearchPlaceholder": "按姓名或号码搜索通话记录…",
   "structured.calendarSearchPlaceholder": "按标题或地点搜索日程…",
   "structured.recordsCount": "显示 {shown} / {total} 条记录",

@@ -24,6 +24,7 @@
     <string name="cat_contacts_desc">이름, 전화번호, 이메일, 소속</string>
     <string name="cat_sms">SMS 문자</string>
     <string name="cat_sms_desc">받은 편지함, 보낸 문자, 대화 및 시간</string>
+    <string name="cat_sms_sandbox_note">표준 SMS만 포함됩니다. 5G 메시지(RCS) 및 일부 보호된 인증번호는 OS 제한으로 읽을 수 없습니다.</string>
     <string name="cat_call_logs">통화 기록</string>
     <string name="cat_call_logs_desc">수신, 발신, 부재중 통화 및 시간</string>
     <string name="cat_calendar">캘린더 일정</string>

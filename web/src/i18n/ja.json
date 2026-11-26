@@ -222,6 +222,7 @@
   "structured.smsFilterAll": "すべて ({count})",
   "structured.smsFilterInbox": "受信 ({count})",
   "structured.smsFilterSent": "送信済み ({count})",
+  "structured.smsSandboxNote": "Android 標準の SMS データベース内のメッセージのみが対象です。5G メッセージ（RCS）や一部メーカーの保護された認証コード（OTP）は OS により隔離されており、システム標準バックアップでのみ保存できます。",
   "structured.callsSearchPlaceholder": "名前または番号で通話履歴を検索…",
   "structured.calendarSearchPlaceholder": "タイトルまたは場所で予定を検索…",
   "structured.recordsCount": "{shown} / {total} 件",

@@ -24,6 +24,7 @@
     <string name="cat_contacts_desc">Nombres, teléfonos, correos, empresas</string>
     <string name="cat_sms">Mensajes SMS</string>
     <string name="cat_sms_desc">Recibidos, enviados, hilos y fechas</string>
+    <string name="cat_sms_sandbox_note">Solo SMS estándar. Los mensajes 5G (RCS) y algunos códigos OTP protegidos están aislados por el sistema.</string>
     <string name="cat_call_logs">Registro de llamadas</string>
     <string name="cat_call_logs_desc">Entrantes, salientes, perdidas y duración</string>
     <string name="cat_calendar">Calendario</string>

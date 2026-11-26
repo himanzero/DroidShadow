@@ -222,6 +222,7 @@
   "structured.smsFilterAll": "全部 ({count})",
   "structured.smsFilterInbox": "已接收 ({count})",
   "structured.smsFilterSent": "已傳送 ({count})",
+  "structured.smsSandboxNote": "僅包含 Android 標準簡訊資料庫中的傳統簡訊。5G 訊息（RCS）及部分廠商受保護的驗證碼簡訊受系統沙盒隔離，僅系統內建備份可讀取。",
   "structured.callsSearchPlaceholder": "依姓名或號碼搜尋通話紀錄…",
   "structured.calendarSearchPlaceholder": "依標題或地點搜尋活動…",
   "structured.recordsCount": "{shown} / {total} 筆紀錄",

@@ -24,6 +24,7 @@
     <string name="cat_contacts_desc">氏名、電話番号、メール、会社</string>
     <string name="cat_sms">SMS メッセージ</string>
     <string name="cat_sms_desc">受信・送信メッセージ、スレッド、日時</string>
+    <string name="cat_sms_sandbox_note">標準 SMS のみ対象。5G メッセージ（RCS）や一部保護済み認証コードは OS 制限により読み取れません。</string>
     <string name="cat_call_logs">通話履歴</string>
     <string name="cat_call_logs_desc">着信、発信、不在着信、通話時間</string>
     <string name="cat_calendar">カレンダー</string>

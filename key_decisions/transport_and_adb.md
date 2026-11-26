@@ -28,3 +28,16 @@
   - Query `pm list packages -i --show-versioncode` (with `-3` by default, or all packages when `--all-apps` is set), automatically falling back to `pm list packages -i` if the option is rejected.
   - Store `device_info` and `installed_apps` as deduplicated, encrypted JSON structured blobs (`Snapshot.Structured`) retrievable via `driodshadow export-structured`.
 - **Consequences**: Clean, human-readable JSON inventory stored inside the exact same encrypted snapshot timeline as `/sdcard` files.
+
+## Decision 4: Framed `exec-out` Streaming, Wireless ADB Resilience, Layered Baselines, and Clean SSE Shutdown
+- **Status**: Accepted (supersedes raw `adb exec-out cat` in Decision 1)
+- **Context**: Raw `adb exec-out cat` mixes stderr text into stdout on per-file open failures (e.g., `Android/data` WAL/SHM permission denials), risking corrupt chunks or false fatal disconnect aborts. Over Wi-Fi ADB, 4 concurrent streams saturate OEM wireless stacks and cause half-open socket hangs; meanwhile, `protocol-v1` wireless snapshots could shadow earlier `adb` baselines for `Android/data`/`Android/obb`, and open SSE streams stalled `http.Server.Shutdown` for 10 seconds.
+- **Decision Outcome**:
+  - Wrap `OpenRemoteFile` in a subshell-guarded `sh -c` header check (`( : <"$1" ) 2>&1`) emitting `__DS_OK__\n` or `__DS_ERR__:<msg>\n` before `cat`, paired with `idleTimeoutReader` (`30s` wireless / `60s` USB) and device-side `find ... -prune` exclude compilation.
+  - Default wireless ADB backups to `Concurrency=1`, `MaxRetries=3`, and exponential backoff (`2s`) with `ProbeDevice`/`Connect`/`DiscoverMDNS` reconnect recovery.
+  - Layer `resolveBaseline` (`adb` base -> newer `protocol-v1` -> `incomplete`) and match both `displayModel` and raw `ro.product.model`.
+  - Expose idempotent `Server.CloseSSE()` and call it before `tlsSrv.Shutdown` / `httpSrv.Shutdown`.
+- **Alternatives Considered & Why Rejected**:
+  - *Keep raw `adb exec-out cat` and inspect exit status after `PutStream`*: Leaves orphan error-text chunks in the pack repository and cannot distinguish 0-byte files from open failures.
+  - *Keep `Concurrency=4` on Wi-Fi ADB*: Frequently stalls ColorOS/Android wireless ADB daemons mid-transfer.
+- **Consequences**: Zero corrupt error chunks, prompt recovery from half-open wireless sockets, preserved `Android/data` baselines across transport switches, and instant server shutdown.

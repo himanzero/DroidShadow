@@ -222,6 +222,7 @@
   "structured.smsFilterAll": "Tous ({count})",
   "structured.smsFilterInbox": "Reçus ({count})",
   "structured.smsFilterSent": "Envoyés ({count})",
+  "structured.smsSandboxNote": "Seuls les SMS standard de la base de données Android sont inclus. Les messages 5G (RCS) et certains codes de vérification (OTP) protégés par le fabricant sont isolés par le système et ne peuvent être sauvegardés que via la sauvegarde système intégrée.",
   "structured.callsSearchPlaceholder": "Rechercher dans le journal d’appels…",
   "structured.calendarSearchPlaceholder": "Rechercher un événement par titre ou lieu…",
   "structured.recordsCount": "{shown} / {total} entrées",
