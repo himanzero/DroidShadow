@@ -184,6 +184,7 @@
   "files.colModified": "Modified",
   "files.colChunks": "Chunks",
   "files.colActions": "Actions",
+  "files.sortBy": "Sort by {column}",
   "files.preview": "Preview",
   "files.download": "Download",
   "files.folderCount": "{count} items",

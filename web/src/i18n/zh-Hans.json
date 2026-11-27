@@ -184,6 +184,7 @@
   "files.colModified": "修改时间",
   "files.colChunks": "分块",
   "files.colActions": "操作",
+  "files.sortBy": "按{column}排序",
   "files.preview": "预览",
   "files.download": "下载",
   "files.folderCount": "{count} 项",

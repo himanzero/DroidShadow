@@ -178,3 +178,30 @@ export const GridIcon: React.FC<IconProps> = ({ size = 15, className }) => (
     <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" />
   </svg>
 );
+
+export const SortIcon: React.FC<{ direction: 'asc' | 'desc' | null; size?: number; className?: string }> = ({
+  direction,
+  size = 12,
+  className,
+}) => {
+  if (direction === 'asc') {
+    return (
+      <svg {...baseProps(size, className)}>
+        <path d="M7 14l5-5 5 5" />
+      </svg>
+    );
+  }
+  if (direction === 'desc') {
+    return (
+      <svg {...baseProps(size, className)}>
+        <path d="M7 10l5 5 5-5" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...baseProps(size, className)} style={{ opacity: 0.45 }}>
+      <path d="M8 9l4-4 4 4" />
+      <path d="M8 15l4 4 4-4" />
+    </svg>
+  );
+};

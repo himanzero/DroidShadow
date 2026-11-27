@@ -42,6 +42,12 @@ This skill defines the mandatory engineering practices, localization standards, 
 
 ---
 
+## 3.5 Spec Docs Synchronization (`docs/`, `README.md`) — MANDATORY PRE-COMMIT GATE
+- **Mandatory Check Before Finishing**: Before reporting task completion or proposing a commit, search `docs/` (`docs/ARCHITECTURE.md`, `docs/PROTOCOL.md`), `README.md`, and `key_decisions/` for references to any modified module, component, endpoint, CLI flag, or user-facing capability.
+- **Sync All Affected Docs**: Update every matching specification (including UI/component capability lists in `docs/ARCHITECTURE.md` and top-level summaries in `README.md` when user-visible capabilities change) in **English only** before concluding the task.
+
+---
+
 ## 4. Key Decisions Summary (`key_decisions/`)
 - Maintain module-by-module Architecture Decision Records (ADRs) in `key_decisions/`:
   - `key_decisions/storage_and_fastcdc.md`: FastCDC parameters, BLAKE3 hashing, Zstd compression, AES-256-GCM encryption, and pack layout.
@@ -62,7 +68,7 @@ This skill defines the mandatory engineering practices, localization standards, 
 - **Zero Auto-Commit Policy**: Never run `git commit` automatically under any circumstance.
 - **Pre-Commit Checklist**:
   - Confirm `dev_logs/` has been updated for the current work (Section 3).
-  - Confirm `docs/` / `README.md` are synced if architecture, CLI, or API contracts changed.
+  - Confirm `docs/ARCHITECTURE.md`, `docs/PROTOCOL.md`, `README.md`, and `key_decisions/` have been searched and synced for all modified modules/components/behaviors (Section 3.5).
   - Confirm `git status` shows zero temporary or scratch file residue (Section 5).
 - **Three-Step Approval Protocol**:
   1. **Ask for Decision**: Summarize changes and ask the user if they want to commit.

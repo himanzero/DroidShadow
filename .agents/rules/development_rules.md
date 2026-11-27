@@ -14,11 +14,14 @@ These rules must be followed for all development tasks in this repository:
 4. **Key Decisions (`key_decisions/`)**:
    - Maintain module-by-module architectural decisions and trade-offs under `key_decisions/<module>.md`.
 
-5. **Temporary File Hygiene**:
+5. **Spec Docs Synchronization (`docs/`, `README.md`)**:
+   - Before finishing any feature, UI enhancement, CLI/API change, or behavioral fix, search and update all affected spec docs (`docs/ARCHITECTURE.md`, `docs/PROTOCOL.md`, `README.md`, and `key_decisions/`). Never skip `docs/ARCHITECTURE.md` for UI/component changes.
+
+6. **Temporary File Hygiene**:
    - Delete scratch files, temporary test repositories, and unreferenced artifacts before finishing a task; verify with `git status`.
 
-6. **Strict Git Commit Workflow (NEVER Auto-Commit)**:
+7. **Strict Git Commit Workflow (NEVER Auto-Commit)**:
    - Never run `git commit` automatically. Ask the user, propose an English Conventional Commit message, and commit only after confirmation.
 
-7. **Dopamine Micro-Interactions & Tactile Feedback**:
+8. **Dopamine Micro-Interactions & Tactile Feedback**:
    - Both `web/` and `android/` UIs should follow "Quiet Luxury" dopamine micro-interaction standards: semantic haptic channels on Android (`tap`, `snap`, `toggle`, `success`), spring squash-and-rebound physics, liquid ripple status indicators, staggered Bento card reveals (`25–30ms`), interruptible transitions, and `prefers-reduced-motion` / system animator-scale compliance.

@@ -28,6 +28,7 @@ import {
   FileVideoIcon,
   FolderIcon,
   SearchIcon,
+  SortIcon,
 } from './Icons';
 import { RestoreModal } from './RestoreModal';
 
@@ -41,6 +42,8 @@ interface FileExplorerProps {
 }
 
 type FilterMode = 'all' | 'media' | 'docs';
+type SortKey = 'name' | 'size' | 'modified' | 'chunks';
+type SortDir = 'asc' | 'desc';
 
 interface FolderItem {
   name: string;
@@ -49,6 +52,34 @@ interface FolderItem {
 }
 
 const MAX_INLINE_TEXT_BYTES = 1024 * 1024;
+
+function compareNames(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+function compareFileEntries(
+  a: FileEntry,
+  b: FileEntry,
+  sortKey: SortKey,
+  sortDir: SortDir,
+  isFlatFilter: boolean,
+): number {
+  const dir = sortDir === 'asc' ? 1 : -1;
+  const nameA = isFlatFilter ? a.path : a.path.split('/').pop() || a.path;
+  const nameB = isFlatFilter ? b.path : b.path.split('/').pop() || b.path;
+  const tieBreak = () => compareNames(nameA, nameB) || a.path.localeCompare(b.path);
+
+  switch (sortKey) {
+    case 'name':
+      return tieBreak() * dir;
+    case 'size':
+      return (a.size - b.size) * dir || tieBreak();
+    case 'modified':
+      return (a.mtime_ns - b.mtime_ns) * dir || tieBreak();
+    case 'chunks':
+      return ((a.chunks?.length ?? 0) - (b.chunks?.length ?? 0)) * dir || tieBreak();
+  }
+}
 
 function renderFileIcon(kind: FileKind) {
   switch (kind) {
@@ -75,6 +106,8 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   const [currentDir, setCurrentDir] = useState('');
   const [search, setSearch] = useState('');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
+  const [sortKey, setSortKey] = useState<SortKey>('modified');
+  const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [visibleLimit, setVisibleLimit] = useState(200);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
   const [restoreModalOpen, setRestoreModalOpen] = useState(false);
@@ -101,10 +134,22 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
     setPreviewEntry(null);
   }, [snapshot?.id]);
 
-  // Reset lazy-render window when directory, snapshot, search, or filter changes.
+  // Reset lazy-render window when directory, snapshot, search, filter, or sort changes.
   useEffect(() => {
     setVisibleLimit(200);
-  }, [snapshot?.id, currentDir, search, filterMode]);
+  }, [snapshot?.id, currentDir, search, filterMode, sortKey, sortDir]);
+
+  const handleSort = useCallback(
+    (key: SortKey) => {
+      if (sortKey === key) {
+        setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+      } else {
+        setSortKey(key);
+        setSortDir(key === 'name' ? 'asc' : 'desc');
+      }
+    },
+    [sortKey],
+  );
 
   // Control native top-layer <dialog> and load decrypted inline content.
   useEffect(() => {
@@ -235,19 +280,21 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
     const allFiles = snapshot?.files ?? [];
     if (isFlatFilter) {
       const q = search.trim().toLowerCase();
-      const filtered = allFiles.filter((f) => {
-        if (q && !f.path.toLowerCase().includes(q)) {
-          return false;
-        }
-        const kind = classifyFileKind(f.path);
-        if (filterMode === 'media') {
-          return kind === 'image' || kind === 'video' || kind === 'audio';
-        }
-        if (filterMode === 'docs') {
-          return kind === 'text' || kind === 'pdf';
-        }
-        return true;
-      });
+      const filtered = allFiles
+        .filter((f) => {
+          if (q && !f.path.toLowerCase().includes(q)) {
+            return false;
+          }
+          const kind = classifyFileKind(f.path);
+          if (filterMode === 'media') {
+            return kind === 'image' || kind === 'video' || kind === 'audio';
+          }
+          if (filterMode === 'docs') {
+            return kind === 'text' || kind === 'pdf';
+          }
+          return true;
+        })
+        .sort((a, b) => compareFileEntries(a, b, sortKey, sortDir, true));
       return { folders: [] as FolderItem[], files: filtered };
     }
 
@@ -269,16 +316,27 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
       }
     }
 
+    const dir = sortDir === 'asc' ? 1 : -1;
     const folderList: FolderItem[] = Array.from(folderCounts.entries())
-      .sort(([a], [b]) => a.localeCompare(b))
       .map(([name, count]) => ({
         name,
         fullPath: prefix + name,
         count,
-      }));
+      }))
+      .sort((a, b) => {
+        if (sortKey === 'name') {
+          return compareNames(a.name, b.name) * dir;
+        }
+        if (sortKey === 'size') {
+          return (a.count - b.count) * dir || compareNames(a.name, b.name);
+        }
+        return compareNames(a.name, b.name);
+      });
+
+    directFiles.sort((a, b) => compareFileEntries(a, b, sortKey, sortDir, false));
 
     return { folders: folderList, files: directFiles };
-  }, [snapshot, currentDir, isFlatFilter, search, filterMode]);
+  }, [snapshot, currentDir, isFlatFilter, search, filterMode, sortKey, sortDir]);
 
   const visibleKeys = useMemo(
     () => [...folders.map((f) => f.fullPath), ...files.map((f) => f.path)],
@@ -535,10 +593,35 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
                     aria-label={t('files.selectAll')}
                   />
                 </th>
-                <th>{t('files.colName')}</th>
-                <th>{t('files.colSize')}</th>
-                <th>{t('files.colModified')}</th>
-                <th>{t('files.colChunks')}</th>
+                {(
+                  [
+                    ['name', t('files.colName')],
+                    ['size', t('files.colSize')],
+                    ['modified', t('files.colModified')],
+                    ['chunks', t('files.colChunks')],
+                  ] as ReadonlyArray<[SortKey, string]>
+                ).map(([key, label]) => {
+                  const active = sortKey === key;
+                  return (
+                    <th
+                      key={key}
+                      aria-sort={
+                        active ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'
+                      }
+                    >
+                      <button
+                        type="button"
+                        className="file-sort-btn"
+                        data-active={active}
+                        aria-label={t('files.sortBy', { column: label })}
+                        onClick={() => handleSort(key)}
+                      >
+                        <span>{label}</span>
+                        <SortIcon direction={active ? sortDir : null} />
+                      </button>
+                    </th>
+                  );
+                })}
                 <th style={{ textAlign: 'right' }}>{t('files.colActions')}</th>
               </tr>
             </thead>
