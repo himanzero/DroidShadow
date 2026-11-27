@@ -228,7 +228,9 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 	mux.HandleFunc("POST /api/v1/restore/cancel", s.handleRestoreCancel)
 	mux.HandleFunc("GET /api/v1/snapshots/{id}/file", s.handleSnapshotFileGet)
 	mux.HandleFunc("GET /api/v1/snapshots/{id}/structured/{kind}", s.handleSnapshotStructuredGet)
+	mux.HandleFunc("GET /api/v1/snapshots/{id}/homescreen/{index}", s.handleSnapshotHomescreenGet)
 	mux.HandleFunc("GET /api/v1/adb/devices", s.handleADBDevices)
+	mux.HandleFunc("GET /api/v1/adb/screen-state", s.handleADBScreenState)
 	mux.HandleFunc("GET /api/v1/adb/mdns", s.handleADBMDNS)
 	mux.HandleFunc("POST /api/v1/adb/pair", s.handleADBPair)
 	mux.HandleFunc("POST /api/v1/adb/connect", s.handleADBConnect)
@@ -1226,6 +1228,46 @@ func (s *Server) handleSnapshotStructuredGet(w http.ResponseWriter, r *http.Requ
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Length", strconv.FormatInt(ref.Size, 10))
 	_ = active.ReadChunksTo(ref.Chunks, ref.ContentHash, w)
+}
+
+func (s *Server) handleSnapshotHomescreenGet(w http.ResponseWriter, r *http.Request) {
+	active := s.requireRepo(w)
+	if active == nil {
+		return
+	}
+
+	idx, err := strconv.Atoi(strings.TrimSpace(r.PathValue("index")))
+	if err != nil || idx < 0 {
+		writeError(w, http.StatusBadRequest, "invalid homescreen page index")
+		return
+	}
+
+	snap, err := active.GetSnapshot(r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, repo.ErrSnapshotNotFound) {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var found *repo.HomescreenPage
+	for i := range snap.HomescreenPages {
+		if snap.HomescreenPages[i].Index == idx {
+			found = &snap.HomescreenPages[i]
+			break
+		}
+	}
+	if found == nil {
+		writeError(w, http.StatusNotFound, "homescreen page not found in snapshot")
+		return
+	}
+
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Content-Length", strconv.FormatInt(found.Size, 10))
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	_ = active.ReadChunksTo(found.Chunks, found.ContentHash, w)
 }
 
 func (s *Server) registerRestoreFilter(snapshotID string, recordIDs map[string]map[string]struct{}) string {

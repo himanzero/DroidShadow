@@ -63,6 +63,17 @@ export interface SnapshotStats {
   duration_ms: number;
 }
 
+export interface HomescreenPage {
+  index: number;
+  label: string;
+  width: number;
+  height: number;
+  size: number;
+  chunks: string[];
+  content_hash: string;
+  captured_at: string;
+}
+
 export interface Snapshot {
   id: string;
   parent_id?: string;
@@ -72,6 +83,7 @@ export interface Snapshot {
   created_at: string;
   files: FileEntry[];
   structured?: Record<string, BlobRef>;
+  homescreen_pages?: HomescreenPage[];
   stats: SnapshotStats;
   tags?: string[];
   incomplete?: boolean;
@@ -405,22 +417,57 @@ export async function installCompanionAPK(serial?: string): Promise<ADBInstallCo
   });
 }
 
+export async function fetchADBScreenState(
+  serial?: string,
+): Promise<{ serial: string; unlocked: boolean }> {
+  const qs = serial ? `?serial=${encodeURIComponent(serial)}` : '';
+  return requestJSON<{ serial: string; unlocked: boolean }>(`/api/v1/adb/screen-state${qs}`);
+}
+
 export async function startADBBackup(
   serial?: string,
   excludes?: string[],
+  captureHomescreen?: boolean,
 ): Promise<ADBBackupState> {
-  const payload: { serial?: string; excludes?: string[] } = {};
+  const payload: { serial?: string; excludes?: string[]; capture_homescreen?: boolean } = {};
   if (serial) {
     payload.serial = serial;
   }
   if (excludes !== undefined) {
     payload.excludes = excludes;
   }
+  if (captureHomescreen) {
+    payload.capture_homescreen = true;
+  }
   return requestJSON<ADBBackupState>('/api/v1/adb/backup', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
+}
+
+export async function fetchHomescreenBlobUrl(
+  snapshotId: string,
+  pageIndex: number,
+  signal?: AbortSignal,
+): Promise<string> {
+  const token = getStoredToken();
+  const headers = new Headers();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  const resp = await fetch(
+    `/api/v1/snapshots/${encodeURIComponent(snapshotId)}/homescreen/${pageIndex}`,
+    { headers, signal },
+  );
+  if (resp.status === 401) {
+    throw new UnauthorizedError();
+  }
+  if (!resp.ok) {
+    throw new APIError(`HTTP ${resp.status}`, resp.status);
+  }
+  const blob = await resp.blob();
+  return URL.createObjectURL(blob);
 }
 
 export async function fetchADBBackupStatus(): Promise<ADBBackupState> {

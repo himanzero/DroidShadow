@@ -11,6 +11,7 @@ import type {
 import {
   cancelADBBackup,
   fetchADBExcludes,
+  fetchADBScreenState,
   fetchPairedDevices,
   installCompanionAPK,
   pushADBExcludes,
@@ -82,7 +83,7 @@ interface VaultStageProps {
   adbDevices: ADBDevicesResponse | null;
   adbBackup: ADBBackupState;
   wirelessSync?: WirelessSyncState | null;
-  onStartBackup: (serial?: string, excludes?: string[]) => void;
+  onStartBackup: (serial?: string, excludes?: string[], captureHomescreen?: boolean) => void;
   onRefreshDevices?: () => void;
 }
 
@@ -109,6 +110,37 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   const excludesPushSeqRef = React.useRef(0);
   const [excludesSyncError, setExcludesSyncError] = useState<string | null>(null);
   const [startingBackup, setStartingBackup] = useState(false);
+  const [lockPrompt, setLockPrompt] = useState<{
+    serial: string;
+    excludes: string[];
+    stillLocked?: boolean;
+    checking?: boolean;
+  } | null>(null);
+  const lockDialogRef = React.useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dlg = lockDialogRef.current;
+    if (!dlg) return;
+    if (lockPrompt) {
+      if (!dlg.open) dlg.showModal();
+    } else if (dlg.open) {
+      dlg.close();
+    }
+  }, [lockPrompt]);
+  const [captureHomescreen, setCaptureHomescreen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('driodshadow.captureHomescreen') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleCaptureHomescreen = (checked: boolean) => {
+    setCaptureHomescreen(checked);
+    try {
+      localStorage.setItem('driodshadow.captureHomescreen', checked ? '1' : '0');
+    } catch {
+      // Ignore storage errors.
+    }
+  };
   const [installingApk, setInstallingApk] = useState(false);
   const [pairedInfo, setPairedInfo] = useState<PairedDevicesResponse | null>(null);
   const [dismissedSyncKey, setDismissedSyncKey] = useState<string | null>(null);
@@ -420,6 +452,9 @@ export const VaultStage: React.FC<VaultStageProps> = ({
           path: adbBackup.path || '…',
         });
         break;
+      case 'homescreen':
+        phaseText = t('stage.phaseHomescreen', { page: adbBackup.current || 1 });
+        break;
       case 'apps':
         phaseText = t('stage.phaseApps');
         break;
@@ -642,7 +677,20 @@ export const VaultStage: React.FC<VaultStageProps> = ({
                 if (!readyDevice || startingBackup) return;
                 setStartingBackup(true);
                 void syncExcludesWithDevice(readyDevice.serial)
-                  .then((latest) => onStartBackup(readyDevice.serial, latest))
+                  .then(async (latest) => {
+                    if (captureHomescreen) {
+                      try {
+                        const screen = await fetchADBScreenState(readyDevice.serial);
+                        if (!screen.unlocked) {
+                          setLockPrompt({ serial: readyDevice.serial, excludes: latest });
+                          return;
+                        }
+                      } catch {
+                        // Fall through to backup if screen-state check fails.
+                      }
+                    }
+                    onStartBackup(readyDevice.serial, latest, captureHomescreen);
+                  })
                   .finally(() => setStartingBackup(false));
               }}
             >
@@ -655,6 +703,30 @@ export const VaultStage: React.FC<VaultStageProps> = ({
             </button>
           </div>
         </div>
+
+        <label
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            marginTop: 10,
+            fontSize: 12,
+            color: 'var(--fg-muted)',
+            cursor: isRunning ? 'not-allowed' : 'pointer',
+            userSelect: 'none',
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={captureHomescreen}
+            disabled={isRunning}
+            onChange={(e) => toggleCaptureHomescreen(e.target.checked)}
+          />
+          <span style={{ fontWeight: 500, color: 'var(--fg)' }}>
+            {t('stage.captureHomescreenLabel')}
+          </span>
+          <span>— {t('stage.captureHomescreenHint')}</span>
+        </label>
 
         <div className="vault-wireless-zone">
           <div className="vault-wireless-info">
@@ -784,6 +856,78 @@ export const VaultStage: React.FC<VaultStageProps> = ({
         onChange={handleExcludesChange}
         onClose={() => setExcludesOpen(false)}
       />
+
+      <dialog
+        ref={lockDialogRef}
+        className="preview-dialog"
+        onClose={() => setLockPrompt(null)}
+      >
+        {lockPrompt && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 440 }}>
+            <h3 className="font-serif-display" style={{ margin: 0, fontSize: 18 }}>
+              {t('stage.lockPromptTitle')}
+            </h3>
+            <p className="vault-subtitle" style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>
+              {t('stage.lockPromptDesc')}
+            </p>
+            {lockPrompt.stillLocked && (
+              <div className="alert-banner alert-err" style={{ margin: 0 }}>
+                <span>{t('stage.lockPromptStillLocked')}</span>
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+              <button
+                type="button"
+                className="editorial-btn"
+                disabled={lockPrompt.checking}
+                onClick={() => setLockPrompt(null)}
+              >
+                {t('stage.lockPromptCancel')}
+              </button>
+              <button
+                type="button"
+                className="editorial-btn"
+                disabled={lockPrompt.checking}
+                onClick={() => {
+                  const { serial, excludes } = lockPrompt;
+                  setLockPrompt(null);
+                  onStartBackup(serial, excludes, false);
+                }}
+              >
+                {t('stage.lockPromptSkip')}
+              </button>
+              <button
+                type="button"
+                className="editorial-btn editorial-btn-primary"
+                disabled={lockPrompt.checking}
+                onClick={() => {
+                  const { serial, excludes } = lockPrompt;
+                  setLockPrompt((p) => (p ? { ...p, checking: true, stillLocked: false } : null));
+                  void fetchADBScreenState(serial)
+                    .then((screen) => {
+                      if (screen.unlocked) {
+                        setLockPrompt(null);
+                        onStartBackup(serial, excludes, true);
+                      } else {
+                        setLockPrompt((p) =>
+                          p ? { ...p, checking: false, stillLocked: true } : null,
+                        );
+                      }
+                    })
+                    .catch(() => {
+                      setLockPrompt(null);
+                      onStartBackup(serial, excludes, true);
+                    });
+                }}
+              >
+                {lockPrompt.checking
+                  ? t('stage.lockPromptChecking')
+                  : t('stage.lockPromptRetry')}
+              </button>
+            </div>
+          </div>
+        )}
+      </dialog>
     </>
   );
 };

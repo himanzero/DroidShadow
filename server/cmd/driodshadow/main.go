@@ -505,6 +505,7 @@ func cmdBackupADB(args []string) error {
 	noDefaultExcludes := fs.Bool("no-default-excludes", false, "disable default excludes (.thumbnails, DCIM/.thumbnails, *.tmp)")
 	noApps := fs.Bool("no-apps", false, "skip collecting installed apps inventory")
 	allApps := fs.Bool("all-apps", false, "include system apps in installed_apps inventory")
+	homescreen := fs.Bool("homescreen", false, "capture unlocked launcher homescreen layout screenshots")
 	strict := fs.Bool("strict", false, "abort immediately on any unreadable/vanished file")
 	adbPath := fs.String("adb", "", "path to adb binary (default: lookup in PATH)")
 	password := fs.String("password", "", "repository passphrase (or DRIODSHADOW_PASSWORD)")
@@ -553,9 +554,16 @@ func cmdBackupADB(args []string) error {
 		Concurrency:       *concurrency,
 		IncludeApps:       !*noApps,
 		IncludeSystemApps: *allApps,
+		CaptureHomescreen: *homescreen,
 		SkipErrors:        !*strict,
 		Progress: func(ev adb.ProgressEvent) {
 			switch ev.Phase {
+			case "homescreen":
+				if ev.Current > 0 {
+					fmt.Fprintf(os.Stderr, "[adb] captured homescreen page %d\n", ev.Current)
+				} else {
+					fmt.Fprintln(os.Stderr, "[adb] capturing homescreen layout...")
+				}
 			case "scan":
 				fmt.Fprintf(os.Stderr, "[adb] scanning %s...\n", ev.Path)
 			case "pull":

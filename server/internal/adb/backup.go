@@ -38,6 +38,7 @@ type BackupOptions struct {
 	RetryBaseDelay    time.Duration
 	IncludeApps       bool
 	IncludeSystemApps bool
+	CaptureHomescreen bool
 	SkipErrors        bool
 	Progress          func(ProgressEvent)
 }
@@ -155,6 +156,46 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 		return nil, err
 	}
 
+	var (
+		homescreenPages []repo.HomescreenPage
+		homescreenStats repo.SnapshotStats
+	)
+	if opts.CaptureHomescreen {
+		emit(ProgressEvent{Phase: "homescreen"})
+		captured, hsErr := CaptureHomescreen(ctx, client, dev.Serial, func(pageNum int) {
+			emit(ProgressEvent{Phase: "homescreen", Current: pageNum})
+		})
+		if hsErr != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			warnings = append(warnings, fmt.Sprintf("skipped homescreen capture: %v", hsErr))
+		} else {
+			for idx, cap := range captured {
+				putRes, putErr := r.PutStream(bytes.NewReader(cap.PNG))
+				if putErr != nil {
+					warnings = append(warnings, fmt.Sprintf("skipped homescreen page %d (%s): %v", idx, cap.Label, putErr))
+					continue
+				}
+				homescreenPages = append(homescreenPages, repo.HomescreenPage{
+					Index:       idx,
+					Label:       cap.Label,
+					Width:       cap.Width,
+					Height:      cap.Height,
+					Size:        putRes.TotalBytes,
+					Chunks:      putRes.Chunks,
+					ContentHash: putRes.ContentHash,
+					CapturedAt:  cap.CapturedAt,
+				})
+				homescreenStats.TotalBytes += putRes.TotalBytes
+				homescreenStats.NewChunks += putRes.NewChunks
+				homescreenStats.ReusedChunks += putRes.ReusedChunks
+				homescreenStats.UploadedBytes += putRes.UploadedBytes
+				homescreenStats.StoredBytes += putRes.StoredBytes
+			}
+		}
+	}
+
 	emit(ProgressEvent{Phase: "scan", Path: opts.RemoteRoot})
 	remoteFiles, scanWarnings, err := client.ScanRemoteFiles(ctx, dev.Serial, opts.RemoteRoot, opts.Excludes)
 	if err != nil {
@@ -166,7 +207,7 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 		filesMu      sync.Mutex
 		files        = make([]repo.FileEntry, 0, len(remoteFiles))
 		toTransfer   []RemoteFile
-		stats        repo.SnapshotStats
+		stats        = homescreenStats
 		skippedFiles int
 	)
 
@@ -296,6 +337,7 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 					Source:          "adb",
 					CreatedAt:       time.Now().UTC(),
 					Files:           files,
+					HomescreenPages: homescreenPages,
 					Stats:           stats,
 					Tags:            []string{"usb-adb", "interrupted"},
 					Incomplete:      true,
@@ -360,9 +402,10 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 		DeviceModel:  displayModel,
 		Source:       "adb",
 		CreatedAt:    time.Now().UTC(),
-		Files:        files,
-		Structured:   structured,
-		Stats:        stats,
+		Files:           files,
+		Structured:      structured,
+		HomescreenPages: homescreenPages,
+		Stats:           stats,
 		Tags:         []string{"usb-adb"},
 		Incomplete:   false,
 		SkippedFiles: skippedFiles,

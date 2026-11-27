@@ -104,6 +104,11 @@ func (r *Repo) GC(opts GCOptions) (*GCReport, error) {
 				referenced[cid] = struct{}{}
 			}
 		}
+		for _, page := range s.HomescreenPages {
+			for _, cid := range page.Chunks {
+				referenced[cid] = struct{}{}
+			}
+		}
 	}
 
 	r.packMu.Lock()

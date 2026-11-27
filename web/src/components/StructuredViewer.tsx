@@ -21,12 +21,14 @@ import {
 } from '../lib/contactsExport';
 import { formatDateTime, shortHash } from '../lib/format';
 import { CloseIcon, SearchIcon, SmartphoneIcon } from './Icons';
+import { HomescreenGallery } from './HomescreenGallery';
 import { LiquidDot } from './LiquidDot';
 
 export type StructuredViewMode = 'all' | 'personal' | 'apps' | 'device';
 
 interface StructuredViewerProps {
   snapshot: Snapshot | null;
+  snapshots?: Snapshot[];
   adbDevices: ADBDevicesResponse | null;
   mode?: StructuredViewMode;
   onUnauthorized: () => void;
@@ -56,6 +58,7 @@ function formatEpochMs(ms: number | undefined | null, locale: Locale): string {
 
 export const StructuredViewer: React.FC<StructuredViewerProps> = ({
   snapshot,
+  snapshots,
   adbDevices,
   mode = 'all',
   onUnauthorized,
@@ -616,6 +619,11 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
 
       {!loading && !error && apps && (
         <div>
+          <HomescreenGallery
+            snapshot={snapshot}
+            snapshots={snapshots}
+            onUnauthorized={onUnauthorized}
+          />
           <div
             style={{
               display: 'flex',

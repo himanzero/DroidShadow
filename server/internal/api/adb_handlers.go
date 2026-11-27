@@ -53,11 +53,12 @@ type adbBackupStartReq struct {
 	Serial           string    `json:"serial"`
 	DeviceID         string    `json:"device_id"`
 	RemoteRoot       string    `json:"remote_root"`
-	IncludeApps      *bool     `json:"include_apps"`
-	AllApps          bool      `json:"all_apps"`
-	IncludeCompanion *bool     `json:"include_companion"`
-	ReversePort      int       `json:"reverse_port"`
-	Excludes         *[]string `json:"excludes,omitempty"`
+	IncludeApps       *bool     `json:"include_apps"`
+	AllApps           bool      `json:"all_apps"`
+	IncludeCompanion  *bool     `json:"include_companion"`
+	CaptureHomescreen bool      `json:"capture_homescreen"`
+	ReversePort       int       `json:"reverse_port"`
+	Excludes          *[]string `json:"excludes,omitempty"`
 }
 
 func (s *Server) resolveADBClient() (*adb.Client, error) {
@@ -198,6 +199,34 @@ func (s *Server) handleADBDevices(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.currentADBDevicesPayload(ctx))
 }
 
+func (s *Server) handleADBScreenState(w http.ResponseWriter, r *http.Request) {
+	client, err := s.resolveADBClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+
+	serial := strings.TrimSpace(r.URL.Query().Get("serial"))
+	dev, err := client.ResolveDevice(ctx, serial)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	unlocked, err := client.IsScreenUnlocked(ctx, dev.Serial)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"serial":   dev.Serial,
+		"unlocked": unlocked,
+	})
+}
+
 func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 	activeRepo := s.requireRepo(w)
 	if activeRepo == nil {
@@ -317,6 +346,7 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 			Concurrency:       0,
 			IncludeApps:       includeApps,
 			IncludeSystemApps: req.AllApps,
+			CaptureHomescreen: req.CaptureHomescreen,
 			SkipErrors:        true,
 			Progress: func(ev adb.ProgressEvent) {
 				s.adbMu.Lock()

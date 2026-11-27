@@ -53,6 +53,18 @@ type BlobRef struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
+// HomescreenPage describes a single captured Android homescreen page PNG stored in the pack repo.
+type HomescreenPage struct {
+	Index       int       `json:"index"`
+	Label       string    `json:"label"`
+	Width       int       `json:"width"`
+	Height      int       `json:"height"`
+	Size        int64     `json:"size"`
+	Chunks      []string  `json:"chunks"`
+	ContentHash string    `json:"content_hash"`
+	CapturedAt  time.Time `json:"captured_at"`
+}
+
 // SnapshotStats records deduplication and transfer metrics for a snapshot.
 type SnapshotStats struct {
 	TotalFiles      int   `json:"total_files"`
@@ -77,6 +89,7 @@ type Snapshot struct {
 	CreatedAt       time.Time          `json:"created_at"`
 	Files           []FileEntry        `json:"files"`
 	Structured      map[string]BlobRef `json:"structured,omitempty"`
+	HomescreenPages []HomescreenPage   `json:"homescreen_pages,omitempty"`
 	Stats           SnapshotStats      `json:"stats"`
 	Tags            []string           `json:"tags,omitempty"`
 	Incomplete      bool               `json:"incomplete,omitempty"`

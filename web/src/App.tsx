@@ -206,24 +206,27 @@ export const App: React.FC = () => {
     }
   }, [quitDialogOpen]);
 
-  const handleStartBackup = useCallback(async (serial?: string, excludes?: string[]) => {
-    try {
-      const started = await startADBBackup(serial, excludes);
-      setAdbBackup(started);
-    } catch (err) {
-      if (err instanceof UnauthorizedError) {
-        setAuthNeeded(true);
-        return;
+  const handleStartBackup = useCallback(
+    async (serial?: string, excludes?: string[], captureHomescreen?: boolean) => {
+      try {
+        const started = await startADBBackup(serial, excludes, captureHomescreen);
+        setAdbBackup(started);
+      } catch (err) {
+        if (err instanceof UnauthorizedError) {
+          setAuthNeeded(true);
+          return;
+        }
+        setAdbBackup({
+          state: 'failed',
+          current: 0,
+          total: 0,
+          skipped_files: 0,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
-      setAdbBackup({
-        state: 'failed',
-        current: 0,
-        total: 0,
-        skipped_files: 0,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }, []);
+    },
+    [],
+  );
 
   const handleStartRestore = useCallback(
     async (snapshotId: string, req: StartRestoreReq) => {
@@ -587,6 +590,7 @@ export const App: React.FC = () => {
                 {activeTab === 'apps' && (
                   <StructuredViewer
                     snapshot={selectedSnapshot}
+                    snapshots={snapshots}
                     adbDevices={adbDevices}
                     mode="apps"
                     onUnauthorized={handleUnauthorized}
