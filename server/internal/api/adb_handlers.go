@@ -9,7 +9,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -580,7 +582,7 @@ func (s *Server) handleADBMDNS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 
 	services, err := client.DiscoverMDNS(ctx)
@@ -598,10 +600,111 @@ func (s *Server) handleADBMDNS(w http.ResponseWriter, r *http.Request) {
 		services = filterReachableMDNS(services, checkTCPReachable)
 	}
 
+	restartedADB := false
+	if len(services) == 0 && s.maybeRecoverStaleADBMDNS(ctx, client) {
+		restartedADB = true
+		if refreshed, rErr := client.DiscoverMDNS(ctx); rErr == nil {
+			if s.mdnsReachable != nil {
+				refreshed = filterReachableMDNS(refreshed, s.mdnsReachable)
+			} else if s.adbClient == nil {
+				refreshed = filterReachableMDNS(refreshed, checkTCPReachable)
+			}
+			services = refreshed
+		}
+		log.Printf("adb: detected stale mDNS daemon; restarted adb server and discovered %d service(s)", len(services))
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
-		"available": true,
-		"services":  services,
+		"available":     true,
+		"services":      services,
+		"restarted_adb": restartedADB,
 	})
+}
+
+const adbMDNSRestartCooldown = 30 * time.Second
+
+func (s *Server) maybeRecoverStaleADBMDNS(ctx context.Context, client *adb.Client) bool {
+	s.adbMu.Lock()
+	backupRunning := s.adbState.State == "running"
+	s.adbMu.Unlock()
+	if backupRunning {
+		return false
+	}
+
+	s.adbRestartMu.Lock()
+	if !s.lastADBMdnsRestart.IsZero() && time.Since(s.lastADBMdnsRestart) < adbMDNSRestartCooldown {
+		s.adbRestartMu.Unlock()
+		return false
+	}
+	s.adbRestartMu.Unlock()
+
+	if devices, err := client.ListDevices(ctx); err == nil && len(devices) > 0 {
+		return false
+	}
+
+	probe := s.mdnsSystemProbe
+	if probe == nil && s.adbClient == nil {
+		probe = hasDarwinSystemADBMdns
+	}
+	if probe == nil || !probe(ctx) {
+		return false
+	}
+
+	s.adbRestartMu.Lock()
+	if !s.lastADBMdnsRestart.IsZero() && time.Since(s.lastADBMdnsRestart) < adbMDNSRestartCooldown {
+		s.adbRestartMu.Unlock()
+		return false
+	}
+	s.lastADBMdnsRestart = time.Now()
+	s.adbRestartMu.Unlock()
+
+	if err := client.RestartServer(ctx); err != nil {
+		log.Printf("adb: auto-restart failed during stale mDNS recovery: %v", err)
+		return false
+	}
+
+	// Give the freshly started adb daemon a brief moment to populate its mDNS cache.
+	if s.adbClient == nil {
+		timer := time.NewTimer(500 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+	return true
+}
+
+func hasDarwinSystemADBMdns(ctx context.Context) bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	dnsSDPath, err := exec.LookPath("dns-sd")
+	if err != nil {
+		return false
+	}
+
+	subCtx, cancel := context.WithTimeout(ctx, 700*time.Millisecond)
+	defer cancel()
+
+	serviceTypes := []string{"_adb-tls-connect._tcp", "_adb-tls-pairing._tcp"}
+	foundCh := make(chan bool, len(serviceTypes))
+	for _, svc := range serviceTypes {
+		go func(serviceType string) {
+			cmd := exec.CommandContext(subCtx, dnsSDPath, "-B", serviceType, "local.")
+			out, _ := cmd.Output()
+			text := string(out)
+			foundCh <- strings.Contains(text, "Add") && strings.Contains(text, "_adb-tls-")
+		}(svc)
+	}
+
+	for range serviceTypes {
+		if <-foundCh {
+			cancel()
+			return true
+		}
+	}
+	return false
 }
 
 func checkTCPReachable(addr string) bool {

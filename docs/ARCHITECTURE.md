@@ -58,7 +58,7 @@
 
 ### 3.3 Native macOS Menu Bar Host (`macos/`) — `[Implemented]`
 
-- Pure Swift / AppKit (`LSUIElement=true`) menu bar agent (`DriodShadowMenuBar.swift`) bundled with the 10-size Option A1 `AppIcon.icns` via `scripts/build_macos_app.sh`.
+- Pure Swift / AppKit (`LSUIElement=true`) menu bar agent (`DriodShadowMenuBar.swift`) with a custom vector template status bar icon (matching the tilted phone + shield + orbital ring app icon silhouette, plus dual-arrow orbital sync state) and bundled 10-size Option A1 `AppIcon.icns` via `scripts/build_macos_app.sh`.
 - Manages the `driodshadow-bin desktop --no-open` lifecycle, surfaces live vault/USB status, provides Finder/log shortcuts, and enforces active-backup quit confirmation.
 
 ### 3.4 Android Companion App (`android/`) — `[Implemented: V3]`

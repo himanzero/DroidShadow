@@ -338,3 +338,79 @@ func TestADBExcludesEndpointsWithoutADBDevice(t *testing.T) {
 		t.Fatalf("unexpected get excludes response: %+v", getResp)
 	}
 }
+
+type staleMDNSRunner struct {
+	devicesOut string
+	restarted  bool
+	killCount  int
+	startCount int
+}
+
+func (r *staleMDNSRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, error) {
+	if len(args) >= 1 && args[0] == "kill-server" {
+		r.killCount++
+		return nil, nil, nil
+	}
+	if len(args) >= 1 && args[0] == "start-server" {
+		r.startCount++
+		r.restarted = true
+		return nil, nil, nil
+	}
+	if len(args) >= 2 && args[0] == "mdns" && args[1] == "services" {
+		if !r.restarted {
+			return []byte("List of discovered mdns services\n"), nil, nil
+		}
+		return []byte("List of discovered mdns services\nadb-phone\t_adb-tls-connect._tcp\t192.168.1.88:38961\n"), nil, nil
+	}
+	if len(args) >= 1 && args[0] == "devices" {
+		return []byte(r.devicesOut), nil, nil
+	}
+	return nil, nil, nil
+}
+
+func (r *staleMDNSRunner) Stream(ctx context.Context, args ...string) (io.ReadCloser, func() ([]byte, error), error) {
+	return io.NopCloser(strings.NewReader("")), func() ([]byte, error) { return nil, nil }, nil
+}
+
+func TestADBMDNSAutoRecovery(t *testing.T) {
+	// 1. When adb mdns is empty, no devices are attached, and system mDNS sees a phone,
+	//    the server auto-restarts adb and returns the refreshed services.
+	runner := &staleMDNSRunner{devicesOut: "List of devices attached\n"}
+	srv := NewServerWithOptions(nil, "", WithADBClient(adb.NewClientWithRunner(runner)))
+	defer srv.Close()
+	srv.mdnsSystemProbe = func(ctx context.Context) bool { return true }
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/adb/mdns", nil)
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Available    bool              `json:"available"`
+		RestartedADB bool              `json:"restarted_adb"`
+		Services     []adb.MDNSService `json:"services"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode resp: %v", err)
+	}
+	if !resp.Available || !resp.RestartedADB || len(resp.Services) != 1 {
+		t.Fatalf("expected auto-recovery with 1 service, got %+v", resp)
+	}
+	if runner.killCount != 1 || runner.startCount != 1 {
+		t.Fatalf("expected 1 kill/start cycle, got kill=%d start=%d", runner.killCount, runner.startCount)
+	}
+
+	// 2. When an active device is already connected, never restart adb.
+	runnerBusy := &staleMDNSRunner{devicesOut: "List of devices attached\nUSB123456\tdevice product:x\n"}
+	srvBusy := NewServerWithOptions(nil, "", WithADBClient(adb.NewClientWithRunner(runnerBusy)))
+	defer srvBusy.Close()
+	srvBusy.mdnsSystemProbe = func(ctx context.Context) bool { return true }
+
+	recBusy := httptest.NewRecorder()
+	reqBusy := httptest.NewRequest(http.MethodGet, "/api/v1/adb/mdns", nil)
+	srvBusy.Handler().ServeHTTP(recBusy, reqBusy)
+	if runnerBusy.killCount != 0 || runnerBusy.startCount != 0 {
+		t.Fatalf("expected no adb restart when device is connected, got kill=%d start=%d", runnerBusy.killCount, runnerBusy.startCount)
+	}
+}

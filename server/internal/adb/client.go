@@ -997,6 +997,16 @@ func (c *Client) DiscoverMDNS(ctx context.Context) ([]MDNSService, error) {
 	return services, nil
 }
 
+// RestartServer restarts the local adb daemon (`adb kill-server` followed by `adb start-server`).
+func (c *Client) RestartServer(ctx context.Context) error {
+	_, _, _ = c.runner.Run(ctx, "kill-server")
+	_, stderr, err := c.runner.Run(ctx, "start-server")
+	if err != nil {
+		return fmt.Errorf("adb start-server: %w (stderr: %s)", err, strings.TrimSpace(string(stderr)))
+	}
+	return nil
+}
+
 // InstallAPK installs a local .apk file onto the target Android device (`adb -s <serial> install -r <apkPath>`).
 func (c *Client) InstallAPK(ctx context.Context, serial, apkPath string) (string, error) {
 	cleanSerial := strings.TrimSpace(serial)

@@ -379,12 +379,155 @@ final class DriodShadowMenuBarApp: NSObject, NSApplicationDelegate, NSMenuDelega
 
     private func updateStatusBarIcon(syncing: Bool) {
         guard let button = statusItem.button else { return }
-        let symbolName = syncing ? "arrow.triangle.2.circlepath" : "externaldrive.badge.checkmark"
-        let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: "DriodShadow")
-            ?? NSImage(systemSymbolName: "lock.shield", accessibilityDescription: "DriodShadow")
-        img?.isTemplate = true
+        let img = Self.makeStatusBarIcon(syncing: syncing)
+        img.isTemplate = true
         button.image = img
         button.toolTip = "DriodShadow"
+    }
+
+    /// Draws a custom 18x18pt monochrome template icon matching the DriodShadow app icon silhouette:
+    /// a tilted smartphone over an offset protection shield, encircled by an angled orbital ring.
+    private static func makeStatusBarIcon(syncing: Bool) -> NSImage {
+        let size = NSSize(width: 18, height: 18)
+        let image = NSImage(size: size, flipped: false) { _ in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            ctx.saveGState()
+
+            // Foreground tilted smartphone (slightly left-of-center so shield & ring breathe)
+            let phoneCenter = CGPoint(x: 7.9, y: 9.4)
+            let phoneAngle: CGFloat = -21.0 * .pi / 180.0
+            let phoneW: CGFloat = 5.4
+            let phoneH: CGFloat = 9.8
+            let phoneRect = CGRect(x: -phoneW / 2, y: -phoneH / 2, width: phoneW, height: phoneH)
+            let phonePathLocal = CGPath(roundedRect: phoneRect, cornerWidth: 1.25, cornerHeight: 1.25, transform: nil)
+
+            var phoneTransform = CGAffineTransform(translationX: phoneCenter.x, y: phoneCenter.y)
+                .rotated(by: phoneAngle)
+            guard let phonePathWorld = phonePathLocal.copy(using: &phoneTransform) else {
+                ctx.restoreGState()
+                return false
+            }
+
+            let phoneKnockoutRect = phoneRect.insetBy(dx: -0.95, dy: -0.95)
+            let phoneKnockoutLocal = CGPath(roundedRect: phoneKnockoutRect, cornerWidth: 1.85, cornerHeight: 1.85, transform: nil)
+            guard let phoneKnockoutWorld = phoneKnockoutLocal.copy(using: &phoneTransform) else {
+                ctx.restoreGState()
+                return false
+            }
+
+            // 1. Background protection shield (peeking out bottom-right, clipped cleanly outside phone)
+            ctx.saveGState()
+            ctx.addRect(CGRect(x: 0, y: 0, width: 18, height: 18))
+            ctx.addPath(phoneKnockoutWorld)
+            ctx.clip(using: .evenOdd)
+
+            ctx.translateBy(x: 10.6, y: 7.7)
+            ctx.rotate(by: -15.0 * .pi / 180.0)
+            let shield = CGMutablePath()
+            shield.move(to: CGPoint(x: 0, y: 4.0))
+            shield.addLine(to: CGPoint(x: 3.0, y: 3.0))
+            shield.addCurve(to: CGPoint(x: 2.5, y: -1.7), control1: CGPoint(x: 3.1, y: 0.8), control2: CGPoint(x: 3.0, y: -0.6))
+            shield.addCurve(to: CGPoint(x: 0, y: -4.0), control1: CGPoint(x: 1.9, y: -3.0), control2: CGPoint(x: 0.8, y: -3.7))
+            shield.addCurve(to: CGPoint(x: -2.5, y: -1.7), control1: CGPoint(x: -0.8, y: -3.7), control2: CGPoint(x: -1.9, y: -3.0))
+            shield.addCurve(to: CGPoint(x: -3.0, y: 3.0), control1: CGPoint(x: -3.0, y: -0.6), control2: CGPoint(x: -3.1, y: 0.8))
+            shield.closeSubpath()
+
+            ctx.setFillColor(NSColor.black.withAlphaComponent(0.28).cgColor)
+            ctx.addPath(shield)
+            ctx.fillPath()
+
+            ctx.setStrokeColor(NSColor.black.cgColor)
+            ctx.setLineWidth(1.05)
+            ctx.setLineJoin(.round)
+            ctx.setLineCap(.round)
+            ctx.addPath(shield)
+            ctx.strokePath()
+            ctx.restoreGState()
+
+            // Helper for angled orbital ring arc
+            let ringCenter = CGPoint(x: 9.1, y: 8.9)
+            let ringAngle: CGFloat = 38.0 * .pi / 180.0
+            let rx: CGFloat = 8.3
+            let ry: CGFloat = 5.3
+
+            func drawOrbitalArc(startAngle: CGFloat, endAngle: CGFloat, clipOutPhone: Bool, arrowAtEnd: Bool = false) {
+                let arc = CGMutablePath()
+                arc.addArc(center: .zero, radius: rx, startAngle: startAngle, endAngle: endAngle, clockwise: false)
+                var t = CGAffineTransform(translationX: ringCenter.x, y: ringCenter.y)
+                    .rotated(by: ringAngle)
+                    .scaledBy(x: 1.0, y: ry / rx)
+                guard let worldArc = arc.copy(using: &t) else { return }
+
+                ctx.saveGState()
+                if clipOutPhone {
+                    ctx.addRect(CGRect(x: 0, y: 0, width: 18, height: 18))
+                    ctx.addPath(phoneKnockoutWorld)
+                    ctx.clip(using: .evenOdd)
+                }
+                ctx.setStrokeColor(NSColor.black.cgColor)
+                ctx.setLineWidth(1.0)
+                ctx.setLineCap(.round)
+                ctx.addPath(worldArc)
+                ctx.strokePath()
+
+                if arrowAtEnd {
+                    let pEnd = CGPoint(x: rx * cos(endAngle), y: rx * sin(endAngle)).applying(t)
+                    let pPrev = CGPoint(x: rx * cos(endAngle - 0.14), y: rx * sin(endAngle - 0.14)).applying(t)
+                    let dir = atan2(pEnd.y - pPrev.y, pEnd.x - pPrev.x)
+                    let arrowLen: CGFloat = 1.75
+                    let spread: CGFloat = 0.58
+                    let a1 = CGPoint(x: pEnd.x - arrowLen * cos(dir - spread), y: pEnd.y - arrowLen * sin(dir - spread))
+                    let a2 = CGPoint(x: pEnd.x - arrowLen * cos(dir + spread), y: pEnd.y - arrowLen * sin(dir + spread))
+                    ctx.beginPath()
+                    ctx.move(to: a1)
+                    ctx.addLine(to: pEnd)
+                    ctx.addLine(to: a2)
+                    ctx.setLineJoin(.round)
+                    ctx.strokePath()
+                }
+                ctx.restoreGState()
+            }
+
+            // 2. Back orbital arc (passes behind upper phone)
+            if syncing {
+                drawOrbitalArc(startAngle: 0.10 * .pi, endAngle: 0.85 * .pi, clipOutPhone: true, arrowAtEnd: true)
+            } else {
+                drawOrbitalArc(startAngle: -0.02 * .pi, endAngle: 1.02 * .pi, clipOutPhone: true)
+            }
+
+            // 3. Foreground tilted smartphone
+            ctx.saveGState()
+            ctx.setFillColor(NSColor.black.withAlphaComponent(0.12).cgColor)
+            ctx.addPath(phonePathWorld)
+            ctx.fillPath()
+
+            ctx.setStrokeColor(NSColor.black.cgColor)
+            ctx.setLineWidth(1.2)
+            ctx.setLineJoin(.round)
+            ctx.addPath(phonePathWorld)
+            ctx.strokePath()
+
+            ctx.concatenate(phoneTransform)
+            ctx.setLineWidth(0.95)
+            ctx.setLineCap(.round)
+            ctx.beginPath()
+            ctx.move(to: CGPoint(x: -0.9, y: phoneH / 2 - 1.45))
+            ctx.addLine(to: CGPoint(x: 0.9, y: phoneH / 2 - 1.45))
+            ctx.strokePath()
+            ctx.restoreGState()
+
+            // 4. Front orbital arc (sweeps in front of lower phone)
+            if syncing {
+                drawOrbitalArc(startAngle: 1.10 * .pi, endAngle: 1.85 * .pi, clipOutPhone: false, arrowAtEnd: true)
+            } else {
+                drawOrbitalArc(startAngle: 1.02 * .pi, endAngle: 1.98 * .pi, clipOutPhone: false)
+            }
+
+            ctx.restoreGState()
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 
     func menuWillOpen(_ menu: NSMenu) {

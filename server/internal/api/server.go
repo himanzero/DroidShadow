@@ -120,7 +120,10 @@ type Server struct {
 
 	excludesMu sync.Mutex
 
-	mdnsReachable func(addr string) bool
+	mdnsReachable      func(addr string) bool
+	mdnsSystemProbe    func(ctx context.Context) bool
+	adbRestartMu       sync.Mutex
+	lastADBMdnsRestart time.Time
 }
 
 type restoreFilterEntry struct {
