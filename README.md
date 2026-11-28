@@ -1,5 +1,7 @@
 # DriodShadow
 
+![DriodShadow Social Preview](docs/assets/social-preview.png)
+
 **DriodShadow** is an open-source, **non-root** encrypted full & incremental backup system for Android devices. It backs up your phone efficiently to a personal computer (**macOS / Linux / Windows**) or LAN host with content-defined deduplication, immutable snapshot timelines, and an embedded local Web UI.
 
 ## Current Capabilities
@@ -22,6 +24,12 @@
   - Single-binary Go server embedding a **React + TypeScript + Vite** Web UI (zero runtime dependencies) with **Prism Pearl** (light) / **Prism Twilight** (dark) themes, 8-language support (`en`, `zh-Hans`, `zh-HK`, `zh-TW`, `ja`, `ko`, `fr`, `es`) with browser-language auto-detection defaulting to English, real-time SSE device/backup streaming, a dedicated **All-Wireless Backup (`mTLS`)** status zone on the main stage with live wireless sync progress (device, phase, files/chunks/bytes bar + completion status), one-click Companion APK installation & personal-data sync, Recent Vaults management, and an interactive **Developer Mode, USB Debugging, Wi-Fi ADB & mTLS QR Pairing Modal**.
   - **Zero-Argument Desktop Launch**: Run the binary with no flags to initialize/unlock a vault in the browser, bind a local port automatically, and open your default browser. Includes an in-UI **Quit** button for clean shutdown across all platforms.
   - **Native macOS Menu Bar Host**: Packageable as `DriodShadow.app` (lives in the macOS menu bar without occupying the Dock) with live vault/USB status, one-click Web UI launch, Finder/log shortcuts, and graceful quit.
+
+### Web UI Preview
+
+| Prism Twilight (Dark) | Prism Pearl (Light) |
+| :---: | :---: |
+| ![Web UI Prism Twilight](docs/assets/webui-twilight.png) | ![Web UI Prism Pearl](docs/assets/webui-pearl.png) |
 
 ### Planned Roadmap
 
@@ -180,6 +188,8 @@ $env:DRIODSHADOW_PASSWORD = "your-strong-passphrase"
 ## Android Companion App (Contacts, SMS, Call Logs & Calendar)
 
 Because non-root `adb shell` cannot read system-protected Contacts, SMS, Call Logs, or Calendar databases, DriodShadow includes a lightweight **Kotlin Companion App** (`android/`) that reads them via `ContentResolver` after you grant permissions on the phone:
+
+![DriodShadow Android Companion App](docs/assets/android-companion.png)
 
 ```bash
 # 1. Build the debug APK (requires JDK 17+ and Android SDK Platform 36)
