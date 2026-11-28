@@ -212,3 +212,7 @@ After running `npm run build`, rebuild `server/` to embed the updated Web UI int
 
 - [Architecture & Storage Design](docs/ARCHITECTURE.md)
 - [HTTP v1 Sync Protocol Specification](docs/PROTOCOL.md)
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
