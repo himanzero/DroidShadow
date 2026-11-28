@@ -1314,13 +1314,25 @@ private fun HeroCard() {
             .padding(22.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = stringResource(R.string.hero_kicker),
-                color = Color.White.copy(alpha = 0.8f),
-                fontSize = 11.sp,
-                letterSpacing = 1.6.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.hero_kicker),
+                    color = Color.White.copy(alpha = 0.8f),
+                    fontSize = 11.sp,
+                    letterSpacing = 1.6.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "v0.1.0 (001)",
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
             Text(
                 text = stringResource(R.string.hero_title),
                 color = Color.White,

@@ -197,7 +197,7 @@ cd android
 ./gradlew assembleDebug
 
 # 2. Install onto your connected phone and forward port 8765 over USB
-adb install -r app/build/outputs/apk/debug/DriodShadow-v0.3.1-debug.apk
+adb install -r app/build/outputs/apk/debug/DriodShadow-v0.1.0-debug.apk
 adb reverse tcp:8765 tcp:8765
 ```
 

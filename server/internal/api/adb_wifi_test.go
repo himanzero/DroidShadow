@@ -141,7 +141,7 @@ adb-x6-conn	_adb-tls-connect._tcp	192.168.1.50:40222
 	// 7. POST /api/v1/adb/install-companion
 	runner.devicesOut = "List of devices attached\n192.168.1.50:40222\tdevice product:x6 model:PGEM10\n"
 	runner.installOut = "Performing Streamed Install\nSuccess"
-	tmpAPK := filepath.Join(t.TempDir(), "DriodShadow-v0.3.1-debug.apk")
+	tmpAPK := filepath.Join(t.TempDir(), "DriodShadow-v0.1.0-debug.apk")
 	if err := os.WriteFile(tmpAPK, []byte("PK\x03\x04"), 0o600); err != nil {
 		t.Fatalf("write tmp apk: %v", err)
 	}

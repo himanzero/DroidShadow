@@ -1133,7 +1133,7 @@ func findCompanionAPK(override string) (string, error) {
 		return "", errors.New("specified companion APK file was not found")
 	}
 
-	const apkName = "DriodShadow-v0.3.1-debug.apk"
+	const apkName = "DriodShadow-v0.1.0-debug.apk"
 	candidates := []string{
 		filepath.Join("android", "app", "build", "outputs", "apk", "debug", apkName),
 		filepath.Join("..", "android", "app", "build", "outputs", "apk", "debug", apkName),
