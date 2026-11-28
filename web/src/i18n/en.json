@@ -439,5 +439,17 @@
   "stage.lockPromptCancel": "Cancel",
   "stage.lockPromptSkip": "Skip Homescreen & Backup",
   "stage.lockPromptRetry": "Unlocked, Continue",
-  "stage.lockPromptChecking": "Checking…"
+  "stage.lockPromptChecking": "Checking…",
+  "diag.hostEnv": "Host Environment",
+  "diag.adbPath": "ADB Binary Path",
+  "adbEnv.missingTitle": "ADB tool not detected",
+  "adbEnv.redetectBtn": "Re-detect ADB",
+  "adbEnv.checkingBtn": "Checking…",
+  "adbEnv.copyBtn": "Copy",
+  "adbEnv.copiedBtn": "Copied",
+  "adbEnv.hintMacos": "Install Android Platform Tools on macOS via Homebrew (or place adb next to the DriodShadow binary), then click Re-detect ADB.",
+  "adbEnv.hintWindows": "Install Android Platform Tools on Windows via winget (or place adb.exe next to driodshadow.exe), then restart DriodShadow or click Re-detect ADB.",
+  "adbEnv.hintLinux": "Install adb via your package manager (also sets up USB udev permissions on Debian/Ubuntu), then click Re-detect ADB.",
+  "adbEnv.hintGeneric": "Install Android Platform Tools and ensure adb is on PATH (or next to the DriodShadow binary), then click Re-detect ADB.",
+  "adbEnv.wirelessAlt": "Tip: You can also use mTLS All-Wireless Backup with the Android Companion App without installing ADB."
 }

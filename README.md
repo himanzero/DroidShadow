@@ -48,6 +48,8 @@ DriodShadow/
 
 ## Prerequisites (macOS / Linux / Windows)
 
+> **Prebuilt Releases**: GitHub Release archives bundle the minimal official `adb` binary alongside DriodShadow (looked up relative to the executable before falling back to `PATH`). If `adb` is missing when running from source, the Web UI automatically detects your OS and shows platform-specific install commands with a **Re-detect ADB** button.
+
 Before building from source and connecting a phone:
 
 1. **Go Toolchain**: Go 1.27+ (pure Go build, zero CGo required; only needed when building from source).
@@ -73,7 +75,7 @@ The easiest way to run DriodShadow is a **zero-argument launch** — it automati
 Requires Xcode Command Line Tools (`swiftc`) and Go:
 
 ```bash
-./scripts/build_macos_app.sh
+./scripts/build_macos_app.sh [--adb /path/to/adb]
 open build/DriodShadow.app
 ```
 

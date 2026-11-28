@@ -19,6 +19,7 @@ import {
 import { formatBytes, formatRelativeTime } from '../lib/format';
 import { EditorialCard } from './EditorialCard';
 import { ExcludesModal } from './ExcludesModal';
+import { ADBEnvGuide } from './ADBEnvGuide';
 import { ShieldVaultIcon, SmartphoneIcon, UsbIcon, WifiIcon } from './Icons';
 import { LiquidDot, type DotTone } from './LiquidDot';
 import { SetupGuideModal, type GuideTab } from './SetupGuideModal';
@@ -631,6 +632,10 @@ export const VaultStage: React.FC<VaultStageProps> = ({
           <div className="alert-banner alert-err" style={{ marginTop: 12 }}>
             <span>{t('stage.excludesSyncFailed', { error: excludesSyncError })}</span>
           </div>
+        )}
+
+        {adbDevices !== null && !adbDevices.available && (
+          <ADBEnvGuide adbDevices={adbDevices} onRedetect={onRefreshDevices} />
         )}
       </div>
 

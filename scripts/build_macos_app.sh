@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_APP="$ROOT_DIR/build/DriodShadow.app"
 SKIP_WEB=0
+ADB_BIN="${DRIODSHADOW_ADB_BIN:-}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -15,8 +16,12 @@ while [[ $# -gt 0 ]]; do
       OUT_APP="$2"
       shift 2
       ;;
+    --adb)
+      ADB_BIN="$2"
+      shift 2
+      ;;
     -h|--help)
-      echo "Usage: $0 [--skip-web] [--out <path/to/DriodShadow.app>]"
+      echo "Usage: $0 [--skip-web] [--out <path/to/DriodShadow.app>] [--adb <path/to/adb>]"
       exit 0
       ;;
     *)
@@ -89,6 +94,16 @@ APK_SRC="$ROOT_DIR/android/app/build/outputs/apk/debug/DriodShadow-v0.3.1-debug.
 if [[ -f "$APK_SRC" ]]; then
   cp "$APK_SRC" "$OUT_APP/Contents/Resources/DriodShadow-v0.3.1-debug.apk"
   echo "Bundled companion APK into $OUT_APP/Contents/Resources"
+fi
+
+if [[ -n "$ADB_BIN" ]]; then
+  if [[ ! -f "$ADB_BIN" ]]; then
+    echo "Error: --adb binary not found: $ADB_BIN" >&2
+    exit 1
+  fi
+  cp "$ADB_BIN" "$OUT_APP/Contents/MacOS/adb"
+  chmod +x "$OUT_APP/Contents/MacOS/adb"
+  echo "Bundled adb binary into $OUT_APP/Contents/MacOS/adb"
 fi
 
 if command -v codesign >/dev/null 2>&1; then

@@ -438,5 +438,17 @@
   "stage.lockPromptCancel": "Annuler",
   "stage.lockPromptSkip": "Ignorer et sauvegarder",
   "stage.lockPromptRetry": "Déverrouillé, continuer",
-  "stage.lockPromptChecking": "Vérification…"
+  "stage.lockPromptChecking": "Vérification…",
+  "diag.hostEnv": "Environnement hôte",
+  "diag.adbPath": "Chemin du binaire ADB",
+  "adbEnv.missingTitle": "Outil ADB introuvable",
+  "adbEnv.redetectBtn": "Re-détecter ADB",
+  "adbEnv.checkingBtn": "Vérification…",
+  "adbEnv.copyBtn": "Copier",
+  "adbEnv.copiedBtn": "Copié",
+  "adbEnv.hintMacos": "Installez Android Platform Tools sur macOS via Homebrew (ou placez adb à côté du binaire), puis cliquez sur Re-détecter ADB.",
+  "adbEnv.hintWindows": "Installez Android Platform Tools sur Windows via winget (ou placez adb.exe à côté de driodshadow.exe), puis cliquez sur Re-détecter ADB.",
+  "adbEnv.hintLinux": "Installez adb via votre gestionnaire de paquets (configure aussi les règles udev USB sous Debian/Ubuntu), puis cliquez sur Re-détecter ADB.",
+  "adbEnv.hintGeneric": "Installez Android Platform Tools dans le PATH (ou à côté du binaire), puis cliquez sur Re-détecter ADB.",
+  "adbEnv.wirelessAlt": "Astuce : la sauvegarde sans fil mTLS avec l'app Companion fonctionne sans installer ADB."
 }

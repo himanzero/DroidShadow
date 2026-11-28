@@ -101,7 +101,7 @@
 | `POST /api/v1/snapshots/{id}/restore` | Start async full or selective restore to a loopback local PC folder (`local`) or attached phone (`adb`, `/sdcard` confined), with size pre-filtered BLAKE3 hash deduplication and `skip`/`overwrite` conflict policy | Implemented |
 | `GET /api/v1/restore/status` & `POST .../cancel` | Poll or cancel the active background restore job (also pushed over SSE `restore_state`) | Implemented |
 | `GET /api/v1/snapshots/{id}/structured/{kind}` | Decrypt & stream structured JSON dataset | Implemented |
-| `GET /api/v1/adb/devices` | List attached USB / Wireless ADB devices (USB sorted first) with `transport`, model info, and `default_excludes` | Implemented |
+| `GET /api/v1/adb/devices` | List attached USB / Wireless ADB devices (USB sorted first) with `transport`, model info, `host_os`, `host_arch`, `adb_path`, and `default_excludes` | Implemented |
 | `GET /api/v1/adb/mdns` | Discover LAN Wireless Debugging endpoints via `adb mdns services` | Implemented |
 | `POST /api/v1/adb/{pair,connect,disconnect}` | Pair (`IP:Port` + code), connect, or disconnect Wireless ADB | Implemented |
 | `GET / PUT /api/v1/adb/excludes` | Read, persist (`data/excludes.json`), and sync unified Glob exclude rules (`{ serial, exists, excludes, updated_at, ok, pushed_to_device }`) over HTTP/mTLS (auto-resolving live ADB when available without failing when no ADB device is attached) | Implemented |

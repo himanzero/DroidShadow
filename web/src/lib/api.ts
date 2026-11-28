@@ -106,6 +106,9 @@ export interface ADBDeviceView {
 export interface ADBDevicesResponse {
   available: boolean;
   error?: string;
+  host_os?: string;
+  host_arch?: string;
+  adb_path?: string;
   devices: ADBDeviceView[];
   default_excludes?: string[];
 }

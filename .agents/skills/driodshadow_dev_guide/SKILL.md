@@ -15,7 +15,7 @@ This skill defines the mandatory engineering practices, localization standards, 
 
 ## 1. UI Multi-Language & i18n Standards
 - Hardcoded user-facing strings in UI components are prohibited.
-- **Web UI (`web/`)**: Use structured JSON locale files (e.g., `en.json` as primary fallback, `zh-Hans.json` for Simplified Chinese) via an i18n helper (`t("key")`).
+- **Web UI (`web/`)**: Use structured JSON locale files via `t("key")` and keep all 8 locales in sync (`en`, `zh-Hans`, `zh-HK`, `zh-TW`, `ja`, `ko`, `fr`, `es`).
 - **Android App (`android/`)**: Use standard Android resource files: `res/values/strings.xml` (English default fallback) and `res/values-zh-rCN/strings.xml` (Simplified Chinese).
 - **Fallback**: Any missing key or unsupported system locale must safely fall back to English (`en`).
 

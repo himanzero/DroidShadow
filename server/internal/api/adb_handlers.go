@@ -90,6 +90,8 @@ func (s *Server) buildADBDevicesPayload(ctx context.Context, probeWifi bool) map
 		return map[string]any{
 			"available":        false,
 			"error":            err.Error(),
+			"host_os":          runtime.GOOS,
+			"host_arch":        runtime.GOARCH,
 			"devices":          []ADBDeviceView{},
 			"default_excludes": adb.DefaultExcludes(),
 		}
@@ -99,6 +101,9 @@ func (s *Server) buildADBDevicesPayload(ctx context.Context, probeWifi bool) map
 	if err != nil {
 		return map[string]any{
 			"available":        true,
+			"host_os":          runtime.GOOS,
+			"host_arch":        runtime.GOARCH,
+			"adb_path":         client.BinaryPath(),
 			"error":            err.Error(),
 			"devices":          []ADBDeviceView{},
 			"default_excludes": adb.DefaultExcludes(),
@@ -190,6 +195,9 @@ func (s *Server) buildADBDevicesPayload(ctx context.Context, probeWifi bool) map
 
 	return map[string]any{
 		"available":        true,
+		"host_os":          runtime.GOOS,
+		"host_arch":        runtime.GOARCH,
+		"adb_path":         client.BinaryPath(),
 		"devices":          views,
 		"default_excludes": adb.DefaultExcludes(),
 	}

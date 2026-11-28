@@ -438,5 +438,17 @@
   "stage.lockPromptCancel": "取消",
   "stage.lockPromptSkip": "跳過桌面截圖直接備份",
   "stage.lockPromptRetry": "已解鎖，繼續",
-  "stage.lockPromptChecking": "偵測中…"
+  "stage.lockPromptChecking": "偵測中…",
+  "diag.hostEnv": "主機環境",
+  "diag.adbPath": "ADB 執行檔路徑",
+  "adbEnv.missingTitle": "未偵測到 ADB 工具",
+  "adbEnv.redetectBtn": "重新偵測 ADB",
+  "adbEnv.checkingBtn": "偵測中…",
+  "adbEnv.copyBtn": "複製指令",
+  "adbEnv.copiedBtn": "已複製",
+  "adbEnv.hintMacos": "可透過 Homebrew 安裝 Android Platform Tools（或將 adb 放在程式同級目錄），完成後點擊「重新偵測 ADB」。",
+  "adbEnv.hintWindows": "可透過 winget 安裝 Android Platform Tools（或將 adb.exe 與配套 DLL 放在 driodshadow.exe 同級目錄），完成後點擊「重新偵測 ADB」。",
+  "adbEnv.hintLinux": "建議透過系統套件管理員安裝 adb（Debian/Ubuntu 會一併設定 USB udev 權限），完成後點擊「重新偵測 ADB」。",
+  "adbEnv.hintGeneric": "請安裝 Android Platform Tools 並確保 adb 位於系統 PATH 或程式同級目錄，然後點擊「重新偵測 ADB」。",
+  "adbEnv.wirelessAlt": "提示：若僅使用手機端 Companion App 進行 mTLS 全無線備份，則無需安裝 ADB。"
 }

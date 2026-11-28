@@ -15,6 +15,8 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -156,21 +158,76 @@ type Client struct {
 }
 
 // NewClient locates the adb binary (or uses adbPath if specified) and returns a Client.
+// When adbPath is empty, it checks bundled locations relative to the running executable
+// before falling back to the system PATH.
 func NewClient(adbPath string) (*Client, error) {
 	bin := strings.TrimSpace(adbPath)
 	if bin == "" {
+		if exePath, err := os.Executable(); err == nil {
+			if resolvedExe, symErr := filepath.EvalSymlinks(exePath); symErr == nil {
+				exePath = resolvedExe
+			}
+			if bundled := resolveADBBinaryInDir(filepath.Dir(exePath)); bundled != "" {
+				bin = bundled
+			}
+		}
+	}
+	if bin == "" {
 		resolved, err := exec.LookPath("adb")
 		if err != nil {
-			return nil, fmt.Errorf("adb binary not found in PATH: %w", err)
+			return nil, fmt.Errorf("adb binary not found next to executable or in PATH: %w", err)
 		}
 		bin = resolved
 	}
 	return &Client{runner: &ExecRunner{ADBPath: bin}}, nil
 }
 
+func resolveADBBinaryInDir(exeDir string) string {
+	if strings.TrimSpace(exeDir) == "" {
+		return ""
+	}
+	adbName := "adb"
+	if runtime.GOOS == "windows" {
+		adbName = "adb.exe"
+	}
+	candidates := []string{
+		filepath.Join(exeDir, adbName),
+		filepath.Join(exeDir, "bin", adbName),
+		filepath.Join(exeDir, "platform-tools", adbName),
+	}
+	for _, cand := range candidates {
+		if isUsableADBBinary(cand) {
+			return cand
+		}
+	}
+	return ""
+}
+
+func isUsableADBBinary(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	return info.Mode()&0o111 != 0
+}
+
 // NewClientWithRunner constructs a Client using a custom Runner.
 func NewClientWithRunner(r Runner) *Client {
 	return &Client{runner: r}
+}
+
+// BinaryPath returns the resolved adb executable path when backed by ExecRunner.
+func (c *Client) BinaryPath() string {
+	if c == nil {
+		return ""
+	}
+	if er, ok := c.runner.(*ExecRunner); ok {
+		return er.ADBPath
+	}
+	return ""
 }
 
 // DefaultExcludes returns default noisy/transient paths skipped during /sdcard scans.

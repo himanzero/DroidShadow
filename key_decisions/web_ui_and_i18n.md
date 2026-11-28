@@ -36,7 +36,7 @@
   - Introduce `VaultManager` (`server/internal/api/vault.go`) persisting `last_repo_path` and `recent_repos` in `app.json` under `os.UserConfigDir()/DriodShadow/`, defaulting first-time users to `~/DriodShadowVault`.
   - Expose `/api/v1/vault/status`, `/inspect`, `/init`, `/unlock`, and `/lock` endpoints while returning `423 Locked` (`vault_locked`) on protected data routes and `400` (`invalid_password`) on wrong vault passphrases (keeping `401` strictly for `--token` Bearer auth).
   - Running `driodshadow` with zero arguments (or `desktop`) checks for an existing healthy instance on `127.0.0.1:8765`, binds with port fallback (`+1..+20`), and automatically launches the default OS browser.
-  - Provide `scripts/build_macos_app.sh` to package a double-clickable `DriodShadow.app` bundle (`LSUIElement=true`) with Homebrew/local `PATH` wiring so Finder-launched instances detect `adb` cleanly.
+  - Provide `scripts/build_macos_app.sh` (with `--adb <path>`) to package a double-clickable `DriodShadow.app` bundle (`LSUIElement=true`) with optional bundled `adb` in `Contents/MacOS/adb`, Homebrew/local `PATH` wiring, and executable-relative `adb` lookup (`<exeDir>/adb`, `bin/adb`, `platform-tools/adb` before `PATH`), alongside `.github/workflows/release.yml` for cross-platform release archives bundling minimal official `adb` binaries.
 - **Consequences**: Users can double-click `DriodShadow.app` or run `./driodshadow` with zero arguments, set up or unlock a vault directly in the browser, switch/lock vaults dynamically, and see USB phones light up automatically via visibility-aware polling.
 
 ## Decision 5: Native macOS Menu Bar Host & Cross-Platform Graceful Shutdown

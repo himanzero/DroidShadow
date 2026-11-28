@@ -611,6 +611,15 @@ export const App: React.FC = () => {
                     snapshot={selectedSnapshot}
                     backupRunning={adbBackup.state === 'running' || restoreState.state === 'running'}
                     onGCComplete={() => void refreshAll()}
+                    onRefreshADB={() => {
+                      fetchADBDevices()
+                        .then((devs) => setAdbDevices(devs))
+                        .catch((err: unknown) => {
+                          if (err instanceof UnauthorizedError) {
+                            setAuthNeeded(true);
+                          }
+                        });
+                    }}
                   />
                 )}
               </div>

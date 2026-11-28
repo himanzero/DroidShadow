@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -1876,5 +1877,74 @@ func TestOpenRemoteFileRawMkshPermissionDeniedSkippedCleanly(t *testing.T) {
 	}
 	if res.Snapshot.Incomplete || res.SkippedFiles != 1 || len(res.Snapshot.Files) != 1 || res.Snapshot.Files[0].Path != "DCIM/good.jpg" {
 		t.Fatalf("unexpected backup result: res=%+v snap=%+v", res, res.Snapshot)
+	}
+}
+
+func TestResolveADBBinaryInDir(t *testing.T) {
+	adbName := "adb"
+	if runtime.GOOS == "windows" {
+		adbName = "adb.exe"
+	}
+
+	t.Run("empty dir returns empty", func(t *testing.T) {
+		if got := resolveADBBinaryInDir(""); got != "" {
+			t.Fatalf("expected empty string, got %q", got)
+		}
+	})
+
+	t.Run("prefers sibling binary over bin and platform-tools", func(t *testing.T) {
+		dir := t.TempDir()
+		sibling := filepath.Join(dir, adbName)
+		binPath := filepath.Join(dir, "bin", adbName)
+		ptPath := filepath.Join(dir, "platform-tools", adbName)
+		for _, p := range []string{sibling, binPath, ptPath} {
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("stub"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := resolveADBBinaryInDir(dir); got != sibling {
+			t.Fatalf("expected %q, got %q", sibling, got)
+		}
+	})
+
+	t.Run("falls back to bin and platform-tools", func(t *testing.T) {
+		dir := t.TempDir()
+		ptPath := filepath.Join(dir, "platform-tools", adbName)
+		if err := os.MkdirAll(filepath.Dir(ptPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(ptPath, []byte("stub"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if got := resolveADBBinaryInDir(dir); got != ptPath {
+			t.Fatalf("expected %q, got %q", ptPath, got)
+		}
+
+		binPath := filepath.Join(dir, "bin", adbName)
+		if err := os.MkdirAll(filepath.Dir(binPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(binPath, []byte("stub"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if got := resolveADBBinaryInDir(dir); got != binPath {
+			t.Fatalf("expected %q, got %q", binPath, got)
+		}
+	})
+
+	if runtime.GOOS != "windows" {
+		t.Run("skips non-executable file on unix", func(t *testing.T) {
+			dir := t.TempDir()
+			sibling := filepath.Join(dir, adbName)
+			if err := os.WriteFile(sibling, []byte("not-exec"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if got := resolveADBBinaryInDir(dir); got != "" {
+				t.Fatalf("expected non-executable file to be skipped, got %q", got)
+			}
+		})
 	}
 }

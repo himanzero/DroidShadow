@@ -438,5 +438,17 @@
   "stage.lockPromptCancel": "キャンセル",
   "stage.lockPromptSkip": "撮影をスキップして開始",
   "stage.lockPromptRetry": "解除済み・続行",
-  "stage.lockPromptChecking": "確認中…"
+  "stage.lockPromptChecking": "確認中…",
+  "diag.hostEnv": "ホスト環境",
+  "diag.adbPath": "ADB バイナリパス",
+  "adbEnv.missingTitle": "ADB ツールが見つかりません",
+  "adbEnv.redetectBtn": "ADB を再検出",
+  "adbEnv.checkingBtn": "検出中…",
+  "adbEnv.copyBtn": "コピー",
+  "adbEnv.copiedBtn": "コピー済み",
+  "adbEnv.hintMacos": "Homebrew で Android Platform Tools をインストール（または adb を実行ファイルと同じフォルダに配置）し、「ADB を再検出」をクリックしてください。",
+  "adbEnv.hintWindows": "winget で Android Platform Tools をインストール（または adb.exe を driodshadow.exe と同じフォルダに配置）し、「ADB を再検出」をクリックしてください。",
+  "adbEnv.hintLinux": "パッケージマネージャで adb をインストール（Debian/Ubuntu では udev 権限も設定されます）し、「ADB を再検出」をクリックしてください。",
+  "adbEnv.hintGeneric": "Android Platform Tools をインストールして PATH または実行ファイルと同じフォルダに配置し、「ADB を再検出」をクリックしてください。",
+  "adbEnv.wirelessAlt": "ヒント: Companion App を使った mTLS ワイヤレスバックアップのみを利用する場合、ADB は不要です。"
 }

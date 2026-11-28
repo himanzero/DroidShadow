@@ -8,7 +8,9 @@ import {
   type Snapshot,
 } from '../lib/api';
 import { formatBytes, shortHash } from '../lib/format';
+import { ADBEnvGuide, formatHostEnvLabel } from './ADBEnvGuide';
 import { EditorialCard } from './EditorialCard';
+import { RefreshIcon } from './Icons';
 import { LiquidDot } from './LiquidDot';
 
 interface DiagnosticsPanelProps {
@@ -17,6 +19,7 @@ interface DiagnosticsPanelProps {
   snapshot: Snapshot | null;
   backupRunning?: boolean;
   onGCComplete?: () => void;
+  onRefreshADB?: () => void;
 }
 
 export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
@@ -25,6 +28,7 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
   snapshot,
   backupRunning = false,
   onGCComplete,
+  onRefreshADB,
 }) => {
   const { t } = useI18n();
   const [keepLast, setKeepLast] = useState<number>(0);
@@ -99,8 +103,33 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
       </EditorialCard>
 
       <EditorialCard stagger={2} tilt={false}>
-        <div className="kicker">{t('diag.adbTitle')}</div>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            marginBottom: 8,
+          }}
+        >
+          <div className="kicker" style={{ marginBottom: 0 }}>{t('diag.adbTitle')}</div>
+          {onRefreshADB && (
+            <button
+              type="button"
+              className="editorial-btn"
+              style={{ padding: '4px 10px', fontSize: 12 }}
+              onClick={onRefreshADB}
+            >
+              <RefreshIcon size={13} />
+              <span>{t('adbEnv.redetectBtn')}</span>
+            </button>
+          )}
+        </div>
         <div className="kv-list">
+          <div className="kv-row">
+            <span style={{ color: 'var(--fg-muted)' }}>{t('diag.hostEnv')}</span>
+            <span className="font-mono-num">{formatHostEnvLabel(adbDevices)}</span>
+          </div>
           <div className="kv-row">
             <span style={{ color: 'var(--fg-muted)' }}>{t('diag.adbAvailable')}</span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -108,6 +137,18 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
               <span>{adbDevices?.available ? t('diag.yes') : t('diag.no')}</span>
             </span>
           </div>
+          {adbDevices?.adb_path && (
+            <div className="kv-row">
+              <span style={{ color: 'var(--fg-muted)' }}>{t('diag.adbPath')}</span>
+              <span
+                className="font-mono-num"
+                style={{ fontSize: 12, maxWidth: '65%', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                title={adbDevices.adb_path}
+              >
+                {adbDevices.adb_path}
+              </span>
+            </div>
+          )}
           {(adbDevices?.devices ?? []).map((d) => (
             <div className="kv-row" key={d.serial}>
               <span className="font-mono-num">{d.serial}</span>
@@ -124,6 +165,9 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
             </div>
           )}
         </div>
+        {adbDevices !== null && !adbDevices.available && (
+          <ADBEnvGuide adbDevices={adbDevices} onRedetect={onRefreshADB} compact />
+        )}
       </EditorialCard>
 
       {snapshot && (
