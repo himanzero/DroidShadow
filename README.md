@@ -1,5 +1,15 @@
 # DroidShadow
 
+[![Release](https://img.shields.io/github/v/release/himanzero/DroidShadow)](https://github.com/himanzero/DroidShadow/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/himanzero/DroidShadow/total)](https://github.com/himanzero/DroidShadow/releases)
+[![Stars](https://img.shields.io/github/stars/himanzero/DroidShadow?style=flat)](https://github.com/himanzero/DroidShadow/stargazers)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows%20%7C%20Android-blue.svg)](#prerequisites-macos--linux--windows)
+[![Go](https://img.shields.io/badge/Go-1.27%2B-00ADD8.svg)](https://go.dev/)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.3%2B-7F52FF.svg)](https://kotlinlang.org/)
+[![React](https://img.shields.io/badge/React-19-61DAFB.svg)](https://react.dev/)
+[![Android](https://img.shields.io/badge/Android-Non--Root%20Companion-3DDC84.svg)](#android-companion-app-contacts-sms-call-logs--calendar)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
 ![DroidShadow Social Preview](docs/assets/social-preview.png)
 
 **DroidShadow** is an open-source, **non-root** encrypted full & incremental backup system for Android devices. It backs up your phone efficiently to a personal computer (**macOS / Linux / Windows**) or LAN host with content-defined deduplication, immutable snapshot timelines, and an embedded local Web UI.
