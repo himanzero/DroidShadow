@@ -30,8 +30,11 @@ import com.droidshadow.companion.model.PairExchangeReq
 import com.droidshadow.companion.model.SmsRecord
 import com.droidshadow.companion.model.SnapshotSummary
 import com.droidshadow.companion.model.StartSessionReq
+import com.droidshadow.companion.net.AdbDeviceIdentityResult
+import com.droidshadow.companion.net.DeviceIdentityStore
 import com.droidshadow.companion.net.DroidShadowClient
 import com.droidshadow.companion.net.MTLSStore
+import com.droidshadow.companion.net.PendingHardwareIdentityConfirmation
 import com.droidshadow.companion.sms.DefaultSmsHelper
 import com.droidshadow.companion.sync.SyncScheduler
 import kotlinx.coroutines.CancellationException
@@ -93,6 +96,14 @@ data class MainUiState(
     val mtlsDeviceId: String = "",
     val mtlsCaFingerprint: String = "",
     val mtlsServerUrl: String = "",
+    val effectiveDeviceId: String = "",
+    val hardwareDeviceBound: Boolean = false,
+    val hardwareDeviceModel: String = "",
+    val hardwareSyncedAt: Long = 0L,
+    val identitySyncing: Boolean = false,
+    val identitySyncMessage: String = "",
+    val identitySyncError: String = "",
+    val pendingHardwareConfirmation: PendingHardwareIdentityConfirmation? = null,
     val pcAdbRunning: Boolean = false,
     val pcAdbStatusText: String = "",
     val pcAdbError: String = "",
@@ -126,6 +137,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefs = application.getSharedPreferences("droidshadow_prefs", Context.MODE_PRIVATE)
     private val mtlsStore = MTLSStore(application)
+    private val deviceIdentityStore = DeviceIdentityStore(application)
     private val json = Json {
         encodeDefaults = true
         ignoreUnknownKeys = true
@@ -150,6 +162,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun buildInitialState(): MainUiState {
         val ctx = getApplication<Application>()
         val mtls = mtlsStore.state()
+        val profile = ContentExtractor.buildDeviceProfile()
+        val identity = deviceIdentityStore.state()
+        val effectiveDevId = deviceIdentityStore.resolveEffectiveDeviceId(
+            manufacturer = profile.manufacturer,
+            model = profile.model,
+        )
         val savedUrl = prefs.getString("server_url", null)?.trim().orEmpty()
         val initialUrl = when {
             savedUrl.isNotEmpty() && !(savedUrl == "http://127.0.0.1:8765" && mtls.paired && mtls.serverUrl.isNotBlank()) -> savedUrl
@@ -189,6 +207,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             mtlsDeviceId = mtls.deviceId,
             mtlsCaFingerprint = mtls.caFingerprint,
             mtlsServerUrl = mtls.serverUrl,
+            effectiveDeviceId = effectiveDevId,
+            hardwareDeviceBound = identity.isHardwareBound,
+            hardwareDeviceModel = identity.hardwareDeviceModel,
+            hardwareSyncedAt = identity.hardwareSyncedAt,
             bgSyncEnabled = prefs.getBoolean("bg_sync_enabled", false),
             bgIntervalHours = prefs.getLong("bg_interval_hours", 12L),
             bgRequireCharging = prefs.getBoolean("bg_require_charging", true),
@@ -254,11 +276,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val kp = MTLSStore.generateKeyPairAndSPKI()
                 val profile = ContentExtractor.buildDeviceProfile()
-                val devId = "${profile.manufacturer}-${profile.model}"
-                    .lowercase()
-                    .replace(Regex("[^a-z0-9._-]+"), "-")
-                    .trim('-')
-                    .ifEmpty { "android-companion" }
+                val devId = deviceIdentityStore.resolveEffectiveDeviceId(
+                    manufacturer = profile.manufacturer,
+                    model = profile.model,
+                )
 
                 val resp = DroidShadowClient.exchangePairing(
                     serverUrl = serverUrl,
@@ -325,6 +346,127 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 pairingMessage = "",
                 pairingError = "",
             )
+        }
+    }
+
+    fun onCandidateHardwareIdentity(hardwareDeviceId: String, deviceModel: String) {
+        val currentBoundId = deviceIdentityStore.state().hardwareDeviceId
+        val pending = DeviceIdentityStore.evaluateCandidate(
+            currentHardwareId = currentBoundId,
+            incomingDeviceId = hardwareDeviceId,
+            incomingDeviceModel = deviceModel,
+        ) ?: return
+        _uiState.update { it.copy(pendingHardwareConfirmation = pending) }
+    }
+
+    fun confirmHardwareIdentityBinding(onSuccessHaptic: () -> Unit = {}) {
+        val pending = _uiState.value.pendingHardwareConfirmation ?: return
+        val ctx = getApplication<Application>()
+        if (deviceIdentityStore.bindHardwareId(pending.incomingDeviceId, pending.incomingDeviceModel)) {
+            val profile = ContentExtractor.buildDeviceProfile()
+            val identity = deviceIdentityStore.state()
+            val effectiveDevId = deviceIdentityStore.resolveEffectiveDeviceId(
+                manufacturer = profile.manufacturer,
+                model = profile.model,
+            )
+            _uiState.update {
+                it.copy(
+                    effectiveDeviceId = effectiveDevId,
+                    hardwareDeviceBound = identity.isHardwareBound,
+                    hardwareDeviceModel = identity.hardwareDeviceModel,
+                    hardwareSyncedAt = identity.hardwareSyncedAt,
+                    pendingHardwareConfirmation = null,
+                    identitySyncMessage = ctx.getString(R.string.identity_sync_bound_success, effectiveDevId),
+                    identitySyncError = "",
+                )
+            }
+            onSuccessHaptic()
+        } else {
+            _uiState.update { it.copy(pendingHardwareConfirmation = null) }
+        }
+    }
+
+    fun dismissHardwareIdentityConfirmation() {
+        _uiState.update { it.copy(pendingHardwareConfirmation = null) }
+    }
+
+    fun syncHardwareIdentityFromPc() {
+        val state = _uiState.value
+        if (state.identitySyncing) return
+        val ctx = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update {
+                it.copy(
+                    identitySyncing = true,
+                    identitySyncMessage = "",
+                    identitySyncError = "",
+                )
+            }
+            try {
+                when (val result = DroidShadowClient.fetchAdbDeviceIdentity(state.serverUrl, state.token, mtlsStore)) {
+                    is AdbDeviceIdentityResult.Success -> {
+                        val currentBoundId = deviceIdentityStore.state().hardwareDeviceId
+                        val pending = DeviceIdentityStore.evaluateCandidate(
+                            currentHardwareId = currentBoundId,
+                            incomingDeviceId = result.hardwareDeviceId,
+                            incomingDeviceModel = result.deviceModel,
+                        )
+                        if (pending == null) {
+                            _uiState.update {
+                                it.copy(
+                                    identitySyncing = false,
+                                    identitySyncMessage = ctx.getString(
+                                        R.string.identity_sync_already_bound,
+                                        result.hardwareDeviceId,
+                                    ),
+                                    identitySyncError = "",
+                                )
+                            }
+                        } else {
+                            _uiState.update {
+                                it.copy(
+                                    identitySyncing = false,
+                                    pendingHardwareConfirmation = pending,
+                                )
+                            }
+                        }
+                    }
+                    AdbDeviceIdentityResult.NoDevice -> {
+                        _uiState.update {
+                            it.copy(
+                                identitySyncing = false,
+                                identitySyncError = ctx.getString(R.string.identity_sync_err_no_device),
+                            )
+                        }
+                    }
+                    AdbDeviceIdentityResult.MultipleDevices -> {
+                        _uiState.update {
+                            it.copy(
+                                identitySyncing = false,
+                                identitySyncError = ctx.getString(R.string.identity_sync_err_multiple_devices),
+                            )
+                        }
+                    }
+                    is AdbDeviceIdentityResult.Error -> {
+                        _uiState.update {
+                            it.copy(
+                                identitySyncing = false,
+                                identitySyncError = ctx.getString(R.string.identity_sync_err_failed, result.message),
+                            )
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        identitySyncing = false,
+                        identitySyncError = ctx.getString(
+                            R.string.identity_sync_err_failed,
+                            e.message ?: e.javaClass.simpleName,
+                        ),
+                    )
+                }
+            }
         }
     }
 
@@ -473,9 +615,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             try {
                 val excludes = performExcludesSync(state.serverUrl, state.token)
+                val profile = ContentExtractor.buildDeviceProfile()
+                val devId = deviceIdentityStore.resolveEffectiveDeviceId(
+                    manufacturer = profile.manufacturer,
+                    model = profile.model,
+                )
                 var status = DroidShadowClient.triggerPcAdbBackup(
                     baseUrl = state.serverUrl,
                     token = state.token,
+                    deviceId = devId,
                     mtlsStore = mtlsStore,
                     excludes = excludes,
                 )
@@ -709,9 +857,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             try {
                 val profile = ContentExtractor.buildDeviceProfile()
-                val devId = state.mtlsDeviceId.ifBlank {
-                    "${profile.manufacturer}-${profile.model}".lowercase().replace(' ', '-')
-                }
+                val devId = deviceIdentityStore.resolveEffectiveDeviceId(
+                    manufacturer = profile.manufacturer,
+                    model = profile.model,
+                )
                 val session = DroidShadowClient.startSession(
                     baseUrl = effectiveBaseUrl,
                     token = effectiveToken,

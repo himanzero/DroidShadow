@@ -1,5 +1,6 @@
 package com.droidshadow.companion.net
 
+import com.droidshadow.companion.model.AdbDeviceIdentityResp
 import com.droidshadow.companion.model.AdbExcludesPutReq
 import com.droidshadow.companion.model.AdbExcludesResp
 import com.droidshadow.companion.model.ChunkPutResp
@@ -30,6 +31,13 @@ import java.nio.charset.StandardCharsets
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLSocketFactory
+
+sealed interface AdbDeviceIdentityResult {
+    data class Success(val hardwareDeviceId: String, val deviceModel: String) : AdbDeviceIdentityResult
+    data object NoDevice : AdbDeviceIdentityResult
+    data object MultipleDevices : AdbDeviceIdentityResult
+    data class Error(val statusCode: Int, val message: String) : AdbDeviceIdentityResult
+}
 
 /**
  * Lightweight HTTP/mTLS v1 client talking to the DroidShadow Go server.
@@ -267,19 +275,66 @@ object DroidShadowClient {
         return json.decodeFromString(AdbExcludesResp.serializer(), raw)
     }
 
+    fun fetchAdbDeviceIdentity(
+        baseUrl: String,
+        token: String,
+        mtlsStore: MTLSStore? = null,
+    ): AdbDeviceIdentityResult {
+        val mtls = mtlsConfigIfNeeded(baseUrl, mtlsStore)
+        val resp = requestRaw(
+            method = "GET",
+            url = "${normalizeBase(baseUrl)}/api/v1/adb/device-identity",
+            token = token,
+            bodyBytes = null,
+            contentType = null,
+            sslSocketFactory = mtls?.sslSocketFactory,
+            hostnameVerifier = mtls?.hostnameVerifier,
+        )
+        return parseAdbDeviceIdentityResponse(resp.statusCode, resp.body, resp.responseMessage)
+    }
+
+    internal fun parseAdbDeviceIdentityResponse(
+        statusCode: Int,
+        body: String,
+        responseMessage: String = "",
+    ): AdbDeviceIdentityResult = when (statusCode) {
+        200 -> {
+            try {
+                val parsed = json.decodeFromString(AdbDeviceIdentityResp.serializer(), body)
+                val hwId = parsed.hardwareDeviceId.trim()
+                if (hwId.isEmpty()) {
+                    AdbDeviceIdentityResult.Error(statusCode, "Missing hardware_device_id")
+                } else {
+                    AdbDeviceIdentityResult.Success(
+                        hardwareDeviceId = hwId,
+                        deviceModel = parsed.deviceModel.trim(),
+                    )
+                }
+            } catch (e: Exception) {
+                AdbDeviceIdentityResult.Error(statusCode, e.message ?: "Invalid JSON")
+            }
+        }
+        404 -> AdbDeviceIdentityResult.NoDevice
+        409 -> AdbDeviceIdentityResult.MultipleDevices
+        else -> AdbDeviceIdentityResult.Error(
+            statusCode = statusCode,
+            message = "HTTP $statusCode: ${body.ifBlank { responseMessage }}",
+        )
+    }
+
     fun triggerPcAdbBackup(
         baseUrl: String,
         token: String,
+        deviceId: String,
         mtlsStore: MTLSStore? = null,
         excludes: List<String>? = null,
     ): PcAdbBackupStatusResp {
         val mtls = mtlsConfigIfNeeded(baseUrl, mtlsStore)
-        val devId = mtlsStore?.state()?.deviceId?.trim().orEmpty()
         val payload = json.encodeToString(
             TriggerPcAdbBackupReq.serializer(),
             TriggerPcAdbBackupReq(
                 includeCompanion = false,
-                deviceId = devId,
+                deviceId = deviceId.trim(),
                 excludes = excludes,
             ),
         )
@@ -367,6 +422,12 @@ object DroidShadowClient {
     private fun normalizeBase(raw: String): String =
         raw.trim().trimEnd('/')
 
+    private data class RawHttpResponse(
+        val statusCode: Int,
+        val body: String,
+        val responseMessage: String,
+    )
+
     private fun request(
         method: String,
         url: String,
@@ -378,6 +439,34 @@ object DroidShadowClient {
         bodyOffset: Int = 0,
         bodyLength: Int = bodyBytes?.size ?: 0,
     ): String {
+        val resp = requestRaw(
+            method = method,
+            url = url,
+            token = token,
+            bodyBytes = bodyBytes,
+            contentType = contentType,
+            sslSocketFactory = sslSocketFactory,
+            hostnameVerifier = hostnameVerifier,
+            bodyOffset = bodyOffset,
+            bodyLength = bodyLength,
+        )
+        if (resp.statusCode !in 200..299) {
+            throw IOException("HTTP ${resp.statusCode}: ${resp.body.ifBlank { resp.responseMessage }}")
+        }
+        return resp.body
+    }
+
+    private fun requestRaw(
+        method: String,
+        url: String,
+        token: String,
+        bodyBytes: ByteArray?,
+        contentType: String?,
+        sslSocketFactory: SSLSocketFactory? = null,
+        hostnameVerifier: HostnameVerifier? = null,
+        bodyOffset: Int = 0,
+        bodyLength: Int = bodyBytes?.size ?: 0,
+    ): RawHttpResponse {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             if (this is HttpsURLConnection) {
                 if (sslSocketFactory != null) {
@@ -411,10 +500,11 @@ object DroidShadowClient {
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) {
-                throw IOException("HTTP $code: ${text.ifBlank { conn.responseMessage.orEmpty() }}")
-            }
-            return text
+            return RawHttpResponse(
+                statusCode = code,
+                body = text,
+                responseMessage = conn.responseMessage.orEmpty(),
+            )
         } finally {
             conn.disconnect()
         }

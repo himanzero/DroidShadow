@@ -451,5 +451,7 @@
   "adbEnv.hintWindows": "Install Android Platform Tools on Windows via winget (or place adb.exe next to droidshadow.exe), then restart DroidShadow or click Re-detect ADB.",
   "adbEnv.hintLinux": "Install adb via your package manager (also sets up USB udev permissions on Debian/Ubuntu), then click Re-detect ADB.",
   "adbEnv.hintGeneric": "Install Android Platform Tools and ensure adb is on PATH (or next to the DroidShadow binary), then click Re-detect ADB.",
-  "adbEnv.wirelessAlt": "Tip: You can also use mTLS All-Wireless Backup with the Android Companion App without installing ADB."
+  "adbEnv.wirelessAlt": "Tip: You can also use mTLS All-Wireless Backup with the Android Companion App without installing ADB.",
+  "timeline.unknownDevice": "Unknown device",
+  "timeline.deviceTooltip": "Device: {device}"
 }

@@ -451,5 +451,7 @@
   "adbEnv.hintWindows": "可通过 winget 安装 Android Platform Tools（或将 adb.exe 与配套 DLL 放在 droidshadow.exe 同级目录），安装后点击「重新检测 ADB」。",
   "adbEnv.hintLinux": "建议通过系统包管理器安装 adb（Debian/Ubuntu 会顺带配置 USB udev 权限），完成后点击「重新检测 ADB」。",
   "adbEnv.hintGeneric": "请安装 Android Platform Tools 并确保 adb 在系统 PATH 或程序同级目录中，然后点击「重新检测 ADB」。",
-  "adbEnv.wirelessAlt": "提示：如果只使用手机端 Companion App 进行 mTLS 全无线备份，则无需安装 ADB。"
+  "adbEnv.wirelessAlt": "提示：如果只使用手机端 Companion App 进行 mTLS 全无线备份，则无需安装 ADB。",
+  "timeline.unknownDevice": "未知设备",
+  "timeline.deviceTooltip": "设备：{device}"
 }

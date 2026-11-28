@@ -450,5 +450,7 @@
   "adbEnv.hintWindows": "Instala Android Platform Tools en Windows con winget (o coloca adb.exe junto a droidshadow.exe) y pulsa Volver a detectar ADB.",
   "adbEnv.hintLinux": "Instala adb con tu gestor de paquetes (también configura permisos udev USB en Debian/Ubuntu) y pulsa Volver a detectar ADB.",
   "adbEnv.hintGeneric": "Instala Android Platform Tools en el PATH (o junto al binario) y pulsa Volver a detectar ADB.",
-  "adbEnv.wirelessAlt": "Consejo: también puedes usar la copia de seguridad inalámbrica mTLS con la app Companion sin instalar ADB."
+  "adbEnv.wirelessAlt": "Consejo: también puedes usar la copia de seguridad inalámbrica mTLS con la app Companion sin instalar ADB.",
+  "timeline.unknownDevice": "Dispositivo desconocido",
+  "timeline.deviceTooltip": "Dispositivo: {device}"
 }

@@ -79,7 +79,7 @@ cat > "$OUT_APP/Contents/Info.plist" <<'EOF'
   <key>CFBundleShortVersionString</key>
   <string>0.1.0</string>
   <key>CFBundleVersion</key>
-  <string>001</string>
+  <string>002</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
   <key>LSUIElement</key>

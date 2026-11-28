@@ -3,6 +3,14 @@ import { useI18n } from '../i18n';
 import type { Snapshot } from '../lib/api';
 import { formatBytes, formatDateTime } from '../lib/format';
 import { EditorialCard } from './EditorialCard';
+import { SmartphoneIcon } from './Icons';
+
+function formatCompactDeviceId(id: string): string {
+  if (id.length <= 12) {
+    return id;
+  }
+  return `${id.slice(0, 4)}…${id.slice(-6)}`;
+}
 
 interface SnapshotTimelineProps {
   snapshots: Snapshot[];
@@ -66,6 +74,18 @@ export const SnapshotTimeline: React.FC<SnapshotTimelineProps> = ({
               const isSelected = snap.id === selectedId;
               const isConfirming = confirmId === snap.id;
               const isIncomplete = Boolean(snap.incomplete);
+              const deviceModel = snap.device_model?.trim() || '';
+              const deviceId = snap.device_id?.trim() || '';
+              const primaryDeviceLabel = deviceModel || deviceId || t('timeline.unknownDevice');
+              const showCompactId = Boolean(deviceModel && deviceId && deviceModel !== deviceId);
+              const isIdOnly = !deviceModel && Boolean(deviceId);
+              const deviceFullLabel = showCompactId
+                ? `${deviceModel} · ${deviceId}`
+                : primaryDeviceLabel;
+              const deviceTooltip = t('timeline.deviceTooltip', { device: deviceFullLabel });
+              const cardTooltip = snap.interrupt_reason
+                ? `${deviceTooltip} — ${snap.interrupt_reason}`
+                : deviceTooltip;
               return (
                 <div
                   key={snap.id}
@@ -74,7 +94,7 @@ export const SnapshotTimeline: React.FC<SnapshotTimelineProps> = ({
                   aria-selected={isSelected}
                   data-selected={isSelected ? 'true' : 'false'}
                   className={`timeline-card${isIncomplete ? ' timeline-card-incomplete' : ''}`}
-                  title={snap.interrupt_reason || undefined}
+                  title={cardTooltip}
                   onClick={() => onSelect(snap.id)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
@@ -136,6 +156,17 @@ export const SnapshotTimeline: React.FC<SnapshotTimelineProps> = ({
                 </div>
                 <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>
                   {formatDateTime(snap.created_at, locale)}
+                </div>
+                <div className="timeline-device-row" title={deviceTooltip}>
+                  <SmartphoneIcon size={12} className="timeline-device-icon" />
+                  <span className={`timeline-device-name${isIdOnly ? ' font-mono-num' : ''}`}>
+                    {primaryDeviceLabel}
+                  </span>
+                  {showCompactId && (
+                    <span className="timeline-device-id font-mono-num">
+                      {formatCompactDeviceId(deviceId)}
+                    </span>
+                  )}
                 </div>
                 <div
                   className="font-mono-num"

@@ -209,6 +209,114 @@ func (s *Server) handleADBDevices(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.currentADBDevicesPayload(ctx))
 }
 
+func (s *Server) handleADBDeviceIdentity(w http.ResponseWriter, r *http.Request) {
+	if !isLoopbackOrMTLS(r) {
+		writeError(w, http.StatusForbidden, "device identity lookup is restricted to local host or authenticated devices")
+		return
+	}
+
+	client, err := s.resolveADBClient()
+	if err != nil {
+		writeCodeError(w, http.StatusServiceUnavailable, err.Error(), "adb_unavailable")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	rawDevices, err := client.ListDevices(ctx)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+
+	online := make([]adb.Device, 0, len(rawDevices))
+	for _, d := range rawDevices {
+		if d.State == "device" {
+			online = append(online, d)
+		}
+	}
+
+	type probedIdentity struct {
+		identity  adb.DeviceIdentity
+		fromProps bool
+	}
+
+	results := make([]*probedIdentity, len(online))
+	var wg sync.WaitGroup
+	for i, d := range online {
+		wg.Add(1)
+		go func(idx int, dev adb.Device) {
+			defer wg.Done()
+			isWifi := dev.Transport == "wifi" || adb.IsWirelessSerial(dev.Serial)
+			infoCtx, infoCancel := context.WithTimeout(ctx, 3*time.Second)
+			info, infoErr := client.GetDeviceInfo(infoCtx, dev.Serial)
+			infoCancel()
+
+			if infoErr != nil {
+				if isWifi {
+					return
+				}
+				hwID := adb.ResolveHardwareSerial(dev.Serial, adb.DeviceInfo{Serial: dev.Serial})
+				if hwID == "" {
+					return
+				}
+				results[idx] = &probedIdentity{
+					identity: adb.DeviceIdentity{
+						HardwareDeviceID: hwID,
+						DeviceModel:      adb.ResolveDisplayModel(adb.DeviceInfo{}, dev.Model),
+					},
+					fromProps: false,
+				}
+				return
+			}
+
+			if isWifi {
+				s.markWifiVerifiedWithInfo(dev.Serial, info)
+			}
+			hwID := adb.ResolveHardwareSerial(dev.Serial, info)
+			if hwID == "" {
+				return
+			}
+			results[idx] = &probedIdentity{
+				identity: adb.DeviceIdentity{
+					HardwareDeviceID: hwID,
+					DeviceModel:      adb.ResolveDisplayModel(info, dev.Model),
+				},
+				fromProps: true,
+			}
+		}(i, d)
+	}
+	wg.Wait()
+
+	uniqueOrder := make([]string, 0, len(results))
+	uniqueMap := make(map[string]probedIdentity, len(results))
+	for _, res := range results {
+		if res == nil || res.identity.HardwareDeviceID == "" {
+			continue
+		}
+		hwID := res.identity.HardwareDeviceID
+		existing, exists := uniqueMap[hwID]
+		if !exists {
+			uniqueOrder = append(uniqueOrder, hwID)
+			uniqueMap[hwID] = *res
+			continue
+		}
+		if (!existing.fromProps && res.fromProps) || (existing.identity.DeviceModel == "" && res.identity.DeviceModel != "") {
+			uniqueMap[hwID] = *res
+		}
+	}
+
+	switch len(uniqueOrder) {
+	case 0:
+		writeCodeError(w, http.StatusNotFound, "no online ADB device connected", "no_adb_device")
+	case 1:
+		writeJSON(w, http.StatusOK, uniqueMap[uniqueOrder[0]].identity)
+	default:
+		writeCodeError(w, http.StatusConflict, "multiple ADB devices connected; keep only one device connected via ADB", "multiple_adb_devices")
+	}
+}
+
 func (s *Server) handleADBScreenState(w http.ResponseWriter, r *http.Request) {
 	client, err := s.resolveADBClient()
 	if err != nil {
@@ -383,7 +491,11 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 				if reversePort > 0 {
 					_ = client.ReversePort(ctx, res.Device.Serial, reversePort, reversePort)
 				}
-				if trigErr := client.TriggerCompanionSync(ctx, res.Device.Serial, reversePort, s.authToken); trigErr != nil {
+				identity := adb.DeviceIdentity{
+					HardwareDeviceID: adb.ResolveHardwareSerial(res.Device.Serial, res.Device),
+					DeviceModel:      adb.ResolveDisplayModel(res.Device, res.Device.Model),
+				}
+				if trigErr := client.TriggerCompanionSync(ctx, res.Device.Serial, reversePort, s.authToken, identity); trigErr != nil {
 					res.Warnings = append(res.Warnings, "companion sync trigger: "+trigErr.Error())
 				}
 			}
@@ -896,14 +1008,22 @@ func (s *Server) handleADBInstallCompanion(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	identity := client.ResolveDeviceIdentity(ctx, dev.Serial, dev.Model)
+	resp := map[string]any{
 		"ok":            true,
 		"serial":        dev.Serial,
 		"apk_path":      apkPath,
 		"reversed_port": reversePort,
 		"reverse_ok":    reverseOK,
 		"output":        out,
-	})
+	}
+	if identity.HardwareDeviceID != "" {
+		resp["hardware_device_id"] = identity.HardwareDeviceID
+	}
+	if identity.DeviceModel != "" {
+		resp["device_model"] = identity.DeviceModel
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleADBSyncCompanion(w http.ResponseWriter, r *http.Request) {
@@ -955,7 +1075,8 @@ func (s *Server) handleADBSyncCompanion(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	if err := client.TriggerCompanionSync(ctx, dev.Serial, reversePort, s.authToken); err != nil {
+	identity := client.ResolveDeviceIdentity(ctx, dev.Serial, dev.Model)
+	if err := client.TriggerCompanionSync(ctx, dev.Serial, reversePort, s.authToken, identity); err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
@@ -1094,7 +1215,8 @@ func (s *Server) handleADBRestoreCompanion(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	if err := client.TriggerCompanionRestore(ctx, dev.Serial, reversePort, s.authToken, snap.ID, targetKinds, filterID, selectedCount); err != nil {
+	identity := client.ResolveDeviceIdentity(ctx, dev.Serial, dev.Model)
+	if err := client.TriggerCompanionRestore(ctx, dev.Serial, reversePort, s.authToken, snap.ID, targetKinds, filterID, selectedCount, identity); err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}

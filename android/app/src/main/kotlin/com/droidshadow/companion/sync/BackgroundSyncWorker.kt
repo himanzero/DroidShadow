@@ -25,6 +25,7 @@ import com.droidshadow.companion.model.DatasetKind
 import com.droidshadow.companion.model.DeviceProfile
 import com.droidshadow.companion.model.SmsRecord
 import com.droidshadow.companion.model.StartSessionReq
+import com.droidshadow.companion.net.DeviceIdentityStore
 import com.droidshadow.companion.net.DroidShadowClient
 import com.droidshadow.companion.net.MTLSStore
 import kotlinx.serialization.builtins.ListSerializer
@@ -102,9 +103,11 @@ class BackgroundSyncWorker(
             }
 
             val profile = ContentExtractor.buildDeviceProfile()
-            val deviceId = paired.deviceId.ifBlank {
-                "${profile.manufacturer}-${profile.model}".lowercase().replace(' ', '-')
-            }
+            val deviceIdentityStore = DeviceIdentityStore(applicationContext)
+            val deviceId = deviceIdentityStore.resolveEffectiveDeviceId(
+                manufacturer = profile.manufacturer,
+                model = profile.model,
+            )
             val session = DroidShadowClient.startSession(
                 baseUrl = targetUrl,
                 token = token,

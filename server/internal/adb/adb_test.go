@@ -849,7 +849,11 @@ func TestTriggerCompanionRestore(t *testing.T) {
 	client := NewClientWithRunner(capRunner)
 	ctx := context.Background()
 
-	err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "tok'sec", "snap-001", []string{"contacts", "sms", "contacts"}, "flt-abc", 2)
+	id := DeviceIdentity{
+		HardwareDeviceID: "X6SERIAL",
+		DeviceModel:      "OPPO Find X6 Pro",
+	}
+	err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "tok'sec", "snap-001", []string{"contacts", "sms", "contacts"}, "flt-abc", 2, id)
 	if err != nil {
 		t.Fatalf("TriggerCompanionRestore failed: %v", err)
 	}
@@ -857,18 +861,104 @@ func TestTriggerCompanionRestore(t *testing.T) {
 		t.Fatalf("expected 1 adb invocation, got %d", len(capRunner.cmds))
 	}
 	got := capRunner.cmds[0]
-	if !strings.Contains(got, "ACTION_RESTORE_PERSONAL") || !strings.Contains(got, "--es snapshot_id 'snap-001'") || !strings.Contains(got, "--es kinds 'contacts,sms'") || !strings.Contains(got, "--es filter_id 'flt-abc'") || !strings.Contains(got, "--ei selected_count 2") {
+	if !strings.Contains(got, "ACTION_RESTORE_PERSONAL") ||
+		!strings.Contains(got, "--es snapshot_id 'snap-001'") ||
+		!strings.Contains(got, "--es kinds 'contacts,sms'") ||
+		!strings.Contains(got, "--es filter_id 'flt-abc'") ||
+		!strings.Contains(got, "--ei selected_count 2") ||
+		!strings.Contains(got, "--es hardware_device_id 'X6SERIAL'") ||
+		!strings.Contains(got, "--es hardware_device_model 'OPPO Find X6 Pro'") {
 		t.Fatalf("unexpected am start command: %s", got)
 	}
 
-	if err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "", "bad;id", []string{"contacts"}, "", 0); err == nil {
+	if err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "", "bad;id", []string{"contacts"}, "", 0, DeviceIdentity{}); err == nil {
 		t.Fatal("expected invalid snapshot_id to fail")
 	}
-	if err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "", "snap-001", []string{"bogus"}, "", 0); err == nil {
+	if err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "", "snap-001", []string{"bogus"}, "", 0, DeviceIdentity{}); err == nil {
 		t.Fatal("expected unsupported kind to fail")
 	}
-	if err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "", "snap-001", []string{"contacts"}, "bad;flt", 1); err == nil {
+	if err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "", "snap-001", []string{"contacts"}, "bad;flt", 1, DeviceIdentity{}); err == nil {
 		t.Fatal("expected invalid filter_id to fail")
+	}
+	if err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "", "snap-001", []string{"contacts"}, "", 0, DeviceIdentity{HardwareDeviceID: "-evil"}); err == nil {
+		t.Fatal("expected flag-like hardware_device_id to fail")
+	}
+	if err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "", "snap-001", []string{"contacts"}, "", 0, DeviceIdentity{HardwareDeviceID: "bad;id"}); err == nil {
+		t.Fatal("expected shell metacharacter hardware_device_id to fail")
+	}
+	if err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "", "snap-001", []string{"contacts"}, "", 0, DeviceIdentity{DeviceModel: "--flag"}); err == nil {
+		t.Fatal("expected flag-like hardware_device_model to fail")
+	}
+	if err := client.TriggerCompanionRestore(ctx, "X6SERIAL", 8765, "", "snap-001", []string{"contacts"}, "", 0, DeviceIdentity{DeviceModel: "bad\nmodel"}); err == nil {
+		t.Fatal("expected control-character hardware_device_model to fail")
+	}
+}
+
+func TestTriggerCompanionSyncIntentExtras(t *testing.T) {
+	capRunner := &captureShellRunner{}
+	client := NewClientWithRunner(capRunner)
+	ctx := context.Background()
+
+	err := client.TriggerCompanionSync(ctx, "X6SERIAL", 8765, "tok123", DeviceIdentity{
+		HardwareDeviceID: "X6SERIAL",
+		DeviceModel:      "Bob's $Phone (5G)",
+	})
+	if err != nil {
+		t.Fatalf("TriggerCompanionSync failed: %v", err)
+	}
+	if len(capRunner.cmds) != 1 {
+		t.Fatalf("expected 1 adb invocation, got %d", len(capRunner.cmds))
+	}
+	got := capRunner.cmds[0]
+	if !strings.Contains(got, "ACTION_SYNC_NOW") ||
+		!strings.Contains(got, "--es token 'tok123'") ||
+		!strings.Contains(got, "--es hardware_device_id 'X6SERIAL'") ||
+		!strings.Contains(got, `--es hardware_device_model 'Bob'\''s $Phone (5G)'`) {
+		t.Fatalf("unexpected am start sync command: %s", got)
+	}
+
+	// Empty identity omits both hardware extras cleanly.
+	capRunner.cmds = nil
+	if err := client.TriggerCompanionSync(ctx, "X6SERIAL", 8765, "", DeviceIdentity{}); err != nil {
+		t.Fatalf("TriggerCompanionSync empty identity failed: %v", err)
+	}
+	if len(capRunner.cmds) != 1 || strings.Contains(capRunner.cmds[0], "hardware_device_id") || strings.Contains(capRunner.cmds[0], "hardware_device_model") {
+		t.Fatalf("expected hardware extras omitted when empty, got: %v", capRunner.cmds)
+	}
+
+	// Injection attempts must be rejected before invoking adb.
+	capRunner.cmds = nil
+	for _, bad := range []DeviceIdentity{
+		{HardwareDeviceID: "-evil"},
+		{HardwareDeviceID: "id with space"},
+		{HardwareDeviceID: "id;rm -rf /"},
+		{DeviceModel: "-evil"},
+		{DeviceModel: "model\r\ninjected"},
+	} {
+		if err := client.TriggerCompanionSync(ctx, "X6SERIAL", 8765, "", bad); err == nil {
+			t.Fatalf("expected invalid identity %+v to be rejected", bad)
+		}
+	}
+	if len(capRunner.cmds) != 0 {
+		t.Fatalf("expected 0 adb invocations for rejected identities, got %d", len(capRunner.cmds))
+	}
+}
+
+func TestResolveHardwareSerial(t *testing.T) {
+	if got := ResolveHardwareSerial("192.168.1.50:40222", DeviceInfo{HardwareSerial: "HW123"}); got != "HW123" {
+		t.Fatalf("expected ro.serialno HW123, got %q", got)
+	}
+	if got := ResolveHardwareSerial("adb-HW456-xyz._adb-tls-connect._tcp", DeviceInfo{}); got != "HW456" {
+		t.Fatalf("expected mDNS serial HW456, got %q", got)
+	}
+	if got := ResolveHardwareSerial("USB789", DeviceInfo{}); got != "USB789" {
+		t.Fatalf("expected USB serial USB789, got %q", got)
+	}
+	if got := ResolveHardwareSerial("192.168.1.50:40222", DeviceInfo{}); got != "" {
+		t.Fatalf("expected empty hardware serial for unresolvable host:port, got %q", got)
+	}
+	if got := ResolveHardwareSerial("192.168.1.50:40222", DeviceInfo{HardwareSerial: "-bad;serial"}); got != "" {
+		t.Fatalf("expected unsafe hardware serial to be rejected, got %q", got)
 	}
 }
 
@@ -1286,7 +1376,9 @@ func TestBackupDeviceReusesProtocolV1BaselineWithMillisMtime(t *testing.T) {
 
 	m := &mockRunner{
 		devicesOut: "List of devices attached\n192.168.5.205:39821\tdevice product:PGEM10 model:PGEM10 device:OP528BL1\n",
-		propsOut:   "[ro.serialno]: [c8dd2c1c]\n[ro.product.model]: [PGEM10]\n",
+		propsOut: strings.Join([]string{
+			"OPPO", "PGEM10", "Find X6 Pro", "OPPO Find X6 Pro", "15", "35", "fp", "c8dd2c1c", "c8dd2c1c",
+		}, "\n"+propSeparator+"\n"),
 		files: map[string]*virtualFile{
 			"/sdcard/DCIM/Camera/IMG_001.jpg": {
 				data:     photoBytes,
@@ -1304,31 +1396,92 @@ func TestBackupDeviceReusesProtocolV1BaselineWithMillisMtime(t *testing.T) {
 		t.Fatalf("BackupDevice failed: %v", err)
 	}
 	if res.Snapshot.Stats.UnchangedFiles != 1 {
-		t.Fatalf("expected 1 unchanged file reused from protocol-v1 baseline, got %+v", res.Snapshot.Stats)
+		t.Fatalf("expected 1 unchanged file reused from protocol-v1 baseline via AltDeviceIDs, got %+v", res.Snapshot.Stats)
 	}
-	// Also verify that even if an older ADB snapshot exists (e.g. without AltDeviceIDs passed),
-	// a newer protocol-v1 snapshot matched by DeviceModel still takes precedence as baseline.
-	if err := r.WriteSnapshot(&repo.Snapshot{
+
+	// Verify that a newer protocol-v1 snapshot with matching hardware DeviceID ("c8dd2c1c")
+	// takes precedence over an older ADB snapshot even without AltDeviceIDs, while a same-model
+	// protocol-v1 snapshot from another phone ("oppo-pgem10-other") is never matched.
+	r2, err := repo.Init(filepath.Join(t.TempDir(), "vault2.shadowrepo"), "pw", nil)
+	if err != nil {
+		t.Fatalf("repo.Init vault2 failed: %v", err)
+	}
+	defer r2.Close()
+	putRes2, err := r2.PutStream(bytes.NewReader(photoBytes))
+	if err != nil {
+		t.Fatalf("PutStream vault2 failed: %v", err)
+	}
+	if err := r2.WriteSnapshot(&repo.Snapshot{
 		DeviceID:    "c8dd2c1c",
-		DeviceModel: "PGEM10",
+		DeviceModel: "OPPO Find X6 Pro",
 		Source:      "adb",
 		CreatedAt:   time.Now().Add(-2 * time.Hour).UTC(),
 	}); err != nil {
 		t.Fatalf("WriteSnapshot older adb failed: %v", err)
 	}
-	// Re-write priorSnap with newer timestamp so ListSnapshots returns it before the older adb snapshot.
-	priorSnap.CreatedAt = time.Now().Add(-30 * time.Minute).UTC()
-	if err := r.WriteSnapshot(priorSnap); err != nil {
-		t.Fatalf("WriteSnapshot newer protocol-v1 failed: %v", err)
+	// Another phone of the exact same model (different DeviceID) must NOT be used as baseline.
+	if err := r2.WriteSnapshot(&repo.Snapshot{
+		DeviceID:    "oppo-pgem10-other",
+		DeviceModel: "OPPO PGEM10",
+		Source:      "protocol-v1",
+		CreatedAt:   time.Now().Add(-45 * time.Minute).UTC(),
+		Files: []repo.FileEntry{
+			{
+				Path:        "DCIM/Camera/IMG_001.jpg",
+				Size:        int64(len(photoBytes)),
+				MtimeNs:     1700000100456000000,
+				Mode:        "660",
+				Chunks:      putRes2.Chunks,
+				ContentHash: putRes2.ContentHash,
+			},
+		},
+	}); err != nil {
+		t.Fatalf("WriteSnapshot other-device protocol-v1 failed: %v", err)
 	}
-	res2, err := BackupDevice(context.Background(), client, r, BackupOptions{
+	m.mu.Lock()
+	m.streamCount = 0
+	m.mu.Unlock()
+	resIsolated, err := BackupDevice(context.Background(), client, r2, BackupOptions{
 		RemoteRoot: "/sdcard",
 	})
 	if err != nil {
-		t.Fatalf("BackupDevice without AltDeviceIDs failed: %v", err)
+		t.Fatalf("BackupDevice isolated failed: %v", err)
 	}
-	if res2.Snapshot.Stats.UnchangedFiles != 1 {
-		t.Fatalf("expected 1 unchanged file when newer protocol-v1 snapshot coexists with older adb snapshot, got %+v", res2.Snapshot.Stats)
+	if resIsolated.Snapshot.Stats.UnchangedFiles != 0 || resIsolated.Snapshot.Stats.ChangedFiles != 1 {
+		t.Fatalf("expected same-model snapshot from different DeviceID not to match baseline, got %+v", resIsolated.Snapshot.Stats)
+	}
+
+	// Hardware-bound protocol-v1 snapshot with matching DeviceID ("c8dd2c1c") IS matched without AltDeviceIDs.
+	boundProto := &repo.Snapshot{
+		DeviceID:    "c8dd2c1c",
+		DeviceModel: "OPPO PGEM10",
+		Source:      "protocol-v1",
+		CreatedAt:   time.Now().Add(-10 * time.Minute).UTC(),
+		Files: []repo.FileEntry{
+			{
+				Path:        "DCIM/Camera/IMG_001.jpg",
+				Size:        int64(len(photoBytes)),
+				MtimeNs:     1700000100456000000,
+				Mode:        "660",
+				Chunks:      putRes2.Chunks,
+				ContentHash: putRes2.ContentHash,
+			},
+		},
+	}
+	if err := r2.WriteSnapshot(boundProto); err != nil {
+		t.Fatalf("WriteSnapshot bound protocol-v1 failed: %v", err)
+	}
+	m.mu.Lock()
+	m.streamCount = 0
+	m.mu.Unlock()
+	res2, err := BackupDevice(context.Background(), client, r2, BackupOptions{
+		RemoteRoot: "/sdcard",
+	})
+	if err != nil {
+		t.Fatalf("BackupDevice exact hardware DeviceID failed: %v", err)
+	}
+	if res2.Snapshot.Stats.UnchangedFiles != 1 || m.streamCount != 0 {
+		t.Fatalf("expected 1 unchanged file and 0 streams for exact hardware DeviceID match, got stats=%+v streams=%d", res2.Snapshot.Stats, m.streamCount)
 	}
 }
 
@@ -1653,7 +1806,7 @@ func TestWirelessBackupDefaultConcurrencyAndRetryRecovery(t *testing.T) {
 	}
 }
 
-func TestLayeredBaselineADBAndProtocolV1WithModelMatching(t *testing.T) {
+func TestLayeredBaselineADBAndProtocolV1ExactMatchAndModelIsolation(t *testing.T) {
 	ctx := context.Background()
 	r, err := repo.Init(filepath.Join(t.TempDir(), "vault.shadowrepo"), "pw", nil)
 	if err != nil {
@@ -1675,15 +1828,15 @@ func TestLayeredBaselineADBAndProtocolV1WithModelMatching(t *testing.T) {
 	newerPhoto := put("photo-v2")
 	companionPhoto := put("companion-photo")
 	calBlob := put(`[{"title":"Meeting"}]`)
-	contactsBlob := put(`[{"name":"Ada"}]`)
+	otherContactsBlob := put(`[{"name":"Stranger"}]`)
 
-	// Older complete ADB snapshot (has Android/data, Android/obb, and calendar).
+	// Older complete ADB snapshot for device X6SERIAL (has Android/data, Android/obb, and calendar).
 	adbSnap := &repo.Snapshot{
 		ID:          "20261121T080000Z-adb11111",
 		DeviceID:    "X6SERIAL",
 		DeviceModel: "OPPO Find X6 Pro",
 		Source:      "adb",
-		CreatedAt:   time.Now().Add(-2 * time.Hour).UTC(),
+		CreatedAt:   time.Now().Add(-3 * time.Hour).UTC(),
 		Files: []repo.FileEntry{
 			{Path: "Android/data/com.app/state.bin", Size: appState.TotalBytes, MtimeNs: 1700000100 * int64(time.Second), Mode: "660", Chunks: appState.Chunks, ContentHash: appState.ContentHash},
 			{Path: "Android/obb/com.game/main.obb", Size: obbData.TotalBytes, MtimeNs: 1700000101 * int64(time.Second), Mode: "660", Chunks: obbData.Chunks, ContentHash: obbData.ContentHash},
@@ -1697,24 +1850,24 @@ func TestLayeredBaselineADBAndProtocolV1WithModelMatching(t *testing.T) {
 		t.Fatalf("WriteSnapshot adbSnap failed: %v", err)
 	}
 
-	// Newer complete protocol-v1 snapshot (matches via devInfo.Model "PGEM10" against "OPPO PGEM10",
-	// even though displayModel is ColorOS marketing name "OPPO Find X6 Pro").
-	protoSnap := &repo.Snapshot{
-		ID:          "20261121T090000Z-prv22222",
-		DeviceID:    "oppo-pgem10",
-		DeviceModel: "OPPO PGEM10",
+	// Same-model protocol-v1 snapshot from a DIFFERENT phone ("X6SERIAL_OTHER"):
+	// must NEVER contaminate X6SERIAL's baseline or structured personal data.
+	otherPhoneSnap := &repo.Snapshot{
+		ID:          "20261121T083000Z-oth99999",
+		DeviceID:    "X6SERIAL_OTHER",
+		DeviceModel: "OPPO Find X6 Pro",
 		Source:      "protocol-v1",
-		CreatedAt:   time.Now().Add(-1 * time.Hour).UTC(),
+		CreatedAt:   time.Now().Add(-2 * time.Hour).UTC(),
 		Files: []repo.FileEntry{
 			{Path: "DCIM/Camera/shared.jpg", Size: newerPhoto.TotalBytes, MtimeNs: 1700000200456000000, Mode: "660", Chunks: newerPhoto.Chunks, ContentHash: newerPhoto.ContentHash},
 			{Path: "DCIM/Camera/companion.jpg", Size: companionPhoto.TotalBytes, MtimeNs: 1700000201789000000, Mode: "660", Chunks: companionPhoto.Chunks, ContentHash: companionPhoto.ContentHash},
 		},
 		Structured: map[string]repo.BlobRef{
-			"contacts": {Name: "contacts", Size: contactsBlob.TotalBytes, Chunks: contactsBlob.Chunks, ContentHash: contactsBlob.ContentHash, UpdatedAt: time.Now().UTC()},
+			"contacts": {Name: "contacts", Size: otherContactsBlob.TotalBytes, Chunks: otherContactsBlob.Chunks, ContentHash: otherContactsBlob.ContentHash, UpdatedAt: time.Now().UTC()},
 		},
 	}
-	if err := r.WriteSnapshot(protoSnap); err != nil {
-		t.Fatalf("WriteSnapshot protoSnap failed: %v", err)
+	if err := r.WriteSnapshot(otherPhoneSnap); err != nil {
+		t.Fatalf("WriteSnapshot otherPhoneSnap failed: %v", err)
 	}
 
 	m := &mockRunner{
@@ -1732,18 +1885,97 @@ func TestLayeredBaselineADBAndProtocolV1WithModelMatching(t *testing.T) {
 	}
 	client := NewClientWithRunner(m)
 
-	// Intentionally omit AltDeviceIDs so model matching ("OPPO PGEM10" vs devInfo.Model "PGEM10") must match protoSnap.
-	res, err := BackupDevice(ctx, client, r, BackupOptions{
+	// 1. Without a matching protocol-v1 DeviceID, only X6SERIAL's own adbSnap is used (2 files reused, 3 streamed),
+	// and otherPhoneSnap's contacts must NOT be inherited.
+	resIsolated, err := BackupDevice(ctx, client, r, BackupOptions{
 		RemoteRoot: "/sdcard",
 	})
 	if err != nil {
-		t.Fatalf("BackupDevice failed: %v", err)
+		t.Fatalf("BackupDevice isolated failed: %v", err)
+	}
+	if resIsolated.Snapshot.ParentID != adbSnap.ID {
+		t.Fatalf("expected ParentID=%s (ignoring otherPhoneSnap), got %s", adbSnap.ID, resIsolated.Snapshot.ParentID)
+	}
+	if resIsolated.Snapshot.Stats.UnchangedFiles != 2 || resIsolated.Snapshot.Stats.ChangedFiles != 3 || m.streamCount != 3 {
+		t.Fatalf("expected 2 unchanged and 3 streamed without model-only fallback, got stats=%+v streams=%d", resIsolated.Snapshot.Stats, m.streamCount)
+	}
+	if _, leaked := resIsolated.Snapshot.Structured["contacts"]; leaked {
+		t.Fatalf("other same-model phone contacts leaked into X6SERIAL snapshot")
+	}
+
+	// 2. With a hardware-bound protocol-v1 snapshot matching X6SERIAL exactly, layered adb + protocol-v1
+	// baseline merging reuses all 4 files (only 1 new file streamed) and inherits both calendar and contacts.
+	rLayered, err := repo.Init(filepath.Join(t.TempDir(), "vault-layered.shadowrepo"), "pw", nil)
+	if err != nil {
+		t.Fatalf("repo.Init layered failed: %v", err)
+	}
+	defer rLayered.Close()
+
+	putL := func(s string) repo.StreamResult {
+		res, putErr := rLayered.PutStream(strings.NewReader(s))
+		if putErr != nil {
+			t.Fatalf("PutStream layered failed: %v", putErr)
+		}
+		return res
+	}
+	lApp := putL("app-state-bytes")
+	lObb := putL("game-obb-bytes")
+	lOld := putL("photo-v1")
+	lNew := putL("photo-v2")
+	lComp := putL("companion-photo")
+	lCal := putL(`[{"title":"Meeting"}]`)
+	lContacts := putL(`[{"name":"Ada"}]`)
+
+	adbSnapL := &repo.Snapshot{
+		ID:          "20261121T080000Z-adb11111",
+		DeviceID:    "X6SERIAL",
+		DeviceModel: "OPPO Find X6 Pro",
+		Source:      "adb",
+		CreatedAt:   time.Now().Add(-2 * time.Hour).UTC(),
+		Files: []repo.FileEntry{
+			{Path: "Android/data/com.app/state.bin", Size: lApp.TotalBytes, MtimeNs: 1700000100 * int64(time.Second), Mode: "660", Chunks: lApp.Chunks, ContentHash: lApp.ContentHash},
+			{Path: "Android/obb/com.game/main.obb", Size: lObb.TotalBytes, MtimeNs: 1700000101 * int64(time.Second), Mode: "660", Chunks: lObb.Chunks, ContentHash: lObb.ContentHash},
+			{Path: "DCIM/Camera/shared.jpg", Size: lOld.TotalBytes, MtimeNs: 1700000102 * int64(time.Second), Mode: "660", Chunks: lOld.Chunks, ContentHash: lOld.ContentHash},
+		},
+		Structured: map[string]repo.BlobRef{
+			"calendar": {Name: "calendar", Size: lCal.TotalBytes, Chunks: lCal.Chunks, ContentHash: lCal.ContentHash, UpdatedAt: time.Now().UTC()},
+		},
+	}
+	if err := rLayered.WriteSnapshot(adbSnapL); err != nil {
+		t.Fatalf("WriteSnapshot adbSnapL failed: %v", err)
+	}
+	protoSnapL := &repo.Snapshot{
+		ID:          "20261121T090000Z-prv22222",
+		DeviceID:    "X6SERIAL",
+		DeviceModel: "OPPO PGEM10",
+		Source:      "protocol-v1",
+		CreatedAt:   time.Now().Add(-1 * time.Hour).UTC(),
+		Files: []repo.FileEntry{
+			{Path: "DCIM/Camera/shared.jpg", Size: lNew.TotalBytes, MtimeNs: 1700000200456000000, Mode: "660", Chunks: lNew.Chunks, ContentHash: lNew.ContentHash},
+			{Path: "DCIM/Camera/companion.jpg", Size: lComp.TotalBytes, MtimeNs: 1700000201789000000, Mode: "660", Chunks: lComp.Chunks, ContentHash: lComp.ContentHash},
+		},
+		Structured: map[string]repo.BlobRef{
+			"contacts": {Name: "contacts", Size: lContacts.TotalBytes, Chunks: lContacts.Chunks, ContentHash: lContacts.ContentHash, UpdatedAt: time.Now().UTC()},
+		},
+	}
+	if err := rLayered.WriteSnapshot(protoSnapL); err != nil {
+		t.Fatalf("WriteSnapshot protoSnapL failed: %v", err)
+	}
+
+	m.mu.Lock()
+	m.streamCount = 0
+	m.mu.Unlock()
+	res, err := BackupDevice(ctx, client, rLayered, BackupOptions{
+		RemoteRoot: "/sdcard",
+	})
+	if err != nil {
+		t.Fatalf("BackupDevice layered failed: %v", err)
 	}
 	if m.streamCount != 1 {
 		t.Fatalf("expected only 1 new file streamed (4 reused across layered adb + protocol-v1), got %d streams", m.streamCount)
 	}
-	if res.Snapshot.ParentID != protoSnap.ID {
-		t.Fatalf("expected ParentID=%s, got %s", protoSnap.ID, res.Snapshot.ParentID)
+	if res.Snapshot.ParentID != protoSnapL.ID {
+		t.Fatalf("expected ParentID=%s, got %s", protoSnapL.ID, res.Snapshot.ParentID)
 	}
 	if res.Snapshot.Stats.UnchangedFiles != 4 || res.Snapshot.Stats.ChangedFiles != 1 {
 		t.Fatalf("unexpected stats: %+v", res.Snapshot.Stats)

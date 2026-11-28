@@ -246,3 +246,9 @@ data class TriggerPcAdbBackupReq(
     @SerialName("device_id") val deviceId: String = "",
     val excludes: List<String>? = null,
 )
+
+@Serializable
+data class AdbDeviceIdentityResp(
+    @SerialName("hardware_device_id") val hardwareDeviceId: String = "",
+    @SerialName("device_model") val deviceModel: String = "",
+)

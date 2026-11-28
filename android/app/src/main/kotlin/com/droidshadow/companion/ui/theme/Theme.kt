@@ -15,6 +15,7 @@ val PrismCobalt = Color(0xFF2B44C4)
 val PrismViolet = Color(0xFF7C3AED)
 val PrismCoral = Color(0xFFFF7847)
 val PrismEmerald = Color(0xFF0F9D6E)
+val PrismAmber = Color(0xFFD97706)
 
 private val PrismPearlLight = lightColorScheme(
     primary = PrismViolet,

@@ -233,6 +233,7 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 	mux.HandleFunc("GET /api/v1/snapshots/{id}/structured/{kind}", s.handleSnapshotStructuredGet)
 	mux.HandleFunc("GET /api/v1/snapshots/{id}/homescreen/{index}", s.handleSnapshotHomescreenGet)
 	mux.HandleFunc("GET /api/v1/adb/devices", s.handleADBDevices)
+	mux.HandleFunc("GET /api/v1/adb/device-identity", s.handleADBDeviceIdentity)
 	mux.HandleFunc("GET /api/v1/adb/screen-state", s.handleADBScreenState)
 	mux.HandleFunc("GET /api/v1/adb/mdns", s.handleADBMDNS)
 	mux.HandleFunc("POST /api/v1/adb/pair", s.handleADBPair)
@@ -365,7 +366,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if active == nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":         "ok",
-			"version":        "0.1.0 (001)",
+			"version":        "0.1.0 (002)",
 			"vault_state":    st.State,
 			"can_shutdown":   canShutdown,
 			"snapshots":      0,
@@ -384,7 +385,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":         "ok",
-		"version":        "0.1.0 (001)",
+		"version":        "0.1.0 (002)",
 		"vault_state":    st.State,
 		"can_shutdown":   canShutdown,
 		"repo_id":        active.RepoID(),

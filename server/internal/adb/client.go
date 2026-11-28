@@ -1127,9 +1127,119 @@ func (c *Client) IsPackageInstalled(ctx context.Context, serial, pkg string) (bo
 	return false, nil
 }
 
+// DeviceIdentity holds the PC-verified hardware serial and friendly display model for a device.
+type DeviceIdentity struct {
+	HardwareDeviceID string `json:"hardware_device_id"`
+	DeviceModel      string `json:"device_model"`
+}
+
+// ResolveHardwareSerial extracts the stable hardware serial for an ADB device.
+// It prefers ro.serialno / ro.boot.serialno from DeviceInfo, falls back to the
+// mDNS transport serial prefix or a non-wireless USB serial, and returns "" if
+// only an ephemeral wireless host:port endpoint is available.
+func ResolveHardwareSerial(transportSerial string, info DeviceInfo) string {
+	candidates := []string{
+		strings.TrimSpace(info.HardwareSerial),
+		extractMDNSSerial(transportSerial),
+	}
+	cleanTransport := strings.TrimSpace(transportSerial)
+	if cleanTransport != "" && !IsWirelessSerial(cleanTransport) {
+		candidates = append(candidates, cleanTransport)
+	}
+	for _, cand := range candidates {
+		if validated, err := validateHardwareDeviceID(cand); err == nil && validated != "" {
+			return validated
+		}
+	}
+	return ""
+}
+
+// ResolveDisplayModel selects the preferred user-facing model label from DeviceInfo or fallbackModel.
+func ResolveDisplayModel(info DeviceInfo, fallbackModel string) string {
+	candidates := []string{
+		info.MarketName,
+		info.Model,
+		fallbackModel,
+	}
+	for _, cand := range candidates {
+		if validated, err := validateHardwareDeviceModel(cand); err == nil && validated != "" {
+			return validated
+		}
+	}
+	return ""
+}
+
+// ResolveDeviceIdentity queries GetDeviceInfo for serial and extracts its stable hardware serial
+// and friendly display model. If GetDeviceInfo fails, it still falls back to a non-wireless USB
+// or mDNS serial and fallbackModel when available.
+func (c *Client) ResolveDeviceIdentity(ctx context.Context, serial, fallbackModel string) DeviceIdentity {
+	infoCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	info, err := c.GetDeviceInfo(infoCtx, serial)
+	cancel()
+	if err != nil {
+		return DeviceIdentity{
+			HardwareDeviceID: ResolveHardwareSerial(serial, DeviceInfo{Serial: serial}),
+			DeviceModel:      ResolveDisplayModel(DeviceInfo{}, fallbackModel),
+		}
+	}
+	return DeviceIdentity{
+		HardwareDeviceID: ResolveHardwareSerial(serial, info),
+		DeviceModel:      ResolveDisplayModel(info, fallbackModel),
+	}
+}
+
+func validateHardwareDeviceID(raw string) (string, error) {
+	clean := strings.TrimSpace(raw)
+	if clean == "" {
+		return "", nil
+	}
+	if len(clean) > 128 || strings.HasPrefix(clean, "-") || !isSafeIdentifier(clean) {
+		return "", fmt.Errorf("invalid hardware_device_id %q", raw)
+	}
+	return clean, nil
+}
+
+func validateHardwareDeviceModel(raw string) (string, error) {
+	clean := strings.TrimSpace(raw)
+	if clean == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(clean, "-") {
+		return "", fmt.Errorf("invalid hardware_device_model %q", raw)
+	}
+	for _, r := range clean {
+		if r < 0x20 || r == 0x7f {
+			return "", fmt.Errorf("invalid hardware_device_model %q", raw)
+		}
+	}
+	runes := []rune(clean)
+	if len(runes) > 128 {
+		clean = strings.TrimSpace(string(runes[:128]))
+	}
+	return clean, nil
+}
+
+func appendCompanionIdentityExtras(cmd string, identity DeviceIdentity) (string, error) {
+	hwID, err := validateHardwareDeviceID(identity.HardwareDeviceID)
+	if err != nil {
+		return "", err
+	}
+	hwModel, err := validateHardwareDeviceModel(identity.DeviceModel)
+	if err != nil {
+		return "", err
+	}
+	if hwID != "" {
+		cmd += " --es hardware_device_id " + ShellQuote(hwID)
+	}
+	if hwModel != "" {
+		cmd += " --es hardware_device_model " + ShellQuote(hwModel)
+	}
+	return cmd, nil
+}
+
 // TriggerCompanionSync launches the DroidShadow Companion activity with ACTION_SYNC_NOW
 // so it automatically syncs Contacts, SMS, Call Logs, and Calendar over adb reverse.
-func (c *Client) TriggerCompanionSync(ctx context.Context, serial string, port int, token string) error {
+func (c *Client) TriggerCompanionSync(ctx context.Context, serial string, port int, token string, identity DeviceIdentity) error {
 	cleanSerial := strings.TrimSpace(serial)
 	if cleanSerial == "" || strings.HasPrefix(cleanSerial, "-") {
 		return errors.New("invalid device serial")
@@ -1144,6 +1254,11 @@ func (c *Client) TriggerCompanionSync(ctx context.Context, serial string, port i
 	)
 	if token != "" {
 		cmd += " --es token " + ShellQuote(token)
+	}
+	var err error
+	cmd, err = appendCompanionIdentityExtras(cmd, identity)
+	if err != nil {
+		return err
 	}
 
 	stdout, stderr, err := c.runner.Run(ctx, "-s", cleanSerial, "shell", cmd)
@@ -1171,6 +1286,7 @@ func (c *Client) TriggerCompanionRestore(
 	kinds []string,
 	filterID string,
 	selectedCount int,
+	identity DeviceIdentity,
 ) error {
 	cleanSerial := strings.TrimSpace(serial)
 	if cleanSerial == "" || strings.HasPrefix(cleanSerial, "-") {
@@ -1219,6 +1335,11 @@ func (c *Client) TriggerCompanionRestore(
 	}
 	if token != "" {
 		cmd += " --es token " + ShellQuote(token)
+	}
+	var err error
+	cmd, err = appendCompanionIdentityExtras(cmd, identity)
+	if err != nil {
+		return err
 	}
 
 	stdout, stderr, err := c.runner.Run(ctx, "-s", cleanSerial, "shell", cmd)

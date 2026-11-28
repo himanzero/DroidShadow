@@ -450,5 +450,7 @@
   "adbEnv.hintWindows": "winget で Android Platform Tools をインストール（または adb.exe を droidshadow.exe と同じフォルダに配置）し、「ADB を再検出」をクリックしてください。",
   "adbEnv.hintLinux": "パッケージマネージャで adb をインストール（Debian/Ubuntu では udev 権限も設定されます）し、「ADB を再検出」をクリックしてください。",
   "adbEnv.hintGeneric": "Android Platform Tools をインストールして PATH または実行ファイルと同じフォルダに配置し、「ADB を再検出」をクリックしてください。",
-  "adbEnv.wirelessAlt": "ヒント: Companion App を使った mTLS ワイヤレスバックアップのみを利用する場合、ADB は不要です。"
+  "adbEnv.wirelessAlt": "ヒント: Companion App を使った mTLS ワイヤレスバックアップのみを利用する場合、ADB は不要です。",
+  "timeline.unknownDevice": "不明なデバイス",
+  "timeline.deviceTooltip": "デバイス: {device}"
 }

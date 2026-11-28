@@ -35,9 +35,28 @@
 - **Decision Outcome**:
   - Wrap `OpenRemoteFile` in a subshell-guarded `sh -c` header check (`( : <"$1" ) 2>&1`) emitting `__DS_OK__\n` or `__DS_ERR__:<msg>\n` before `cat`, paired with `idleTimeoutReader` (`30s` wireless / `60s` USB) and device-side `find ... -prune` exclude compilation.
   - Default wireless ADB backups to `Concurrency=1`, `MaxRetries=3`, and exponential backoff (`2s`) with `ProbeDevice`/`Connect`/`DiscoverMDNS` reconnect recovery.
-  - Layer `resolveBaseline` (`adb` base -> newer `protocol-v1` -> `incomplete`) and match both `displayModel` and raw `ro.product.model`.
+  - Layer `resolveBaseline` (`adb` base -> newer `protocol-v1` -> `incomplete`) using strict exact ID matching (model-based fuzzy matching was subsequently removed in Decision 5).
   - Expose idempotent `Server.CloseSSE()` and call it before `tlsSrv.Shutdown` / `httpSrv.Shutdown`.
 - **Alternatives Considered & Why Rejected**:
   - *Keep raw `adb exec-out cat` and inspect exit status after `PutStream`*: Leaves orphan error-text chunks in the pack repository and cannot distinguish 0-byte files from open failures.
   - *Keep `Concurrency=4` on Wi-Fi ADB*: Frequently stalls ColorOS/Android wireless ADB daemons mid-transfer.
 - **Consequences**: Zero corrupt error chunks, prompt recovery from half-open wireless sockets, preserved `Android/data` baselines across transport switches, and instant server shutdown.
+
+## Decision 5: PC-Verified Hardware `device_id` Binding & Removal of Fuzzy Model Baseline Matching
+- **Status**: Accepted (supersedes `displayModel` / `ro.product.model` fuzzy baseline matching in Decision 4)
+- **Context**: Non-root Android apps cannot read `ro.serialno` / `Build.getSerial()`, so the Companion app previously sent a bare `${manufacturer}-${model}` slug (or `MTLSStore.deviceId`) as `device_id`, while PC ADB backups used the hardware serial. Relying on `sameDeviceModel` fuzzy fallback in `resolveBaseline` risked cross-contaminating baselines and inherited personal datasets (`contacts`, `sms`, `call_logs`, `calendar`) whenever two phones of the same model shared a single encrypted vault.
+- **Decision Outcome**:
+  - **PC-Side Verification Channels (`server/internal/adb/`, `server/internal/api/`)**:
+    - Expose `GET /api/v1/adb/device-identity` gated by `isLoopbackOrMTLS(r)` (working over loopback or authenticated mTLS even when the vault is locked), probing online ADB devices, deduplicating USB/Wi-Fi/mDNS transports by hardware serial, and returning `200 OK` (`{"hardware_device_id", "device_model"}`), `404` (`no_adb_device`), or `409` (`multiple_adb_devices`).
+    - Pass validated, shell-quoted `--es hardware_device_id` and `--es hardware_device_model` Intent extras on every Companion `am start` call (`ACTION_SYNC_NOW`, `ACTION_RESTORE_PERSONAL`), and include `hardware_device_id` / `device_model` in `POST /api/v1/adb/install-companion` responses.
+    - Remove `sameDeviceModel` and fuzzy model fallback from `server/internal/adb/backup.go` (`resolveBaseline`), keeping only strict exact ID matching (`DeviceID`, `AltDeviceIDs`, `transportSerial`, `extractMDNSSerial`).
+  - **Android `DeviceIdentityStore` & Explicit Confirmation (`android/`)**:
+    - Persist `hardware_device_id`, `hardware_synced_at`, `hardware_device_model`, and a lazily generated 6-char hex `fallback_suffix` (`SecureRandom`) in dedicated `SharedPreferences("droidshadow_identity", MODE_PRIVATE)` (`allowBackup="false"`).
+    - Enforce strict two-tier `resolveEffectiveDeviceId(manufacturer, model)` across all pairing, manual sync, background sync, and PC ADB trigger call sites with **no legacy `MTLSStore.deviceId` fallback**: bound `hardware_device_id` first, else `"${slug(manufacturer)}-${slug(model)}-${fallbackSuffix}"`.
+    - Gate every incoming hardware ID binding (from ADB Intent or Settings **Sync Hardware ID from PC**) behind a user confirmation `AlertDialog` (initial bind confirmation, silent ignore on identical ID, mismatch warning with Replace / Keep Current choices).
+  - **Multi-Device Timeline Visibility (`web/`)**: Display a subtle device identity row (`device_model`, compact monospace `device_id` pill, and full tooltip) on every snapshot card in `SnapshotTimeline.tsx`.
+- **Alternatives Considered & Why Rejected**:
+  - *Keep `sameDeviceModel` fuzzy fallback*: Unsafe for multi-device vaults containing two identical phone models.
+  - *Silently auto-bind hardware IDs without confirmation*: If another phone is temporarily plugged into the PC during manual sync, silent binding could misattribute the app to the wrong hardware serial.
+  - *Fall back to legacy `MTLSStore.deviceId` or `ANDROID_ID`*: Re-introduces model-only collisions for previously paired installs and diverges from PC ADB hardware serials.
+- **Consequences**: Zero baseline cross-contamination between same-model devices, unified wireless + ADB snapshot histories after a single confirmed PC sync, and clear multi-device attribution in both Settings and the Web UI snapshot timeline.

@@ -151,7 +151,7 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 		displayModel = dev.Model
 	}
 
-	baselineID, baselineFiles, baselineStructured, err := resolveBaseline(r, deviceID, dev.Serial, opts.ParentID, displayModel, devInfo.Model, opts.AltDeviceIDs)
+	baselineID, baselineFiles, baselineStructured, err := resolveBaseline(r, deviceID, dev.Serial, opts.ParentID, opts.AltDeviceIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -457,24 +457,7 @@ func sameFileMtime(prevNs, remoteNs int64) bool {
 	return remoteNs%1_000_000_000 == 0 && prevNs/1_000_000_000 == remoteNs/1_000_000_000
 }
 
-func sameDeviceModel(snapModel string, candidates ...string) bool {
-	a := strings.ToLower(strings.TrimSpace(snapModel))
-	if a == "" {
-		return false
-	}
-	for _, c := range candidates {
-		b := strings.ToLower(strings.TrimSpace(c))
-		if b == "" {
-			continue
-		}
-		if a == b || strings.HasSuffix(a, " "+b) || strings.HasSuffix(b, " "+a) {
-			return true
-		}
-	}
-	return false
-}
-
-func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID, displayModel, rawModel string, altDeviceIDs []string) (string, map[string]repo.FileEntry, map[string]repo.BlobRef, error) {
+func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID string, altDeviceIDs []string) (string, map[string]repo.FileEntry, map[string]repo.BlobRef, error) {
 	baseline := make(map[string]repo.FileEntry)
 	inheritedStructured := make(map[string]repo.BlobRef)
 	copyPersonalStructured := func(src map[string]repo.BlobRef) {
@@ -517,8 +500,7 @@ func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID, displayM
 		if s.DeviceID == deviceID ||
 			isAlt ||
 			(transportSerial != "" && s.DeviceID == transportSerial) ||
-			(deviceID != "" && extractMDNSSerial(s.DeviceID) == deviceID) ||
-			(s.Source == "protocol-v1" && sameDeviceModel(s.DeviceModel, displayModel, rawModel)) {
+			(deviceID != "" && extractMDNSSerial(s.DeviceID) == deviceID) {
 			candidates = append(candidates, s)
 		}
 	}

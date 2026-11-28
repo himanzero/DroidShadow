@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -48,6 +49,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -65,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,6 +80,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.droidshadow.companion.data.FileBackupScanner
 import com.droidshadow.companion.model.DatasetKind
+import com.droidshadow.companion.net.PendingHardwareIdentityConfirmation
 import com.droidshadow.companion.sms.DefaultSmsHelper
 import com.droidshadow.companion.ui.CategoryState
 import com.droidshadow.companion.ui.ConnectionBanner
@@ -85,6 +89,7 @@ import com.droidshadow.companion.ui.MainViewModel
 import com.droidshadow.companion.ui.SyncResult
 import com.droidshadow.companion.ui.haptics.HapticEngine
 import com.droidshadow.companion.ui.theme.DroidShadowTheme
+import com.droidshadow.companion.ui.theme.PrismAmber
 import com.droidshadow.companion.ui.theme.PrismCobalt
 import com.droidshadow.companion.ui.theme.PrismCoral
 import com.droidshadow.companion.ui.theme.PrismEmerald
@@ -110,13 +115,20 @@ class MainActivity : ComponentActivity() {
         val filterId: String?,
         val selectedCount: Int,
     )
+    data class HardwareIdentityRequest(
+        val seq: Int,
+        val hardwareDeviceId: String,
+        val deviceModel: String,
+    )
 
     private val remoteSyncReq = mutableStateOf<RemoteSyncRequest?>(null)
     private val deepLinkPairReq = mutableStateOf<DeepLinkPairRequest?>(null)
     private val remoteRestoreReq = mutableStateOf<RemoteRestoreRequest?>(null)
+    private val hardwareIdentityReq = mutableStateOf<HardwareIdentityRequest?>(null)
     private var syncSeq = 0
     private var pairSeq = 0
     private var restoreSeq = 0
+    private var identitySeq = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -128,6 +140,7 @@ class MainActivity : ComponentActivity() {
                     remoteSyncRequest = remoteSyncReq.value,
                     deepLinkPairRequest = deepLinkPairReq.value,
                     remoteRestoreRequest = remoteRestoreReq.value,
+                    hardwareIdentityRequest = hardwareIdentityReq.value,
                 )
             }
         }
@@ -141,6 +154,17 @@ class MainActivity : ComponentActivity() {
 
     private fun captureIntent(intent: Intent?) {
         if (intent == null) return
+
+        val hwDeviceId = intent.getStringExtra(EXTRA_HARDWARE_DEVICE_ID)?.trim().orEmpty()
+        val hwDeviceModel = intent.getStringExtra(EXTRA_HARDWARE_DEVICE_MODEL)?.trim().orEmpty()
+        if (hwDeviceId.isNotEmpty()) {
+            identitySeq += 1
+            hardwareIdentityReq.value = HardwareIdentityRequest(
+                seq = identitySeq,
+                hardwareDeviceId = hwDeviceId,
+                deviceModel = hwDeviceModel,
+            )
+        }
 
         val dataUri = intent.data
         if (intent.action == Intent.ACTION_VIEW && dataUri?.scheme == "droidshadow" && dataUri.host == "pair") {
@@ -184,6 +208,11 @@ class MainActivity : ComponentActivity() {
             structuredOnly = structuredOnly,
         )
     }
+
+    companion object {
+        const val EXTRA_HARDWARE_DEVICE_ID = "hardware_device_id"
+        const val EXTRA_HARDWARE_DEVICE_MODEL = "hardware_device_model"
+    }
 }
 
 @Composable
@@ -192,6 +221,7 @@ fun DroidShadowCompanionScreen(
     remoteSyncRequest: MainActivity.RemoteSyncRequest? = null,
     deepLinkPairRequest: MainActivity.DeepLinkPairRequest? = null,
     remoteRestoreRequest: MainActivity.RemoteRestoreRequest? = null,
+    hardwareIdentityRequest: MainActivity.HardwareIdentityRequest? = null,
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val view = LocalView.current
@@ -201,6 +231,7 @@ fun DroidShadowCompanionScreen(
     val lastHandledSeq = remember { mutableIntStateOf(0) }
     val lastHandledPairSeq = remember { mutableIntStateOf(0) }
     val lastHandledRestoreSeq = remember { mutableIntStateOf(0) }
+    val lastHandledIdentitySeq = remember { mutableIntStateOf(0) }
     var selectedTab by remember { mutableIntStateOf(0) }
 
     val keepScreenOn = state.pcAdbRunning || state.syncing
@@ -264,6 +295,14 @@ fun DroidShadowCompanionScreen(
                 filterId = req.filterId,
                 selectedCount = req.selectedCount,
             )
+        }
+    }
+
+    LaunchedEffect(hardwareIdentityRequest) {
+        val req = hardwareIdentityRequest ?: return@LaunchedEffect
+        if (req.seq > lastHandledIdentitySeq.intValue) {
+            lastHandledIdentitySeq.intValue = req.seq
+            vm.onCandidateHardwareIdentity(req.hardwareDeviceId, req.deviceModel)
         }
     }
 
@@ -616,6 +655,20 @@ fun DroidShadowCompanionScreen(
                         Spacer(modifier = Modifier.height(2.dp))
                         SettingsSectionHeader(
                             step = "02",
+                            title = stringResource(R.string.settings_sec_identity_title),
+                            subtitle = stringResource(R.string.settings_sec_identity_sub),
+                        )
+                        DeviceIdentityCard(
+                            state = state,
+                            onSyncFromPc = {
+                                haptics.tap()
+                                vm.syncHardwareIdentityFromPc()
+                            },
+                        )
+
+                        Spacer(modifier = Modifier.height(2.dp))
+                        SettingsSectionHeader(
+                            step = "03",
                             title = stringResource(R.string.settings_sec_mtls_title),
                             subtitle = stringResource(R.string.settings_sec_mtls_sub),
                         )
@@ -639,7 +692,7 @@ fun DroidShadowCompanionScreen(
 
                         Spacer(modifier = Modifier.height(2.dp))
                         SettingsSectionHeader(
-                            step = "03",
+                            step = "04",
                             title = stringResource(R.string.settings_sec_conn_title),
                             subtitle = stringResource(R.string.settings_sec_conn_sub),
                         )
@@ -706,7 +759,7 @@ fun DroidShadowCompanionScreen(
 
                         Spacer(modifier = Modifier.height(2.dp))
                         SettingsSectionHeader(
-                            step = "04",
+                            step = "05",
                             title = stringResource(R.string.settings_sec_files_title),
                             subtitle = stringResource(R.string.settings_sec_files_sub),
                         )
@@ -752,7 +805,7 @@ fun DroidShadowCompanionScreen(
 
                         Spacer(modifier = Modifier.height(2.dp))
                         SettingsSectionHeader(
-                            step = "05",
+                            step = "06",
                             title = stringResource(R.string.settings_sec_bg_title),
                             subtitle = stringResource(R.string.settings_sec_bg_sub),
                         )
@@ -787,6 +840,21 @@ fun DroidShadowCompanionScreen(
                 }
             }
         }
+    }
+
+    state.pendingHardwareConfirmation?.let { pending ->
+        HardwareIdentityConfirmDialog(
+            pending = pending,
+            onConfirm = {
+                vm.confirmHardwareIdentityBinding {
+                    view.post { haptics.success() }
+                }
+            },
+            onDismiss = {
+                haptics.tap()
+                vm.dismissHardwareIdentityConfirmation()
+            },
+        )
     }
 }
 
@@ -879,6 +947,253 @@ private fun LanguageSelectorCard(
             }
         }
     }
+}
+
+@Composable
+private fun DeviceIdentityCard(
+    state: MainUiState,
+    onSyncFromPc: () -> Unit,
+) {
+    val badgeColor = if (state.hardwareDeviceBound) PrismEmerald else PrismAmber
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.identity_card_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = badgeColor.copy(alpha = 0.14f),
+                ) {
+                    Text(
+                        text = if (state.hardwareDeviceBound) {
+                            stringResource(R.string.identity_status_bound)
+                        } else {
+                            stringResource(R.string.identity_status_unbound)
+                        },
+                        color = badgeColor,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = if (state.hardwareDeviceBound) {
+                            stringResource(R.string.identity_label_hardware_id)
+                        } else {
+                            stringResource(R.string.identity_label_temp_id)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = state.effectiveDeviceId,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (state.hardwareDeviceBound && state.hardwareDeviceModel.isNotBlank()) {
+                        Text(
+                            text = state.hardwareDeviceModel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = if (state.hardwareDeviceBound) {
+                    stringResource(R.string.identity_bound_subtitle)
+                } else {
+                    stringResource(R.string.identity_unbound_guidance)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (!state.hardwareDeviceBound) {
+                if (state.identitySyncing) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                OutlinedButton(
+                    enabled = !state.identitySyncing && !state.syncing,
+                    onClick = onSyncFromPc,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = if (state.identitySyncing) {
+                            stringResource(R.string.btn_syncing_hardware_id)
+                        } else {
+                            stringResource(R.string.btn_sync_hardware_id)
+                        },
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            if (state.identitySyncMessage.isNotBlank()) {
+                StatusBox(text = state.identitySyncMessage, accent = PrismEmerald)
+            }
+            if (state.identitySyncError.isNotBlank()) {
+                StatusBox(text = state.identitySyncError, accent = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HardwareIdentityConfirmDialog(
+    pending: PendingHardwareIdentityConfirmation,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val accent = if (pending.isMismatch) PrismCoral else PrismCobalt
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = if (pending.isMismatch) {
+                    stringResource(R.string.identity_dialog_mismatch_title)
+                } else {
+                    stringResource(R.string.identity_dialog_bind_title)
+                },
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (pending.isMismatch) {
+                        stringResource(R.string.identity_dialog_mismatch_body)
+                    } else {
+                        stringResource(R.string.identity_dialog_bind_body)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                if (pending.isMismatch && pending.currentDeviceId.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.identity_dialog_label_current),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = pending.currentDeviceId,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = accent.copy(alpha = 0.12f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = if (pending.isMismatch) {
+                                stringResource(R.string.identity_dialog_label_incoming)
+                            } else {
+                                stringResource(R.string.identity_label_hardware_id)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accent,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = pending.incomingDeviceId,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (pending.incomingDeviceModel.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "${stringResource(R.string.identity_dialog_label_model)}: ${pending.incomingDeviceModel}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (pending.isMismatch) PrismCoral else PrismViolet,
+                ),
+            ) {
+                Text(
+                    text = if (pending.isMismatch) {
+                        stringResource(R.string.identity_dialog_btn_replace)
+                    } else {
+                        stringResource(R.string.identity_dialog_btn_confirm)
+                    },
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(
+                    text = if (pending.isMismatch) {
+                        stringResource(R.string.identity_dialog_btn_keep)
+                    } else {
+                        stringResource(R.string.identity_dialog_btn_cancel)
+                    },
+                )
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
