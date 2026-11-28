@@ -1,9 +1,9 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">DriodShadow</string>
+    <string name="app_name">DroidShadow</string>
     <string name="hero_kicker">COMPANION BRIDGE</string>
     <string name="hero_title">Synchronisation du coffre</string>
-    <string name="hero_subtitle">Exportez Contacts, SMS, Journaux d\'appels et Calendrier vers votre coffre PC DriodShadow via USB ou LAN.</string>
+    <string name="hero_subtitle">Exportez Contacts, SMS, Journaux d\'appels et Calendrier vers votre coffre PC DroidShadow via USB ou LAN.</string>
     <string name="server_section_title">Connexion au serveur PC</string>
     <string name="server_url_label">URL du serveur</string>
     <string name="server_url_hint">http://127.0.0.1:8765 (USB) ou http://192.168.x.x:8765</string>
@@ -60,8 +60,8 @@
     <string name="dir_download">Download (Téléchargements)</string>
     <string name="notif_sync_channel_name">Synchronisation en arrière-plan</string>
     <string name="notif_sync_channel_desc">Affiche la progression lors de la sauvegarde vers votre coffre PC.</string>
-    <string name="notif_sync_title">Synchronisation DriodShadow</string>
-    <string name="notif_sync_starting">Connexion au coffre PC DriodShadow…</string>
+    <string name="notif_sync_title">Synchronisation DroidShadow</string>
+    <string name="notif_sync_starting">Connexion au coffre PC DroidShadow…</string>
     <string name="notif_sync_files_progress">Sauvegarde des fichiers : %1$d / %2$d (%3$d blocs)</string>
     <string name="notif_sync_committing">Enregistrement de l\'instantané chiffré…</string>
     <string name="usb_tip_title">Astuce tunnel USB inversé</string>
@@ -73,12 +73,12 @@
     <string name="btn_pairing">Appairage…</string>
     <string name="btn_unpair">Dissocier</string>
     <string name="mtls_uri_label">Ou coller l\'URI d\'appairage</string>
-    <string name="mtls_uri_hint">driodshadow://pair?url=…</string>
+    <string name="mtls_uri_hint">droidshadow://pair?url=…</string>
     <string name="btn_pair_uri">Appairer</string>
     <string name="mtls_pair_success">Appairé ! Certificat émis pour %1$s</string>
-    <string name="mtls_pair_invalid_uri">URI d\'appairage invalide (attendu driodshadow://pair?url=…&amp;fp=…&amp;token=…)</string>
+    <string name="mtls_pair_invalid_uri">URI d\'appairage invalide (attendu droidshadow://pair?url=…&amp;fp=…&amp;token=…)</string>
     <string name="mtls_pair_failed">Échec d\'appairage : %1$s</string>
-    <string name="mtls_scan_prompt">Pointez la caméra vers le QR code mTLS DriodShadow sur votre PC</string>
+    <string name="mtls_scan_prompt">Pointez la caméra vers le QR code mTLS DroidShadow sur votre PC</string>
     <string name="bg_sync_section_title">Synchronisation automatique (WorkManager)</string>
     <string name="bg_sync_enable">Activer la synchro Wi-Fi périodique</string>
     <string name="bg_sync_charging_only">Uniquement en charge</string>

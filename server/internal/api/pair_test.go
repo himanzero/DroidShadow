@@ -17,7 +17,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"driodshadow/server/internal/tlsauth"
+	"droidshadow/server/internal/tlsauth"
 )
 
 func TestPairingEndpointsAndMTLSAuth(t *testing.T) {

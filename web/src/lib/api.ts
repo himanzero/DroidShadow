@@ -209,7 +209,7 @@ export class APIError extends Error {
   }
 }
 
-const TOKEN_STORAGE_KEY = 'driodshadow.token';
+const TOKEN_STORAGE_KEY = 'droidshadow.token';
 
 export function getStoredToken(): string {
   try {
@@ -661,7 +661,7 @@ export async function downloadSnapshotZip(
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = `driodshadow-${snapshotId.slice(0, 12)}.zip`;
+  anchor.download = `droidshadow-${snapshotId.slice(0, 12)}.zip`;
   document.body.appendChild(anchor);
   anchor.click();
   document.body.removeChild(anchor);

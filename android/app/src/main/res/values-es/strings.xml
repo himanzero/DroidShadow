@@ -1,9 +1,9 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">DriodShadow</string>
+    <string name="app_name">DroidShadow</string>
     <string name="hero_kicker">COMPANION BRIDGE</string>
     <string name="hero_title">Sincronización de bóveda</string>
-    <string name="hero_subtitle">Exporta Contactos, SMS, Registro de llamadas y Calendario a tu bóveda PC DriodShadow por USB o LAN.</string>
+    <string name="hero_subtitle">Exporta Contactos, SMS, Registro de llamadas y Calendario a tu bóveda PC DroidShadow por USB o LAN.</string>
     <string name="server_section_title">Conexión al servidor PC</string>
     <string name="server_url_label">URL del servidor</string>
     <string name="server_url_hint">http://127.0.0.1:8765 (USB) o http://192.168.x.x:8765</string>
@@ -60,8 +60,8 @@
     <string name="dir_download">Download (Descargas)</string>
     <string name="notif_sync_channel_name">Sincronización en segundo plano</string>
     <string name="notif_sync_channel_desc">Muestra el progreso mientras se respaldan datos y archivos al PC.</string>
-    <string name="notif_sync_title">Sincronización DriodShadow</string>
-    <string name="notif_sync_starting">Conectando a la bóveda PC DriodShadow…</string>
+    <string name="notif_sync_title">Sincronización DroidShadow</string>
+    <string name="notif_sync_starting">Conectando a la bóveda PC DroidShadow…</string>
     <string name="notif_sync_files_progress">Respaldando archivos: %1$d / %2$d (%3$d fragmentos)</string>
     <string name="notif_sync_committing">Sellando instantánea cifrada…</string>
     <string name="usb_tip_title">Consejo de túnel USB inverso</string>
@@ -73,12 +73,12 @@
     <string name="btn_pairing">Emparejando…</string>
     <string name="btn_unpair">Desvincular</string>
     <string name="mtls_uri_label">O pega la URI de emparejamiento</string>
-    <string name="mtls_uri_hint">driodshadow://pair?url=…</string>
+    <string name="mtls_uri_hint">droidshadow://pair?url=…</string>
     <string name="btn_pair_uri">Emparejar</string>
     <string name="mtls_pair_success">¡Emparejado! Certificado emitido para %1$s</string>
-    <string name="mtls_pair_invalid_uri">URI de emparejamiento inválida (esperado driodshadow://pair?url=…&amp;fp=…&amp;token=…)</string>
+    <string name="mtls_pair_invalid_uri">URI de emparejamiento inválida (esperado droidshadow://pair?url=…&amp;fp=…&amp;token=…)</string>
     <string name="mtls_pair_failed">Error al emparejar: %1$s</string>
-    <string name="mtls_scan_prompt">Apunta la cámara al código QR mTLS de DriodShadow en tu PC</string>
+    <string name="mtls_scan_prompt">Apunta la cámara al código QR mTLS de DroidShadow en tu PC</string>
     <string name="bg_sync_section_title">Sincronización automática (WorkManager)</string>
     <string name="bg_sync_enable">Activar sincronización Wi-Fi periódica</string>
     <string name="bg_sync_charging_only">Solo mientras carga</string>

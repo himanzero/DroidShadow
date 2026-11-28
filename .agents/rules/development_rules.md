@@ -1,4 +1,4 @@
-# Project Development Rules for DriodShadow
+# Project Development Rules for DroidShadow
 
 These rules must be followed for all development tasks in this repository:
 

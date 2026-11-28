@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"driodshadow/server/internal/adb"
-	"driodshadow/server/internal/repo"
+	"droidshadow/server/internal/adb"
+	"droidshadow/server/internal/repo"
 )
 
 const (

@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"driodshadow/server/internal/repo"
+	"droidshadow/server/internal/repo"
 )
 
 // ProgressEvent reports live ADB scan/stream/commit milestones.

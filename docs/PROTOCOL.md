@@ -1,4 +1,4 @@
-# DriodShadow HTTP v1 Protocol Specification
+# DroidShadow HTTP v1 Protocol Specification
 
 ## 1. Transport & Authentication
 
@@ -9,7 +9,7 @@
   - **Wireless ADB (Android 11+)**: Supported via `GET /api/v1/adb/mdns` (`adb mdns services`), `POST /api/v1/adb/pair`, and `POST /api/v1/adb/connect`.
   - **Companion HTTP Sync**: Connects to `http://<PC_LAN_IP>:<PORT>` (when the server is bound with `--addr 0.0.0.0:8765`).
   - **LAN mTLS (`--tls-addr 0.0.0.0:8766`)**:
-    - Web UI calls `POST /api/v1/pair/start` to issue a 5-minute single-use pairing token and render `driodshadow://pair?url=<https-url>&fp=<ca-sha256-hex>&token=<token>`.
+    - Web UI calls `POST /api/v1/pair/start` to issue a 5-minute single-use pairing token and render `droidshadow://pair?url=<https-url>&fp=<ca-sha256-hex>&token=<token>`.
     - The Companion app scans the QR code, pins the CA SHA-256 fingerprint during TLS handshake, generates an ECDSA P-256 keypair, and calls `POST /api/v1/pair/exchange` with its SPKI public key to obtain a signed X.509 client certificate + CA PEM.
     - Subsequent LAN requests over `--tls-addr` authenticate directly via the verified, non-revoked mTLS client certificate (`tlsauth.IsCertAuthorized`) without requiring `--token`.
 - **Bearer Token Auth**:
@@ -109,7 +109,7 @@
 | `POST /api/v1/adb/sync-companion` | Configure `adb reverse` and launch Companion `ACTION_SYNC_NOW` over ADB (`--ez structured_only true` on post-ADB auto-sync) | Implemented |
 | `POST /api/v1/adb/restore-companion` | Configure `adb reverse` and launch Companion `ACTION_RESTORE_PERSONAL` for selected snapshot/datasets (`contacts`, `sms`, `call_logs`, `calendar`) | Implemented |
 | `POST /api/v1/adb/backup`, `GET .../status`, `POST .../cancel` | Start, poll, or cancel async ADB incremental backup (preferring mDNS TLS-connect over `host:port`, initializing from `data/excludes.json` and syncing device `excludes.json` when `excludes` is omitted), with layered `adb` + `protocol-v1` baseline reuse | Implemented |
-| `POST /api/v1/pair/start` | Generate a 5-minute single-use mTLS QR pairing URI (`driodshadow://pair?...`) | Implemented |
+| `POST /api/v1/pair/start` | Generate a 5-minute single-use mTLS QR pairing URI (`droidshadow://pair?...`) | Implemented |
 | `POST /api/v1/pair/exchange` | Exchange a pairing token + client SPKI public key for a signed X.509 client cert | Implemented |
 | `GET /api/v1/pair/devices` | List paired mTLS companion devices, CA fingerprint, and LAN IPs | Implemented |
 | `DELETE /api/v1/pair/devices/{id}` | Revoke a paired companion device's client certificate | Implemented |

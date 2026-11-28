@@ -1,11 +1,11 @@
-// Package repo implements DriodShadow's encrypted, deduplicated pack repository,
+// Package repo implements DroidShadow's encrypted, deduplicated pack repository,
 // incremental snapshot metadata, and directory backup/restore helpers.
 package repo
 
 import (
 	"time"
 
-	"driodshadow/server/internal/chunker"
+	"droidshadow/server/internal/chunker"
 )
 
 const (

@@ -1,9 +1,9 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">DriodShadow</string>
+    <string name="app_name">DroidShadow</string>
     <string name="hero_kicker">COMPANION BRIDGE</string>
     <string name="hero_title">Personal Data Vault Sync</string>
-    <string name="hero_subtitle">Securely export Contacts, SMS, Call Logs, and Calendar into your DriodShadow PC vault over USB or LAN.</string>
+    <string name="hero_subtitle">Securely export Contacts, SMS, Call Logs, and Calendar into your DroidShadow PC vault over USB or LAN.</string>
     <string name="server_section_title">PC Server Connection</string>
     <string name="server_url_label">Server URL</string>
     <string name="server_url_hint">http://127.0.0.1:8765 (USB) or http://192.168.x.x:8765</string>
@@ -60,8 +60,8 @@
     <string name="dir_download">Download</string>
     <string name="notif_sync_channel_name">Background Vault Sync</string>
     <string name="notif_sync_channel_desc">Shows live progress while backing up datasets and files to your PC vault.</string>
-    <string name="notif_sync_title">DriodShadow Sync</string>
-    <string name="notif_sync_starting">Connecting to DriodShadow PC vault…</string>
+    <string name="notif_sync_title">DroidShadow Sync</string>
+    <string name="notif_sync_starting">Connecting to DroidShadow PC vault…</string>
     <string name="notif_sync_files_progress">Backing up files: %1$d / %2$d (%3$d chunks)</string>
     <string name="notif_sync_committing">Sealing encrypted snapshot…</string>
     <string name="usb_tip_title">USB Reverse Tunnel Tip</string>
@@ -73,12 +73,12 @@
     <string name="btn_pairing">Pairing…</string>
     <string name="btn_unpair">Unpair</string>
     <string name="mtls_uri_label">Or paste pairing URI</string>
-    <string name="mtls_uri_hint">driodshadow://pair?url=…</string>
+    <string name="mtls_uri_hint">droidshadow://pair?url=…</string>
     <string name="btn_pair_uri">Pair</string>
     <string name="mtls_pair_success">Paired! Client certificate issued for %1$s</string>
-    <string name="mtls_pair_invalid_uri">Invalid pairing URI (expected driodshadow://pair?url=…&amp;fp=…&amp;token=…)</string>
+    <string name="mtls_pair_invalid_uri">Invalid pairing URI (expected droidshadow://pair?url=…&amp;fp=…&amp;token=…)</string>
     <string name="mtls_pair_failed">Pairing failed: %1$s</string>
-    <string name="mtls_scan_prompt">Point camera at the DriodShadow mTLS QR code on your PC</string>
+    <string name="mtls_scan_prompt">Point camera at the DroidShadow mTLS QR code on your PC</string>
     <string name="bg_sync_section_title">Background Auto-Sync (WorkManager)</string>
     <string name="bg_sync_enable">Enable periodic Wi-Fi sync</string>
     <string name="bg_sync_charging_only">Only while charging</string>

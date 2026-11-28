@@ -2,10 +2,10 @@
 
 ## Decision 1: Embedded Single-Binary Web UI via Go `embed.FS`
 - **Status**: Accepted
-- **Context**: DriodShadow targets zero-dependency single-binary distribution across macOS, Windows, and Linux. Users launching `driodshadow serve` should get an immediate management dashboard in their browser without running Node.js or installing external frontend files.
+- **Context**: DroidShadow targets zero-dependency single-binary distribution across macOS, Windows, and Linux. Users launching `droidshadow serve` should get an immediate management dashboard in their browser without running Node.js or installing external frontend files.
 - **Decision Outcome**:
   - Build the React + TypeScript + Vite SPA directly into `server/internal/webui/dist/`.
-  - Embed `all:dist` via Go `embed.FS` in `server/internal/webui/webui.go` and mount it at `/` alongside `/api/` inside `driodshadow serve` (with `--no-ui` to run API-only).
+  - Embed `all:dist` via Go `embed.FS` in `server/internal/webui/webui.go` and mount it at `/` alongside `/api/` inside `droidshadow serve` (with `--no-ui` to run API-only).
   - Serve hashed `/assets/*` with `Cache-Control: public, max-age=31536000, immutable`, `index.html` with `Cache-Control: no-cache`, extensionless SPA routes falling back to `index.html`, and missing asset paths returning `404`.
 - **Alternatives Considered & Why Rejected**:
   - *Separate Vite/Node server in production*: Breaks single-binary deployment and introduces runtime dependencies.
@@ -31,21 +31,21 @@
 
 ## Decision 4: Zero-Friction Web Vault Lifecycle & macOS `.app` Launcher
 - **Status**: Accepted
-- **Context**: Requiring users to memorize CLI flags, pass `DRIODSHADOW_PASSWORD`, run `init` beforehand, and manually open a browser URL creates unnecessary onboarding friction.
+- **Context**: Requiring users to memorize CLI flags, pass `DROIDSHADOW_PASSWORD`, run `init` beforehand, and manually open a browser URL creates unnecessary onboarding friction.
 - **Decision Outcome**:
-  - Introduce `VaultManager` (`server/internal/api/vault.go`) persisting `last_repo_path` and `recent_repos` in `app.json` under `os.UserConfigDir()/DriodShadow/`, defaulting first-time users to `~/DriodShadowVault`.
+  - Introduce `VaultManager` (`server/internal/api/vault.go`) persisting `last_repo_path` and `recent_repos` in `app.json` under `os.UserConfigDir()/DroidShadow/`, defaulting first-time users to `~/DroidShadowVault`.
   - Expose `/api/v1/vault/status`, `/inspect`, `/init`, `/unlock`, and `/lock` endpoints while returning `423 Locked` (`vault_locked`) on protected data routes and `400` (`invalid_password`) on wrong vault passphrases (keeping `401` strictly for `--token` Bearer auth).
-  - Running `driodshadow` with zero arguments (or `desktop`) checks for an existing healthy instance on `127.0.0.1:8765`, binds with port fallback (`+1..+20`), and automatically launches the default OS browser.
-  - Provide `scripts/build_macos_app.sh` (with `--adb <path>`) to package a double-clickable `DriodShadow.app` bundle (`LSUIElement=true`) with optional bundled `adb` in `Contents/MacOS/adb`, Homebrew/local `PATH` wiring, and executable-relative `adb` lookup (`<exeDir>/adb`, `bin/adb`, `platform-tools/adb` before `PATH`), alongside `.github/workflows/release.yml` for cross-platform release archives bundling minimal official `adb` binaries.
-- **Consequences**: Users can double-click `DriodShadow.app` or run `./driodshadow` with zero arguments, set up or unlock a vault directly in the browser, switch/lock vaults dynamically, and see USB phones light up automatically via visibility-aware polling.
+  - Running `droidshadow` with zero arguments (or `desktop`) checks for an existing healthy instance on `127.0.0.1:8765`, binds with port fallback (`+1..+20`), and automatically launches the default OS browser.
+  - Provide `scripts/build_macos_app.sh` (with `--adb <path>`) to package a double-clickable `DroidShadow.app` bundle (`LSUIElement=true`) with optional bundled `adb` in `Contents/MacOS/adb`, Homebrew/local `PATH` wiring, and executable-relative `adb` lookup (`<exeDir>/adb`, `bin/adb`, `platform-tools/adb` before `PATH`), alongside `.github/workflows/release.yml` for cross-platform release archives bundling minimal official `adb` binaries.
+- **Consequences**: Users can double-click `DroidShadow.app` or run `./droidshadow` with zero arguments, set up or unlock a vault directly in the browser, switch/lock vaults dynamically, and see USB phones light up automatically via visibility-aware polling.
 
 ## Decision 5: Native macOS Menu Bar Host & Cross-Platform Graceful Shutdown
 - **Status**: Accepted
 - **Context**: An `LSUIElement=true` background app needs an intuitive native exit and status control without cluttering the Dock, while Windows/Linux users running zero-argument desktop mode also need a clean way to stop the server from the Web UI.
 - **Decision Outcome**:
-  - **Style 1 Native macOS Menu Bar Agent (`macos/DriodShadowMenuBar.swift`)**: Compiled directly via `swiftc` with zero third-party packages (`AppKit` + `Foundation`), managing `driodshadow-bin desktop --no-open` as a child process, listening for `READY_URL=` on stdout to open the exact bound URL, refreshing live vault/USB status on `menuWillOpen`, and sending `SIGTERM` (with an active-backup confirmation prompt) on Quit.
+  - **Style 1 Native macOS Menu Bar Agent (`macos/DroidShadowMenuBar.swift`)**: Compiled directly via `swiftc` with zero third-party packages (`AppKit` + `Foundation`), managing `droidshadow-bin desktop --no-open` as a child process, listening for `READY_URL=` on stdout to open the exact bound URL, refreshing live vault/USB status on `menuWillOpen`, and sending `SIGTERM` (with an active-backup confirmation prompt) on Quit.
   - **Cross-Platform Graceful Shutdown (`POST /api/v1/system/shutdown`)**: Opt-in via `WithShutdownFunc` (enabled in `desktop` mode and `serve --allow-shutdown`, disabled by default on `serve`), returning `403` when disabled and `409` while an ADB backup is active. The Web UI displays a header **Quit** button + `<dialog>` confirmation modal and transitions to a serene stopped state once triggered.
-  - **Bidirectional Lifecycle Sync**: When the user quits from the Web UI, `driodshadow-bin` exits `0`, causing `DriodShadowMenuBar` to exit cleanly too; conversely, quitting from the macOS menu bar sends `SIGTERM` to shut down the Go server and close the repository safely.
+  - **Bidirectional Lifecycle Sync**: When the user quits from the Web UI, `droidshadow-bin` exits `0`, causing `DroidShadowMenuBar` to exit cleanly too; conversely, quitting from the macOS menu bar sends `SIGTERM` to shut down the Go server and close the repository safely.
 - **Consequences**: Familiar macOS menu bar ergonomics (matching Ollama / Tailscale / Syncthing-macOS) with zero browser-engine bloat, plus safe cross-platform shutdown from the Web UI.
 
 ## Decision 6: Prism Dopamine Palette Harmonization & Native `AppIcon.icns` (Option A1)

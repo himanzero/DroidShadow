@@ -57,7 +57,7 @@ func TestManagerLifecyclePairingRevocationAndMTLS(t *testing.T) {
 		t.Fatalf("unexpected pairing session: %+v", session)
 	}
 	parsedQR, err := url.Parse(session.QRPayload)
-	if err != nil || parsedQR.Scheme != "driodshadow" || parsedQR.Host != "pair" {
+	if err != nil || parsedQR.Scheme != "droidshadow" || parsedQR.Host != "pair" {
 		t.Fatalf("unexpected QR payload %q: err=%v", session.QRPayload, err)
 	}
 	if parsedQR.Query().Get("fp") != mgr.CAFingerprint() || parsedQR.Query().Get("token") != session.PairingToken {

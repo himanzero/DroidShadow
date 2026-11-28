@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"driodshadow/server/internal/repo"
+	"droidshadow/server/internal/repo"
 )
 
 // RestoreOptions configures selective or full snapshot push-back to an Android device via ADB.

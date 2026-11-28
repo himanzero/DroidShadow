@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"driodshadow/server/internal/chunker"
-	"driodshadow/server/internal/crypto"
+	"droidshadow/server/internal/chunker"
+	"droidshadow/server/internal/crypto"
 )
 
 func TestGCPruneCompactAndRestore(t *testing.T) {

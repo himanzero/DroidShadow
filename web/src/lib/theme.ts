@@ -1,6 +1,6 @@
 export type Theme = 'alabaster' | 'obsidian';
 
-const THEME_STORAGE_KEY = 'driodshadow.theme';
+const THEME_STORAGE_KEY = 'droidshadow.theme';
 
 export function getInitialTheme(): Theme {
   if (typeof document !== 'undefined') {

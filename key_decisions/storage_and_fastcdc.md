@@ -5,7 +5,7 @@
 - **Context**: Incremental Android-to-PC backups handle large photo/video files, SQLite databases, and archive exports where insertions or small header modifications shift byte offsets. Both the Go PC server and the future Kotlin Android companion app must compute identical chunk boundaries without sharing native C/C++ bindings.
 - **Decision Outcome**:
   - Implement normalized FastCDC (`MinSize = 512 KiB`, `AvgSize = 1 MiB`, `MaxSize = 4 MiB`) using a 64-byte warmup window, tighter `maskS` (`avgBits + 1`) below `AvgSize`, and looser `maskL` (`avgBits - 1`) above `AvgSize`, inspecting the upper bits of `(fp << 1) + gearTable[b]`.
-  - Derive the 256-entry 64-bit `gearTable` deterministically from `SHA-256("driodshadow-fastcdc-gear-v1:" + i)` (big-endian `uint64`) so Go and Kotlin produce byte-for-byte identical cut points.
+  - Derive the 256-entry 64-bit `gearTable` deterministically from `SHA-256("droidshadow-fastcdc-gear-v1:" + i)` (big-endian `uint64`) so Go and Kotlin produce byte-for-byte identical cut points.
 - **Alternatives Considered & Why Rejected**:
   - *Fixed-size chunking*: Any prepended bytes invalidate all subsequent chunks.
   - *Rabin fingerprinting*: Higher CPU cost than Gear rolling hashes on mobile CPUs.

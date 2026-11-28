@@ -17,8 +17,8 @@ import (
 	"sync"
 	"time"
 
-	"driodshadow/server/internal/adb"
-	"driodshadow/server/internal/repo"
+	"droidshadow/server/internal/adb"
+	"droidshadow/server/internal/repo"
 )
 
 // ADBDeviceView combines adb devices -l metadata with friendly model/OS properties.
@@ -379,7 +379,7 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 		})
 
 		if runErr == nil && includeCompanion && res != nil && res.Device.Serial != "" {
-			if installed, instErr := client.IsPackageInstalled(ctx, res.Device.Serial, "com.driodshadow.companion"); instErr == nil && installed {
+			if installed, instErr := client.IsPackageInstalled(ctx, res.Device.Serial, "com.droidshadow.companion"); instErr == nil && installed {
 				if reversePort > 0 {
 					_ = client.ReversePort(ctx, res.Device.Serial, reversePort, reversePort)
 				}
@@ -937,13 +937,13 @@ func (s *Server) handleADBSyncCompanion(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	installed, err := client.IsPackageInstalled(ctx, dev.Serial, "com.driodshadow.companion")
+	installed, err := client.IsPackageInstalled(ctx, dev.Serial, "com.droidshadow.companion")
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	if !installed {
-		writeCodeError(w, http.StatusNotFound, "DriodShadow Companion app is not installed on this device", "companion_not_installed")
+		writeCodeError(w, http.StatusNotFound, "DroidShadow Companion app is not installed on this device", "companion_not_installed")
 		return
 	}
 
@@ -1050,13 +1050,13 @@ func (s *Server) handleADBRestoreCompanion(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	installed, err := client.IsPackageInstalled(ctx, dev.Serial, "com.driodshadow.companion")
+	installed, err := client.IsPackageInstalled(ctx, dev.Serial, "com.droidshadow.companion")
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	if !installed {
-		writeCodeError(w, http.StatusNotFound, "DriodShadow Companion app is not installed on this device", "companion_not_installed")
+		writeCodeError(w, http.StatusNotFound, "DroidShadow Companion app is not installed on this device", "companion_not_installed")
 		return
 	}
 
@@ -1133,7 +1133,7 @@ func findCompanionAPK(override string) (string, error) {
 		return "", errors.New("specified companion APK file was not found")
 	}
 
-	const apkName = "DriodShadow-v0.1.0-debug.apk"
+	const apkName = "DroidShadow-v0.1.0-debug.apk"
 	candidates := []string{
 		filepath.Join("android", "app", "build", "outputs", "apk", "debug", apkName),
 		filepath.Join("..", "android", "app", "build", "outputs", "apk", "debug", apkName),

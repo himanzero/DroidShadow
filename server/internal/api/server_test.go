@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"driodshadow/server/internal/adb"
-	"driodshadow/server/internal/chunker"
-	"driodshadow/server/internal/crypto"
-	"driodshadow/server/internal/repo"
+	"droidshadow/server/internal/adb"
+	"droidshadow/server/internal/chunker"
+	"droidshadow/server/internal/crypto"
+	"droidshadow/server/internal/repo"
 
 	"lukechampine.com/blake3"
 )

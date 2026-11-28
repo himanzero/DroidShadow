@@ -1,4 +1,4 @@
-// Package api implements the DriodShadow HTTP backup and restore protocol.
+// Package api implements the DroidShadow HTTP backup and restore protocol.
 package api
 
 import (
@@ -23,11 +23,11 @@ import (
 	"testing"
 	"time"
 
-	"driodshadow/server/internal/adb"
-	"driodshadow/server/internal/chunker"
-	"driodshadow/server/internal/crypto"
-	"driodshadow/server/internal/repo"
-	"driodshadow/server/internal/tlsauth"
+	"droidshadow/server/internal/adb"
+	"droidshadow/server/internal/chunker"
+	"droidshadow/server/internal/crypto"
+	"droidshadow/server/internal/repo"
+	"droidshadow/server/internal/tlsauth"
 )
 
 const (
@@ -76,7 +76,7 @@ func WithDataDir(dir string) ServerOption {
 	}
 }
 
-// Server exposes the DriodShadow v1 HTTP API over a Repository or VaultManager.
+// Server exposes the DroidShadow v1 HTTP API over a Repository or VaultManager.
 type Server struct {
 	vault     *VaultManager
 	sessions  *SessionManager
@@ -133,11 +133,11 @@ type restoreFilterEntry struct {
 }
 
 func defaultDataDir() string {
-	if env := strings.TrimSpace(os.Getenv("DRIODSHADOW_DATA_DIR")); env != "" {
+	if env := strings.TrimSpace(os.Getenv("DROIDSHADOW_DATA_DIR")); env != "" {
 		return env
 	}
 	if testing.Testing() {
-		return filepath.Join(os.TempDir(), "driodshadow-test-data")
+		return filepath.Join(os.TempDir(), "droidshadow-test-data")
 	}
 	if cwd, err := os.Getwd(); err == nil {
 		if found := findRepoDataDir(cwd); found != "" {
@@ -153,7 +153,7 @@ func defaultDataDir() string {
 		}
 	}
 	if cfg, err := os.UserConfigDir(); err == nil && cfg != "" {
-		return filepath.Join(cfg, "DriodShadow", "data")
+		return filepath.Join(cfg, "DroidShadow", "data")
 	}
 	return "data"
 }

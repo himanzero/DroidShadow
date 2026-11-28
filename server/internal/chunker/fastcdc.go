@@ -18,7 +18,8 @@ const (
 	// DefaultMaxSize is the default maximum chunk size (4 MiB).
 	DefaultMaxSize = 4 * 1024 * 1024
 
-	// GearSeed is the fixed seed used to derive the deterministic 256-entry Gear table.
+	// GearSeed is the fixed v1 seed used to derive the deterministic 256-entry Gear table
+	// (preserved for backward compatibility with existing vaults).
 	GearSeed = "driodshadow-fastcdc-gear-v1"
 
 	gearWarmupBytes = 64
@@ -40,7 +41,7 @@ type Config struct {
 	MaxSize int `json:"max_size"`
 }
 
-// DefaultConfig returns the standard DriodShadow FastCDC configuration (512K / 1M / 4M).
+// DefaultConfig returns the standard DroidShadow FastCDC configuration (512K / 1M / 4M).
 func DefaultConfig() Config {
 	return Config{
 		MinSize: DefaultMinSize,

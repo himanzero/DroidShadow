@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"driodshadow/server/internal/chunker"
-	"driodshadow/server/internal/crypto"
-	"driodshadow/server/internal/repo"
+	"droidshadow/server/internal/chunker"
+	"droidshadow/server/internal/crypto"
+	"droidshadow/server/internal/repo"
 )
 
 type virtualFile struct {
@@ -837,7 +837,7 @@ type captureShellRunner struct {
 
 func (c *captureShellRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, error) {
 	c.cmds = append(c.cmds, strings.Join(args, " "))
-	return []byte("Starting: Intent { act=com.driodshadow.companion.ACTION_RESTORE_PERSONAL }"), nil, nil
+	return []byte("Starting: Intent { act=com.droidshadow.companion.ACTION_RESTORE_PERSONAL }"), nil, nil
 }
 
 func (c *captureShellRunner) Stream(ctx context.Context, args ...string) (io.ReadCloser, func() ([]byte, error), error) {

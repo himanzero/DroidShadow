@@ -25,7 +25,7 @@ import { LiquidDot, type DotTone } from './LiquidDot';
 import { SetupGuideModal, type GuideTab } from './SetupGuideModal';
 import { WarningsModal } from './WarningsModal';
 
-const ADB_EXCLUDES_STORAGE_KEY = 'driodshadow.adb.excludes.v1';
+const ADB_EXCLUDES_STORAGE_KEY = 'droidshadow.adb.excludes.v1';
 const FALLBACK_DEFAULT_EXCLUDES = ['.thumbnails', 'DCIM/.thumbnails', '*.tmp', '.[Cc]ache', '[Cc]ache'];
 
 interface ExcludesStorageState {
@@ -129,7 +129,7 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   }, [lockPrompt]);
   const [captureHomescreen, setCaptureHomescreen] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('driodshadow.captureHomescreen') === '1';
+      return localStorage.getItem('droidshadow.captureHomescreen') === '1';
     } catch {
       return false;
     }
@@ -137,7 +137,7 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   const toggleCaptureHomescreen = (checked: boolean) => {
     setCaptureHomescreen(checked);
     try {
-      localStorage.setItem('driodshadow.captureHomescreen', checked ? '1' : '0');
+      localStorage.setItem('droidshadow.captureHomescreen', checked ? '1' : '0');
     } catch {
       // Ignore storage errors.
     }

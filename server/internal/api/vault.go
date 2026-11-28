@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"driodshadow/server/internal/repo"
+	"droidshadow/server/internal/repo"
 )
 
 const maxRecentRepos = 6
@@ -30,22 +30,22 @@ type VaultStatus struct {
 	RepoID          string   `json:"repo_id,omitempty"`
 }
 
-// DefaultAppConfigPath returns the per-user DriodShadow desktop config file path.
+// DefaultAppConfigPath returns the per-user DroidShadow desktop config file path.
 func DefaultAppConfigPath() (string, error) {
 	cfgDir, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("api: resolve user config dir: %w", err)
 	}
-	return filepath.Join(cfgDir, "DriodShadow", "app.json"), nil
+	return filepath.Join(cfgDir, "DroidShadow", "app.json"), nil
 }
 
 // DefaultRepoPath returns the default vault directory under the user's home folder.
 func DefaultRepoPath() string {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
-		return filepath.Clean("DriodShadowVault")
+		return filepath.Clean("DroidShadowVault")
 	}
-	return filepath.Join(home, "DriodShadowVault")
+	return filepath.Join(home, "DroidShadowVault")
 }
 
 // ExpandHomePath expands a leading "~" or "~/" into an absolute cleaned path.
@@ -71,7 +71,7 @@ func ExpandHomePath(raw string) (string, error) {
 	return filepath.Clean(abs), nil
 }
 
-// IsInitializedRepo reports whether dir looks like an initialized DriodShadow repository.
+// IsInitializedRepo reports whether dir looks like an initialized DroidShadow repository.
 func IsInitializedRepo(dir string) bool {
 	if strings.TrimSpace(dir) == "" {
 		return false
@@ -212,7 +212,7 @@ func (vm *VaultManager) statusLocked() VaultStatus {
 	}
 }
 
-// InspectPath checks whether rawPath exists on disk and whether it is an initialized DriodShadow vault.
+// InspectPath checks whether rawPath exists on disk and whether it is an initialized DroidShadow vault.
 func (vm *VaultManager) InspectPath(rawPath string) (expanded string, exists bool, isRepo bool, err error) {
 	if strings.TrimSpace(rawPath) == "" {
 		vm.mu.RLock()

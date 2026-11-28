@@ -88,13 +88,13 @@ type Manager struct {
 	tokens      map[string]pendingToken
 }
 
-// DefaultDir returns the default persistent directory for DriodShadow TLS state.
+// DefaultDir returns the default persistent directory for DroidShadow TLS state.
 func DefaultDir() (string, error) {
 	cfgDir, err := os.UserConfigDir()
 	if err != nil {
 		return "", fmt.Errorf("tlsauth: resolve user config dir: %w", err)
 	}
-	return filepath.Join(cfgDir, "DriodShadow", "tls"), nil
+	return filepath.Join(cfgDir, "DroidShadow", "tls"), nil
 }
 
 // NewManager loads or creates the local CA, server certificate, and paired devices registry in dir.
@@ -161,8 +161,8 @@ func (m *Manager) loadOrInitCA() error {
 	tmpl := &x509.Certificate{
 		SerialNumber: serial,
 		Subject: pkix.Name{
-			CommonName:   "DriodShadow Local CA",
-			Organization: []string{"DriodShadow"},
+			CommonName:   "DroidShadow Local CA",
+			Organization: []string{"DroidShadow"},
 		},
 		NotBefore:             now.Add(-5 * time.Minute),
 		NotAfter:              now.AddDate(caValidYears, 0, 0),
@@ -251,8 +251,8 @@ func (m *Manager) loadOrInitServerCert() error {
 	tmpl := &x509.Certificate{
 		SerialNumber: serial,
 		Subject: pkix.Name{
-			CommonName:   "DriodShadow LAN Server",
-			Organization: []string{"DriodShadow"},
+			CommonName:   "DroidShadow LAN Server",
+			Organization: []string{"DroidShadow"},
 		},
 		NotBefore:   now.Add(-5 * time.Minute),
 		NotAfter:    now.AddDate(leafValidYears, 0, 0),
@@ -399,7 +399,7 @@ func (m *Manager) StartPairing(tlsPort int) PairingSession {
 	}
 	serverURL := fmt.Sprintf("https://%s:%d", host, tlsPort)
 	qrPayload := fmt.Sprintf(
-		"driodshadow://pair?url=%s&fp=%s&token=%s",
+		"droidshadow://pair?url=%s&fp=%s&token=%s",
 		url.QueryEscape(serverURL),
 		url.QueryEscape(caFP),
 		url.QueryEscape(token),
@@ -469,7 +469,7 @@ func (m *Manager) ExchangePairing(token, deviceID, deviceName string, pubKeySPKI
 		SerialNumber: serial,
 		Subject: pkix.Name{
 			CommonName:   cleanID,
-			Organization: []string{"DriodShadow Companion"},
+			Organization: []string{"DroidShadow Companion"},
 		},
 		NotBefore:   now.Add(-5 * time.Minute),
 		NotAfter:    expiresAt,

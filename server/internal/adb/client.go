@@ -1,5 +1,5 @@
 // Package adb provides USB ADB device discovery, remote filesystem scanning,
-// structured metadata extraction, and zero-temp-disk streaming into DriodShadow.
+// structured metadata extraction, and zero-temp-disk streaming into DroidShadow.
 package adb
 
 import (
@@ -23,7 +23,7 @@ import (
 	"sync"
 	"time"
 
-	"driodshadow/server/internal/repo"
+	"droidshadow/server/internal/repo"
 	"lukechampine.com/blake3"
 )
 
@@ -1127,7 +1127,7 @@ func (c *Client) IsPackageInstalled(ctx context.Context, serial, pkg string) (bo
 	return false, nil
 }
 
-// TriggerCompanionSync launches the DriodShadow Companion activity with ACTION_SYNC_NOW
+// TriggerCompanionSync launches the DroidShadow Companion activity with ACTION_SYNC_NOW
 // so it automatically syncs Contacts, SMS, Call Logs, and Calendar over adb reverse.
 func (c *Client) TriggerCompanionSync(ctx context.Context, serial string, port int, token string) error {
 	cleanSerial := strings.TrimSpace(serial)
@@ -1139,7 +1139,7 @@ func (c *Client) TriggerCompanionSync(ctx context.Context, serial string, port i
 	}
 
 	cmd := fmt.Sprintf(
-		"am start -n com.driodshadow.companion/.MainActivity -a com.driodshadow.companion.ACTION_SYNC_NOW --ez auto_sync true --ez structured_only true --ei server_port %d",
+		"am start -n com.droidshadow.companion/.MainActivity -a com.droidshadow.companion.ACTION_SYNC_NOW --ez auto_sync true --ez structured_only true --ei server_port %d",
 		port,
 	)
 	if token != "" {
@@ -1160,7 +1160,7 @@ func (c *Client) TriggerCompanionSync(ctx context.Context, serial string, port i
 	return nil
 }
 
-// TriggerCompanionRestore launches the DriodShadow Companion activity with
+// TriggerCompanionRestore launches the DroidShadow Companion activity with
 // ACTION_RESTORE_PERSONAL so the user can restore personal datasets back to Android.
 func (c *Client) TriggerCompanionRestore(
 	ctx context.Context,
@@ -1204,7 +1204,7 @@ func (c *Client) TriggerCompanionRestore(
 	}
 
 	cmd := fmt.Sprintf(
-		"am start -n com.driodshadow.companion/.MainActivity -a com.driodshadow.companion.ACTION_RESTORE_PERSONAL --ei server_port %d --es snapshot_id %s",
+		"am start -n com.droidshadow.companion/.MainActivity -a com.droidshadow.companion.ACTION_RESTORE_PERSONAL --ei server_port %d --es snapshot_id %s",
 		port,
 		ShellQuote(cleanSnap),
 	)
@@ -1235,7 +1235,7 @@ func (c *Client) TriggerCompanionRestore(
 	return nil
 }
 
-const companionExcludesRemotePath = "/sdcard/Android/data/com.driodshadow.companion/files/excludes.json"
+const companionExcludesRemotePath = "/sdcard/Android/data/com.droidshadow.companion/files/excludes.json"
 
 // CompanionExcludesConfig represents the unified exclude rules persisted on the Companion app.
 type CompanionExcludesConfig struct {
@@ -1282,7 +1282,7 @@ func (c *Client) PushCompanionExcludes(ctx context.Context, serial string, cfg C
 		return err
 	}
 	cmd := fmt.Sprintf(
-		"am broadcast -n com.driodshadow.companion/.ExcludesSyncReceiver -a com.driodshadow.companion.ACTION_SYNC_EXCLUDES --es excludes_json %s --el updated_at %d",
+		"am broadcast -n com.droidshadow.companion/.ExcludesSyncReceiver -a com.droidshadow.companion.ACTION_SYNC_EXCLUDES --es excludes_json %s --el updated_at %d",
 		ShellQuote(string(rawExcludes)),
 		cfg.UpdatedAt,
 	)

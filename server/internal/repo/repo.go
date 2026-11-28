@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"driodshadow/server/internal/chunker"
-	"driodshadow/server/internal/crypto"
+	"droidshadow/server/internal/chunker"
+	"droidshadow/server/internal/crypto"
 
 	"github.com/klauspost/compress/zstd"
 	"lukechampine.com/blake3"

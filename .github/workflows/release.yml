@@ -34,7 +34,7 @@ jobs:
 
       - name: Build Linux binary
         working-directory: server
-        run: go build -trimpath -ldflags="-s -w" -o ../dist/linux/driodshadow ./cmd/driodshadow
+        run: go build -trimpath -ldflags="-s -w" -o ../dist/linux/droidshadow ./cmd/droidshadow
 
       - name: Bundle minimal ADB for Linux
         run: |
@@ -49,7 +49,7 @@ jobs:
       - name: Package Linux archive
         run: |
           VERSION="${GITHUB_REF_NAME:-dev}"
-          PKG_DIR="DriodShadow-${VERSION}-linux-amd64"
+          PKG_DIR="DroidShadow-${VERSION}-linux-amd64"
           mkdir -p "release/${PKG_DIR}"
           cp dist/linux/* "release/${PKG_DIR}/"
           tar -C release -czf "release/${PKG_DIR}.tar.gz" "${PKG_DIR}"
@@ -83,7 +83,7 @@ jobs:
 
       - name: Build Windows binary
         working-directory: server
-        run: go build -trimpath -ldflags="-s -w" -o ../dist/windows/driodshadow.exe ./cmd/driodshadow
+        run: go build -trimpath -ldflags="-s -w" -o ../dist/windows/droidshadow.exe ./cmd/droidshadow
 
       - name: Bundle minimal ADB for Windows
         shell: pwsh
@@ -101,7 +101,7 @@ jobs:
         shell: pwsh
         run: |
           $version = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "dev" }
-          $pkgName = "DriodShadow-$version-windows-amd64"
+          $pkgName = "DroidShadow-$version-windows-amd64"
           $pkgDir = "release\$pkgName"
           New-Item -ItemType Directory -Force -Path $pkgDir | Out-Null
           Copy-Item "dist\windows\*" $pkgDir
@@ -140,16 +140,16 @@ jobs:
           unzip -q /tmp/platform-tools.zip -d /tmp/pt
           chmod +x /tmp/pt/platform-tools/adb
 
-      - name: Build DriodShadow.app with bundled ADB
+      - name: Build DroidShadow.app with bundled ADB
         run: ./scripts/build_macos_app.sh --skip-web --adb /tmp/pt/platform-tools/adb
 
       - name: Package macOS archive
         run: |
           VERSION="${GITHUB_REF_NAME:-dev}"
           ARCH="$(uname -m)"
-          PKG_DIR="release/DriodShadow-${VERSION}-macos-${ARCH}"
+          PKG_DIR="release/DroidShadow-${VERSION}-macos-${ARCH}"
           mkdir -p "${PKG_DIR}"
-          ditto build/DriodShadow.app "${PKG_DIR}/DriodShadow.app"
+          ditto build/DroidShadow.app "${PKG_DIR}/DroidShadow.app"
           if [ -f /tmp/pt/platform-tools/NOTICE.txt ]; then
             cp /tmp/pt/platform-tools/NOTICE.txt "${PKG_DIR}/ADB_NOTICE.txt"
           fi

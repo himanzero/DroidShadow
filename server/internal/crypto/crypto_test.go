@@ -74,7 +74,7 @@ func TestSealAndOpen(t *testing.T) {
 		t.Fatalf("GenerateMasterKey failed: %v", err)
 	}
 
-	plaintext := []byte("hello driodshadow encrypted chunk")
+	plaintext := []byte("hello droidshadow encrypted chunk")
 	aad := []byte("chunk:abc123")
 
 	sealed, err := Seal(key, plaintext, aad)

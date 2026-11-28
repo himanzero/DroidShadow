@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"driodshadow/server/internal/chunker"
-	"driodshadow/server/internal/crypto"
-	"driodshadow/server/internal/repo"
+	"droidshadow/server/internal/chunker"
+	"droidshadow/server/internal/crypto"
+	"droidshadow/server/internal/repo"
 )
 
 func TestVaultLifecycleAPI(t *testing.T) {

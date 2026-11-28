@@ -126,7 +126,11 @@ func UnwrapMasterKey(wk *WrappedKey, password string) ([]byte, error) {
 
 	masterKey, err := Open(kek, sealed, keyWrapAAD(wk.RepoID))
 	if err != nil {
-		return nil, err
+		// Backward-compatible fallback for vaults created before the DriodShadow -> DroidShadow rename.
+		masterKey, err = Open(kek, sealed, legacyKeyWrapAAD(wk.RepoID))
+		if err != nil {
+			return nil, err
+		}
 	}
 	if len(masterKey) != MasterKeySize {
 		return nil, ErrInvalidKey
@@ -191,5 +195,9 @@ func validateKDFParams(p KDFParams) error {
 }
 
 func keyWrapAAD(repoID string) []byte {
+	return []byte("droidshadow-key-v1:" + repoID)
+}
+
+func legacyKeyWrapAAD(repoID string) []byte {
 	return []byte("driodshadow-key-v1:" + repoID)
 }

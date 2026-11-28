@@ -2,7 +2,7 @@
 
 ## Decision 1: Transparent Non-Root Storage & Personal Data Scope
 - **Status**: Accepted
-- **Context**: DriodShadow targets stock, non-rooted Android devices. Android Scoped Storage (Android 11+) and OEM security hardening impose hard boundaries that differ between ADB (`shell` UID 2000) and the Android Companion app (`u0_a*` app sandbox).
+- **Context**: DroidShadow targets stock, non-rooted Android devices. Android Scoped Storage (Android 11+) and OEM security hardening impose hard boundaries that differ between ADB (`shell` UID 2000) and the Android Companion app (`u0_a*` app sandbox).
 - **Decision Outcome**:
   - **Shared storage (`/sdcard`)**: Both ADB pull and the Companion app (with `MANAGE_EXTERNAL_STORAGE` on Android 11+) back up full `/sdcard` shared storage using unified Glob exclude rules (`excludes.json`).
   - **App-private external storage (`Android/data`, `Android/obb`)**: Accessible only over ADB (`shell` UID, subject to OEM SELinux rules); wireless `protocol-v1` snapshots automatically inherit prior `adb` baseline entries on the server rather than silently dropping them.
@@ -21,6 +21,6 @@
   - Keep `ContentExtractor.extractSms` strictly on the public `Telephony.Sms.CONTENT_URI` API without hacks or unsupported OEM bypasses.
   - Surface a subtle, localized informational note across all 8 locales in both the Web UI SMS viewer (`structured.smsSandboxNote`) and the Android Companion SMS category card (`cat_sms_sandbox_note`) so users clearly understand that 5G Messages (RCS) and OEM-protected OTP codes require the built-in system backup (or disabling 5G Messages for future standard SMS capture).
 - **Alternatives Considered & Why Rejected**:
-  - *Prompt users to temporarily set DriodShadow as Default SMS App during every backup*: Disruptive UX for routine background/one-click backups, and still cannot access carrier 5G Messages/RCS stored in OEM-private databases.
+  - *Prompt users to temporarily set DroidShadow as Default SMS App during every backup*: Disruptive UX for routine background/one-click backups, and still cannot access carrier 5G Messages/RCS stored in OEM-private databases.
   - *Silence the limitation*: Causes user confusion when outgoing 5G Messages do not appear under the Sent SMS filter.
 - **Consequences**: Honest, transparent UX aligned with Android's security model, zero brittle OEM workarounds, and clear user guidance.

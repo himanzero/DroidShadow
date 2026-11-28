@@ -2,9 +2,9 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT_APP="$ROOT_DIR/build/DriodShadow.app"
+OUT_APP="$ROOT_DIR/build/DroidShadow.app"
 SKIP_WEB=0
-ADB_BIN="${DRIODSHADOW_ADB_BIN:-}"
+ADB_BIN="${DROIDSHADOW_ADB_BIN:-}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -21,7 +21,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
-      echo "Usage: $0 [--skip-web] [--out <path/to/DriodShadow.app>] [--adb <path/to/adb>]"
+      echo "Usage: $0 [--skip-web] [--out <path/to/DroidShadow.app>] [--adb <path/to/adb>]"
       exit 0
       ;;
     *)
@@ -38,16 +38,16 @@ else
   echo "[1/5] Skipping Web UI build (--skip-web)"
 fi
 
-echo "[2/5] Compiling DriodShadow Go server binary..."
+echo "[2/5] Compiling DroidShadow Go server binary..."
 rm -rf "$OUT_APP"
 mkdir -p "$OUT_APP/Contents/MacOS" "$OUT_APP/Contents/Resources"
-(cd "$ROOT_DIR/server" && go build -o "$OUT_APP/Contents/MacOS/driodshadow-bin" ./cmd/driodshadow)
+(cd "$ROOT_DIR/server" && go build -o "$OUT_APP/Contents/MacOS/droidshadow-bin" ./cmd/droidshadow)
 
 echo "[3/5] Compiling native macOS Menu Bar host..."
 swiftc -swift-version 5 -nonlib-dependency-scanner -O -parse-as-library \
   -framework AppKit -framework Foundation \
-  "$ROOT_DIR/macos/DriodShadowMenuBar.swift" \
-  -o "$OUT_APP/Contents/MacOS/DriodShadow"
+  "$ROOT_DIR/macos/DroidShadowMenuBar.swift" \
+  -o "$OUT_APP/Contents/MacOS/DroidShadow"
 
 echo "[4/5] Compiling AppIcon.icns..."
 if [[ -d "$ROOT_DIR/macos/AppIcon.iconset" ]] && command -v iconutil >/dev/null 2>&1; then
@@ -63,17 +63,17 @@ cat > "$OUT_APP/Contents/Info.plist" <<'EOF'
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>DriodShadow</string>
+  <string>DroidShadow</string>
   <key>CFBundleExecutable</key>
-  <string>DriodShadow</string>
+  <string>DroidShadow</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
-  <string>io.driodshadow.app</string>
+  <string>io.droidshadow.app</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>DriodShadow</string>
+  <string>DroidShadow</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -90,9 +90,9 @@ cat > "$OUT_APP/Contents/Info.plist" <<'EOF'
 </plist>
 EOF
 
-APK_SRC="$ROOT_DIR/android/app/build/outputs/apk/debug/DriodShadow-v0.1.0-debug.apk"
+APK_SRC="$ROOT_DIR/android/app/build/outputs/apk/debug/DroidShadow-v0.1.0-debug.apk"
 if [[ -f "$APK_SRC" ]]; then
-  cp "$APK_SRC" "$OUT_APP/Contents/Resources/DriodShadow-v0.1.0-debug.apk"
+  cp "$APK_SRC" "$OUT_APP/Contents/Resources/DroidShadow-v0.1.0-debug.apk"
   echo "Bundled companion APK into $OUT_APP/Contents/Resources"
 fi
 

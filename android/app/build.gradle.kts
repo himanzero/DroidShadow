@@ -5,17 +5,17 @@ plugins {
 }
 
 android {
-  namespace = "com.driodshadow.companion"
+  namespace = "com.droidshadow.companion"
   compileSdk = 36
   defaultConfig {
-    applicationId = "com.driodshadow.companion"
+    applicationId = "com.droidshadow.companion"
     minSdk = 24
     targetSdk = 35
     versionCode = 1
     versionName = "0.1.0"
   }
 
-  base.archivesName = "DriodShadow-v0.1.0"
+  base.archivesName = "DroidShadow-v0.1.0"
 
   buildTypes {
     release {

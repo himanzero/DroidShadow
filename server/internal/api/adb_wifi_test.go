@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"driodshadow/server/internal/adb"
+	"droidshadow/server/internal/adb"
 )
 
 type stubWiFiRunner struct {
@@ -141,7 +141,7 @@ adb-x6-conn	_adb-tls-connect._tcp	192.168.1.50:40222
 	// 7. POST /api/v1/adb/install-companion
 	runner.devicesOut = "List of devices attached\n192.168.1.50:40222\tdevice product:x6 model:PGEM10\n"
 	runner.installOut = "Performing Streamed Install\nSuccess"
-	tmpAPK := filepath.Join(t.TempDir(), "DriodShadow-v0.1.0-debug.apk")
+	tmpAPK := filepath.Join(t.TempDir(), "DroidShadow-v0.1.0-debug.apk")
 	if err := os.WriteFile(tmpAPK, []byte("PK\x03\x04"), 0o600); err != nil {
 		t.Fatalf("write tmp apk: %v", err)
 	}
@@ -163,8 +163,8 @@ func TestSSEEventsAndCompanionSync(t *testing.T) {
 	}
 	runner := &stubWiFiRunner{
 		devicesOut: "List of devices attached\nX6SERIAL\tdevice product:x6 model:PGEM10\n",
-		pmPathOut:  "package:/data/app/com.driodshadow.companion/base.apk\n",
-		amStartOut: "Starting: Intent { act=com.driodshadow.companion.ACTION_SYNC_NOW }\n",
+		pmPathOut:  "package:/data/app/com.droidshadow.companion/base.apk\n",
+		amStartOut: "Starting: Intent { act=com.droidshadow.companion.ACTION_SYNC_NOW }\n",
 	}
 	srv := NewServerWithOptions(nil, "", WithVaultManager(vm), WithADBClient(adb.NewClientWithRunner(runner)))
 	defer srv.Close()

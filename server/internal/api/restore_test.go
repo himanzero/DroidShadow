@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"driodshadow/server/internal/adb"
-	"driodshadow/server/internal/repo"
+	"droidshadow/server/internal/adb"
+	"droidshadow/server/internal/repo"
 )
 
 type stubRestoreADBRunner struct {
@@ -56,12 +56,12 @@ func (r *stubRestoreADBRunner) Run(ctx context.Context, args ...string) ([]byte,
 		r.shellCmds = append(r.shellCmds, cmd)
 		if strings.HasPrefix(cmd, "pm path ") {
 			if r.hasCompanion {
-				return []byte("package:/data/app/com.driodshadow.companion/base.apk\n"), nil, nil
+				return []byte("package:/data/app/com.droidshadow.companion/base.apk\n"), nil, nil
 			}
 			return nil, nil, fmt.Errorf("exit status 1")
 		}
 		if strings.HasPrefix(cmd, "am start ") {
-			return []byte("Starting: Intent { act=com.driodshadow.companion.ACTION_RESTORE_PERSONAL }"), nil, nil
+			return []byte("Starting: Intent { act=com.droidshadow.companion.ACTION_RESTORE_PERSONAL }"), nil, nil
 		}
 		if strings.HasPrefix(cmd, "mkdir -p ") {
 			return nil, nil, nil

@@ -1,4 +1,4 @@
-// Package webui embeds the compiled DriodShadow Web UI static bundle.
+// Package webui embeds the compiled DroidShadow Web UI static bundle.
 package webui
 
 import (

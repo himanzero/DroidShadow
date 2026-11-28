@@ -1,4 +1,4 @@
-module driodshadow/server
+module droidshadow/server
 
 go 1.27.4
 

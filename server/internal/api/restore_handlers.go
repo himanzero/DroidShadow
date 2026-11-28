@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"driodshadow/server/internal/adb"
-	"driodshadow/server/internal/repo"
+	"droidshadow/server/internal/adb"
+	"droidshadow/server/internal/repo"
 )
 
 // RestoreJobState tracks the live lifecycle and progress of an async local or ADB restore job.
@@ -142,7 +142,7 @@ func (s *Server) handleSnapshotRestore(w http.ResponseWriter, r *http.Request) {
 	if target == "local" {
 		rawDest := strings.TrimSpace(req.DestDir)
 		if rawDest == "" {
-			rawDest = filepath.Join("~", "DriodShadowRestored", snap.ID)
+			rawDest = filepath.Join("~", "DroidShadowRestored", snap.ID)
 		}
 		expanded, expErr := ExpandHomePath(rawDest)
 		if expErr != nil {
@@ -352,7 +352,7 @@ func (s *Server) handleSnapshotZip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	filename := fmt.Sprintf("driodshadow-%s.zip", snap.ID)
+	filename := fmt.Sprintf("droidshadow-%s.zip", snap.ID)
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
 	w.Header().Set("X-Content-Type-Options", "nosniff")

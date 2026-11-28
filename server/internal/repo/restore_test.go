@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"driodshadow/server/internal/chunker"
-	"driodshadow/server/internal/crypto"
+	"droidshadow/server/internal/chunker"
+	"droidshadow/server/internal/crypto"
 )
 
 func setupRestoreTestRepo(t *testing.T) (*Repo, *Snapshot, map[string][]byte) {
@@ -40,7 +40,7 @@ func setupRestoreTestRepo(t *testing.T) (*Repo, *Snapshot, map[string][]byte) {
 	contents := map[string][]byte{
 		"DCIM/Camera/img1.jpg": []byte("jpeg-bytes-1"),
 		"DCIM/Camera/img2.jpg": []byte("jpeg-bytes-2"),
-		"Documents/notes.txt":  []byte("hello driodshadow"),
+		"Documents/notes.txt":  []byte("hello droidshadow"),
 	}
 	for rel, data := range contents {
 		full := filepath.Join(srcDir, filepath.FromSlash(rel))

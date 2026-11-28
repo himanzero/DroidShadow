@@ -56,7 +56,7 @@ export const RestoreModal: React.FC<RestoreModalProps> = ({
     if (!open || !snapshot) {
       return;
     }
-    setDestDir(`~/DriodShadowRestored/${snapshot.id.slice(0, 12)}`);
+    setDestDir(`~/DroidShadowRestored/${snapshot.id.slice(0, 12)}`);
     setRemoteRoot('/sdcard');
     setLocalError(null);
     setJobSubmittedHere(restoreState.state === 'running');
@@ -233,7 +233,7 @@ export const RestoreModal: React.FC<RestoreModalProps> = ({
                   value={destDir}
                   disabled={isRunning || submitting}
                   onChange={(e) => setDestDir(e.target.value)}
-                  placeholder="~/DriodShadowRestored"
+                  placeholder="~/DroidShadowRestored"
                   required
                 />
               </label>
@@ -301,9 +301,9 @@ export const RestoreModal: React.FC<RestoreModalProps> = ({
                   type="button"
                   className="tag-chip tag-chip-btn"
                   disabled={isRunning || submitting}
-                  onClick={() => setRemoteRoot('/sdcard/DriodShadowRestored')}
+                  onClick={() => setRemoteRoot('/sdcard/DroidShadowRestored')}
                 >
-                  <span className="font-mono-num">/sdcard/DriodShadowRestored</span>
+                  <span className="font-mono-num">/sdcard/DroidShadowRestored</span>
                   <span>· {t('restore.presetStaging')}</span>
                 </button>
               </div>

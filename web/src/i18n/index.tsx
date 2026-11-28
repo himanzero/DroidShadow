@@ -22,7 +22,7 @@ export const LOCALE_OPTIONS: ReadonlyArray<{ value: Locale; label: string }> = [
   { value: 'es', label: 'Español' },
 ];
 
-const LOCALE_STORAGE_KEY = 'driodshadow.locale';
+const LOCALE_STORAGE_KEY = 'droidshadow.locale';
 
 const catalogs: Record<Locale, Record<string, string>> = {
   en,

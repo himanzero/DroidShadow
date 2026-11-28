@@ -1,9 +1,9 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">DriodShadow</string>
+    <string name="app_name">DroidShadow</string>
     <string name="hero_kicker">COMPANION BRIDGE</string>
     <string name="hero_title">개인 데이터 Vault 동기화</string>
-    <string name="hero_subtitle">연락처, SMS, 통화 기록, 일정을 USB 또는 LAN을 통해 PC DriodShadow Vault에 안전하게 백업합니다.</string>
+    <string name="hero_subtitle">연락처, SMS, 통화 기록, 일정을 USB 또는 LAN을 통해 PC DroidShadow Vault에 안전하게 백업합니다.</string>
     <string name="server_section_title">PC 서버 연결</string>
     <string name="server_url_label">서버 URL</string>
     <string name="server_url_hint">http://127.0.0.1:8765 (USB) 또는 http://192.168.x.x:8765</string>
@@ -60,8 +60,8 @@
     <string name="dir_download">Download (다운로드)</string>
     <string name="notif_sync_channel_name">백그라운드 Vault 동기화</string>
     <string name="notif_sync_channel_desc">데이터셋과 파일을 PC Vault로 백업하는 동안 실시간 진행률을 표시합니다.</string>
-    <string name="notif_sync_title">DriodShadow 동기화</string>
-    <string name="notif_sync_starting">DriodShadow PC Vault에 연결 중…</string>
+    <string name="notif_sync_title">DroidShadow 동기화</string>
+    <string name="notif_sync_starting">DroidShadow PC Vault에 연결 중…</string>
     <string name="notif_sync_files_progress">파일 백업 중: %1$d / %2$d (%3$d 청크)</string>
     <string name="notif_sync_committing">암호화 스냅샷 저장 중…</string>
     <string name="usb_tip_title">USB 역방향 터널 팁</string>
@@ -73,12 +73,12 @@
     <string name="btn_pairing">페어링 중…</string>
     <string name="btn_unpair">페어링 해제</string>
     <string name="mtls_uri_label">또는 페어링 URI 붙여넣기</string>
-    <string name="mtls_uri_hint">driodshadow://pair?url=…</string>
+    <string name="mtls_uri_hint">droidshadow://pair?url=…</string>
     <string name="btn_pair_uri">페어링</string>
     <string name="mtls_pair_success">페어링 완료! %1$s 인증서가 발급되었습니다</string>
-    <string name="mtls_pair_invalid_uri">잘못된 페어링 URI입니다 (driodshadow://pair?url=…&amp;fp=…&amp;token=…)</string>
+    <string name="mtls_pair_invalid_uri">잘못된 페어링 URI입니다 (droidshadow://pair?url=…&amp;fp=…&amp;token=…)</string>
     <string name="mtls_pair_failed">페어링 실패: %1$s</string>
-    <string name="mtls_scan_prompt">PC 화면의 DriodShadow mTLS QR 코드에 카메라를 비추세요</string>
+    <string name="mtls_scan_prompt">PC 화면의 DroidShadow mTLS QR 코드에 카메라를 비추세요</string>
     <string name="bg_sync_section_title">백그라운드 자동 동기화 (WorkManager)</string>
     <string name="bg_sync_enable">주기적 Wi-Fi 동기화 사용</string>
     <string name="bg_sync_charging_only">충전 중일 때만 실행</string>

@@ -1,9 +1,9 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">DriodShadow</string>
+    <string name="app_name">DroidShadow</string>
     <string name="hero_kicker">COMPANION BRIDGE</string>
     <string name="hero_title">个人隐私数据加密同步</string>
-    <string name="hero_subtitle">免 Root 提取联系人、短信、通话记录与日历，经由 USB 或局域网加密写入电脑 DriodShadow 保险库。</string>
+    <string name="hero_subtitle">免 Root 提取联系人、短信、通话记录与日历，经由 USB 或局域网加密写入电脑 DroidShadow 保险库。</string>
     <string name="server_section_title">电脑服务端连接</string>
     <string name="server_url_label">服务端地址</string>
     <string name="server_url_hint">http://127.0.0.1:8765 (USB) 或 http://192.168.x.x:8765</string>
@@ -60,8 +60,8 @@
     <string name="dir_download">下载 (Download)</string>
     <string name="notif_sync_channel_name">后台加密同步</string>
     <string name="notif_sync_channel_desc">在后台向电脑保险库备份隐私数据与文件时显示实时进度。</string>
-    <string name="notif_sync_title">DriodShadow 正在同步</string>
-    <string name="notif_sync_starting">正在连接电脑端 DriodShadow 保险库…</string>
+    <string name="notif_sync_title">DroidShadow 正在同步</string>
+    <string name="notif_sync_starting">正在连接电脑端 DroidShadow 保险库…</string>
     <string name="notif_sync_files_progress">正在备份文件：%1$d / %2$d（已上传 %3$d 个分块）</string>
     <string name="notif_sync_committing">正在封存加密快照…</string>
     <string name="usb_tip_title">USB 通道小贴士</string>
@@ -73,12 +73,12 @@
     <string name="btn_pairing">配对中…</string>
     <string name="btn_unpair">解除配对</string>
     <string name="mtls_uri_label">或粘贴配对 URI</string>
-    <string name="mtls_uri_hint">driodshadow://pair?url=…</string>
+    <string name="mtls_uri_hint">droidshadow://pair?url=…</string>
     <string name="btn_pair_uri">配对</string>
     <string name="mtls_pair_success">配对成功！已为 %1$s 签发客户端证书</string>
-    <string name="mtls_pair_invalid_uri">配对 URI 无效（应为 driodshadow://pair?url=…&amp;fp=…&amp;token=…）</string>
+    <string name="mtls_pair_invalid_uri">配对 URI 无效（应为 droidshadow://pair?url=…&amp;fp=…&amp;token=…）</string>
     <string name="mtls_pair_failed">配对失败：%1$s</string>
-    <string name="mtls_scan_prompt">请将摄像头对准电脑端 DriodShadow 的 mTLS 配对二维码</string>
+    <string name="mtls_scan_prompt">请将摄像头对准电脑端 DroidShadow 的 mTLS 配对二维码</string>
     <string name="bg_sync_section_title">后台定时自动同步 (WorkManager)</string>
     <string name="bg_sync_enable">开启 Wi-Fi 定时同步</string>
     <string name="bg_sync_charging_only">仅在充电时同步</string>

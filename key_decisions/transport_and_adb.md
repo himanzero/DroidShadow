@@ -26,7 +26,7 @@
 - **Context**: The project requirement explicitly captures installed package metadata without redundantly backing up APK binaries, while Android OS versions differ in `pm list packages --show-versioncode` support.
 - **Decision Outcome**:
   - Query `pm list packages -i --show-versioncode` (with `-3` by default, or all packages when `--all-apps` is set), automatically falling back to `pm list packages -i` if the option is rejected.
-  - Store `device_info` and `installed_apps` as deduplicated, encrypted JSON structured blobs (`Snapshot.Structured`) retrievable via `driodshadow export-structured`.
+  - Store `device_info` and `installed_apps` as deduplicated, encrypted JSON structured blobs (`Snapshot.Structured`) retrievable via `droidshadow export-structured`.
 - **Consequences**: Clean, human-readable JSON inventory stored inside the exact same encrypted snapshot timeline as `/sdcard` files.
 
 ## Decision 4: Framed `exec-out` Streaming, Wireless ADB Resilience, Layered Baselines, and Clean SSE Shutdown

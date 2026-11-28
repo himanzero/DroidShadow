@@ -1,9 +1,9 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">DriodShadow</string>
+    <string name="app_name">DroidShadow</string>
     <string name="hero_kicker">COMPANION BRIDGE</string>
     <string name="hero_title">個人データ Vault 同期</string>
-    <string name="hero_subtitle">連絡先、SMS、通話履歴、カレンダーを USB または LAN 経由で PC の DriodShadow Vault に暗号化バックアップします。</string>
+    <string name="hero_subtitle">連絡先、SMS、通話履歴、カレンダーを USB または LAN 経由で PC の DroidShadow Vault に暗号化バックアップします。</string>
     <string name="server_section_title">PC サーバー接続</string>
     <string name="server_url_label">サーバー URL</string>
     <string name="server_url_hint">http://127.0.0.1:8765 (USB) または http://192.168.x.x:8765</string>
@@ -60,8 +60,8 @@
     <string name="dir_download">Download (ダウンロード)</string>
     <string name="notif_sync_channel_name">バックグラウンド Vault 同期</string>
     <string name="notif_sync_channel_desc">データセットとファイルを PC Vault にバックアップする際の進捗を表示します。</string>
-    <string name="notif_sync_title">DriodShadow 同期</string>
-    <string name="notif_sync_starting">DriodShadow PC Vault に接続中…</string>
+    <string name="notif_sync_title">DroidShadow 同期</string>
+    <string name="notif_sync_starting">DroidShadow PC Vault に接続中…</string>
     <string name="notif_sync_files_progress">ファイルバックアップ中: %1$d / %2$d (%3$d チャンク)</string>
     <string name="notif_sync_committing">暗号化スナップショットを保存中…</string>
     <string name="usb_tip_title">USB リバーストンネルのヒント</string>
@@ -73,12 +73,12 @@
     <string name="btn_pairing">ペアリング中…</string>
     <string name="btn_unpair">ペアリング解除</string>
     <string name="mtls_uri_label">またはペアリング URI を貼り付け</string>
-    <string name="mtls_uri_hint">driodshadow://pair?url=…</string>
+    <string name="mtls_uri_hint">droidshadow://pair?url=…</string>
     <string name="btn_pair_uri">ペアリング</string>
     <string name="mtls_pair_success">ペアリング完了！%1$s 用の証明書を発行しました</string>
-    <string name="mtls_pair_invalid_uri">無効なペアリング URI です (driodshadow://pair?url=…&amp;fp=…&amp;token=…)</string>
+    <string name="mtls_pair_invalid_uri">無効なペアリング URI です (droidshadow://pair?url=…&amp;fp=…&amp;token=…)</string>
     <string name="mtls_pair_failed">ペアリング失敗: %1$s</string>
-    <string name="mtls_scan_prompt">PC 画面の DriodShadow mTLS QR コードにカメラを向けてください</string>
+    <string name="mtls_scan_prompt">PC 画面の DroidShadow mTLS QR コードにカメラを向けてください</string>
     <string name="bg_sync_section_title">バックグラウンド自動同期 (WorkManager)</string>
     <string name="bg_sync_enable">定期 Wi-Fi 同期を有効化</string>
     <string name="bg_sync_charging_only">充電中のみ実行</string>

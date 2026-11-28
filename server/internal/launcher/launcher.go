@@ -42,7 +42,7 @@ func BrowserURL(listenAddr string) string {
 	return "http://" + net.JoinHostPort(host, port) + "/"
 }
 
-// IsHealthyInstance probes addr for a running DriodShadow HTTP server.
+// IsHealthyInstance probes addr for a running DroidShadow HTTP server.
 func IsHealthyInstance(addr string, timeout time.Duration) bool {
 	if timeout <= 0 {
 		timeout = 400 * time.Millisecond

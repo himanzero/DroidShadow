@@ -1,8 +1,8 @@
-# DriodShadow
+# DroidShadow
 
-![DriodShadow Social Preview](docs/assets/social-preview.png)
+![DroidShadow Social Preview](docs/assets/social-preview.png)
 
-**DriodShadow** is an open-source, **non-root** encrypted full & incremental backup system for Android devices. It backs up your phone efficiently to a personal computer (**macOS / Linux / Windows**) or LAN host with content-defined deduplication, immutable snapshot timelines, and an embedded local Web UI.
+**DroidShadow** is an open-source, **non-root** encrypted full & incremental backup system for Android devices. It backs up your phone efficiently to a personal computer (**macOS / Linux / Windows**) or LAN host with content-defined deduplication, immutable snapshot timelines, and an embedded local Web UI.
 
 ## Current Capabilities
 
@@ -23,7 +23,7 @@
 - **Prism Dopamine Embedded Web UI & Desktop Experience**:
   - Single-binary Go server embedding a **React + TypeScript + Vite** Web UI (zero runtime dependencies) with **Prism Pearl** (light) / **Prism Twilight** (dark) themes, 8-language support (`en`, `zh-Hans`, `zh-HK`, `zh-TW`, `ja`, `ko`, `fr`, `es`) with browser-language auto-detection defaulting to English, real-time SSE device/backup streaming, a dedicated **All-Wireless Backup (`mTLS`)** status zone on the main stage with live wireless sync progress (device, phase, files/chunks/bytes bar + completion status), one-click Companion APK installation & personal-data sync, Recent Vaults management, and an interactive **Developer Mode, USB Debugging, Wi-Fi ADB & mTLS QR Pairing Modal**.
   - **Zero-Argument Desktop Launch**: Run the binary with no flags to initialize/unlock a vault in the browser, bind a local port automatically, and open your default browser. Includes an in-UI **Quit** button for clean shutdown across all platforms.
-  - **Native macOS Menu Bar Host**: Packageable as `DriodShadow.app` (lives in the macOS menu bar without occupying the Dock) with live vault/USB status, one-click Web UI launch, Finder/log shortcuts, and graceful quit.
+  - **Native macOS Menu Bar Host**: Packageable as `DroidShadow.app` (lives in the macOS menu bar without occupying the Dock) with live vault/USB status, one-click Web UI launch, Finder/log shortcuts, and graceful quit.
 
 ### Web UI Preview
 
@@ -38,9 +38,9 @@
 ## Repository Structure
 
 ```text
-DriodShadow/
+DroidShadow/
 ├── android/               # V1 Android Companion App (Kotlin + Jetpack Compose)
-├── data/                  # Local server runtime state (gitignored, e.g. excludes.json; override via DRIODSHADOW_DATA_DIR)
+├── data/                  # Local server runtime state (gitignored, e.g. excludes.json; override via DROIDSHADOW_DATA_DIR)
 ├── docs/
 │   ├── ARCHITECTURE.md    # System architecture, storage engine, and incremental sync design
 │   └── PROTOCOL.md        # HTTP v1 device-to-PC synchronization protocol specification
@@ -56,7 +56,7 @@ DriodShadow/
 
 ## Prerequisites (macOS / Linux / Windows)
 
-> **Prebuilt Releases**: GitHub Release archives bundle the minimal official `adb` binary alongside DriodShadow (looked up relative to the executable before falling back to `PATH`). If `adb` is missing when running from source, the Web UI automatically detects your OS and shows platform-specific install commands with a **Re-detect ADB** button.
+> **Prebuilt Releases**: GitHub Release archives bundle the minimal official `adb` binary alongside DroidShadow (looked up relative to the executable before falling back to `PATH`). If `adb` is missing when running from source, the Web UI automatically detects your OS and shows platform-specific install commands with a **Re-detect ADB** button.
 
 Before building from source and connecting a phone:
 
@@ -65,7 +65,7 @@ Before building from source and connecting a phone:
    - **macOS**: `brew install android-platform-tools`
    - **Linux (Debian / Ubuntu)**: `sudo apt update && sudo apt install adb` (or extract official Android Platform Tools and add to `PATH`)
    - **Windows (PowerShell)**: `winget install Google.PlatformTools` (or extract Android Platform Tools and add its folder to `Path`)
-3. **Enable Debugging on Your Phone** (after launching DriodShadow, you can also click the Shield emblem button or USB status pill in the Web UI to open the interactive setup guide):
+3. **Enable Debugging on Your Phone** (after launching DroidShadow, you can also click the Shield emblem button or USB status pill in the Web UI to open the interactive setup guide):
    - Enable Developer Options: `Settings → About device / About phone → Version`, tap **Build number** (or **Version number**) 7 times.
    - Enable USB Debugging: `Settings → System & updates / Developer options`, turn on **USB debugging** (on OPPO / ColorOS devices, enabling **Disable permission monitoring** near the bottom is also recommended).
    - Connect a data-capable USB cable, check **Always allow from this computer** on the RSA prompt, and tap **Allow**.
@@ -74,7 +74,7 @@ Before building from source and connecting a phone:
 
 ## Quick Start by Platform
 
-The easiest way to run DriodShadow is a **zero-argument launch** — it automatically binds a local port, opens your default browser, and lets you create (default `~/DriodShadowVault`, or an external SSD path) or unlock your encrypted vault in the browser.
+The easiest way to run DroidShadow is a **zero-argument launch** — it automatically binds a local port, opens your default browser, and lets you create (default `~/DroidShadowVault`, or an external SSD path) or unlock your encrypted vault in the browser.
 
 ### macOS
 
@@ -84,28 +84,28 @@ Requires Xcode Command Line Tools (`swiftc`) and Go:
 
 ```bash
 ./scripts/build_macos_app.sh [--adb /path/to/adb]
-open build/DriodShadow.app
+open build/DroidShadow.app
 ```
 
-Launching `DriodShadow.app` places a DriodShadow icon in the macOS **menu bar** (no Dock icon), starts the local server, and opens the Web UI. Click the menu bar icon anytime to inspect vault/USB status, open the Web UI, reveal the vault folder in Finder, view logs, or quit safely.
+Launching `DroidShadow.app` places a DroidShadow icon in the macOS **menu bar** (no Dock icon), starts the local server, and opens the Web UI. Click the menu bar icon anytime to inspect vault/USB status, open the Web UI, reveal the vault folder in Finder, view logs, or quit safely.
 
 **Option B: Single Binary via Terminal**
 
 ```bash
 cd server
-go build -o ./bin/driodshadow ./cmd/driodshadow
-./bin/driodshadow
+go build -o ./bin/droidshadow ./cmd/droidshadow
+./bin/droidshadow
 ```
 
 ### Linux
 
 ```bash
 cd server
-go build -o ./bin/driodshadow ./cmd/driodshadow
-./bin/driodshadow
+go build -o ./bin/droidshadow ./cmd/droidshadow
+./bin/droidshadow
 ```
 
-DriodShadow automatically opens your default browser via `xdg-open`. When finished, click **Quit** in the top-right corner of the Web UI to lock the vault and stop the server cleanly.
+DroidShadow automatically opens your default browser via `xdg-open`. When finished, click **Quit** in the top-right corner of the Web UI to lock the vault and stop the server cleanly.
 
 > **Linux USB Permissions Note**: If `adb devices` shows `no permissions`, ensure your user belongs to the `plugdev` group and appropriate Android `udev` rules are installed (or restart the adb daemon with proper permissions).
 
@@ -113,26 +113,26 @@ DriodShadow automatically opens your default browser via `xdg-open`. When finish
 
 ```powershell
 cd server
-go build -o .\bin\driodshadow.exe .\cmd\driodshadow
-.\bin\driodshadow.exe
+go build -o .\bin\droidshadow.exe .\cmd\droidshadow
+.\bin\droidshadow.exe
 ```
 
-DriodShadow opens your default browser automatically. Click **Quit** in the Web UI (or press `Ctrl+C` in PowerShell) to safely close the vault and exit.
+DroidShadow opens your default browser automatically. Click **Quit** in the Web UI (or press `Ctrl+C` in PowerShell) to safely close the vault and exit.
 
 ### Connecting Over Wi-Fi Debugging (Wireless ADB)
 
-DriodShadow already supports backing up devices connected over LAN via Android 11+ Wireless Debugging:
+DroidShadow already supports backing up devices connected over LAN via Android 11+ Wireless Debugging:
 
 1. On your phone, go to `Developer options → Wireless debugging` and tap **Pair device with pairing code**.
-2. In the DriodShadow Web UI, click **Wi-Fi ADB** (or open the Connection Guide → **Wi-Fi Pair** tab): click a discovered LAN mDNS endpoint or enter the `IP:Port` + 6-digit code to pair and connect (or run `adb pair` / `adb connect` from Terminal).
-3. Once connected, DriodShadow's Web UI and menu bar detect the wireless device automatically.
+2. In the DroidShadow Web UI, click **Wi-Fi ADB** (or open the Connection Guide → **Wi-Fi Pair** tab): click a discovered LAN mDNS endpoint or enter the `IP:Port` + 6-digit code to pair and connect (or run `adb pair` / `adb connect` from Terminal).
+3. Once connected, DroidShadow's Web UI and menu bar detect the wireless device automatically.
 
 ### Desktop Config Location
 
 Recent vault paths are saved (without ever storing your passphrase) in your OS user config directory:
-- **macOS**: `~/Library/Application Support/DriodShadow/app.json`
-- **Linux**: `~/.config/DriodShadow/app.json`
-- **Windows**: `%AppData%\DriodShadow\app.json`
+- **macOS**: `~/Library/Application Support/DroidShadow/app.json`
+- **Linux**: `~/.config/DroidShadow/app.json`
+- **Windows**: `%AppData%\DroidShadow\app.json`
 
 ---
 
@@ -142,54 +142,54 @@ Recent vault paths are saved (without ever storing your passphrase) in your OS u
 
 ```bash
 cd server
-go build -o ./bin/driodshadow ./cmd/driodshadow
+go build -o ./bin/droidshadow ./cmd/droidshadow
 
 # 1. List connected ADB devices
-./bin/driodshadow devices
+./bin/droidshadow devices
 
 # 2. Initialize an encrypted vault
-export DRIODSHADOW_PASSWORD="your-strong-passphrase"
-./bin/driodshadow init --repo ~/Backups/FindX6Pro.shadowrepo
+export DROIDSHADOW_PASSWORD="your-strong-passphrase"
+./bin/droidshadow init --repo ~/Backups/FindX6Pro.shadowrepo
 
 # 3. Run initial full or subsequent incremental USB/Wi-Fi ADB backup
-./bin/driodshadow backup-adb --repo ~/Backups/FindX6Pro.shadowrepo
+./bin/droidshadow backup-adb --repo ~/Backups/FindX6Pro.shadowrepo
 
 # 4. Back up any local PC directory into the same encrypted vault
-./bin/driodshadow backup-dir --repo ~/Backups/FindX6Pro.shadowrepo --src ~/Documents/Notes
+./bin/droidshadow backup-dir --repo ~/Backups/FindX6Pro.shadowrepo --src ~/Documents/Notes
 
 # 5. List snapshots and deduplication stats
-./bin/driodshadow snapshots --repo ~/Backups/FindX6Pro.shadowrepo
+./bin/droidshadow snapshots --repo ~/Backups/FindX6Pro.shadowrepo
 
 # 6. Export installed app inventory or device info as JSON
-./bin/driodshadow export-structured --repo ~/Backups/FindX6Pro.shadowrepo --kind installed_apps
+./bin/droidshadow export-structured --repo ~/Backups/FindX6Pro.shadowrepo --kind installed_apps
 
 # 7. Explicitly start the Web UI & HTTP server (--repo and passphrase are optional)
-./bin/driodshadow serve --repo ~/Backups/FindX6Pro.shadowrepo --addr 127.0.0.1:8765
+./bin/droidshadow serve --repo ~/Backups/FindX6Pro.shadowrepo --addr 127.0.0.1:8765
 
 # 8. Restore the latest snapshot to a target directory
-./bin/driodshadow restore --repo ~/Backups/FindX6Pro.shadowrepo --snapshot latest --dest ~/RestoredPhone
+./bin/droidshadow restore --repo ~/Backups/FindX6Pro.shadowrepo --snapshot latest --dest ~/RestoredPhone
 
 # 9. Prune older snapshots and compact unreferenced pack chunks
-./bin/driodshadow gc --repo ~/Backups/FindX6Pro.shadowrepo --keep-last 5
+./bin/droidshadow gc --repo ~/Backups/FindX6Pro.shadowrepo --keep-last 5
 ```
 
 **Windows (PowerShell):**
 
 ```powershell
-$env:DRIODSHADOW_PASSWORD = "your-strong-passphrase"
-.\bin\driodshadow.exe devices
-.\bin\driodshadow.exe init --repo "$HOME\Backups\FindX6Pro.shadowrepo"
-.\bin\driodshadow.exe backup-adb --repo "$HOME\Backups\FindX6Pro.shadowrepo"
-.\bin\driodshadow.exe restore --repo "$HOME\Backups\FindX6Pro.shadowrepo" --snapshot latest --dest "$HOME\RestoredPhone"
+$env:DROIDSHADOW_PASSWORD = "your-strong-passphrase"
+.\bin\droidshadow.exe devices
+.\bin\droidshadow.exe init --repo "$HOME\Backups\FindX6Pro.shadowrepo"
+.\bin\droidshadow.exe backup-adb --repo "$HOME\Backups\FindX6Pro.shadowrepo"
+.\bin\droidshadow.exe restore --repo "$HOME\Backups\FindX6Pro.shadowrepo" --snapshot latest --dest "$HOME\RestoredPhone"
 ```
 
 ---
 
 ## Android Companion App (Contacts, SMS, Call Logs & Calendar)
 
-Because non-root `adb shell` cannot read system-protected Contacts, SMS, Call Logs, or Calendar databases, DriodShadow includes a lightweight **Kotlin Companion App** (`android/`) that reads them via `ContentResolver` after you grant permissions on the phone:
+Because non-root `adb shell` cannot read system-protected Contacts, SMS, Call Logs, or Calendar databases, DroidShadow includes a lightweight **Kotlin Companion App** (`android/`) that reads them via `ContentResolver` after you grant permissions on the phone:
 
-![DriodShadow Android Companion App](docs/assets/android-companion.png)
+![DroidShadow Android Companion App](docs/assets/android-companion.png)
 
 ```bash
 # 1. Build the debug APK (requires JDK 17+ and Android SDK Platform 36)
@@ -197,11 +197,11 @@ cd android
 ./gradlew assembleDebug
 
 # 2. Install onto your connected phone and forward port 8765 over USB
-adb install -r app/build/outputs/apk/debug/DriodShadow-v0.1.0-debug.apk
+adb install -r app/build/outputs/apk/debug/DroidShadow-v0.1.0-debug.apk
 adb reverse tcp:8765 tcp:8765
 ```
 
-Open **DriodShadow** on your phone, tap **Grant Permissions**, **Test Connection**, and **Sync Selected to Vault** (unlock the vault on your PC first).
+Open **DroidShadow** on your phone, tap **Grant Permissions**, **Test Connection**, and **Sync Selected to Vault** (unlock the vault on your PC first).
 
 ---
 
