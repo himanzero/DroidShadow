@@ -79,7 +79,7 @@
 - **Request**: `{ "tags": ["android-companion", "personal-data"] }`
 - **Response (`200 OK`)**: Immutable `repo.Snapshot` object with `id`, `stats` (`total_files`, `new_chunks`, `reused_chunks`, `dedup_saved_bytes`, `duration_ms`), `structured` blob references, and optional interruption metadata (`incomplete`, `skipped_files`, `interrupt_reason`).
 - **Inheritance & Safety**:
-  - When a non-interrupted wireless session commits files, it automatically preserves `Android/data/` and `Android/obb/` entries plus prior personal `structured` datasets (`contacts`, `sms`, `call_logs`, `calendar`) from the latest complete baseline snapshot so sandboxed data is never dropped.
+  - When a non-interrupted wireless session commits files, it automatically preserves `Android/data/` and `Android/obb/` entries, prior personal `structured` datasets (`contacts`, `sms`, `call_logs`, `calendar`), `installed_apps` (app inventory), and `homescreen_pages` (launcher layout screenshots) from the latest complete baseline snapshot (with same-device history fallback for `installed_apps` and `homescreen_pages` when missing from the direct baseline) so sandboxed/ADB-only assets are never dropped.
   - `GetSnapshot("latest")` skips `incomplete: true` snapshots, while ADB `resolveBaseline` uses strict exact ID matching (`DeviceID`, `AltDeviceIDs`, `transportSerial`, `extractMDNSSerial`) with **no model-based fuzzy fallback** (preventing same-model devices from cross-contaminating baselines), layering the newest complete `adb` snapshot beneath a newer `protocol-v1` complete snapshot for hardware-bound devices and overlaying any newer `incomplete` snapshots oldest-to-newest to avoid re-pulling already-transferred files or losing `Android/data|obb` baselines.
 
 ---

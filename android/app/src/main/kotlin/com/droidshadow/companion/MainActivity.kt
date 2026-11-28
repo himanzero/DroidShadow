@@ -1641,8 +1641,15 @@ private fun HeroCard() {
                     letterSpacing = 1.6.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
+                val context = LocalContext.current
+                val versionLabel = remember(context) {
+                    val vName = runCatching {
+                        context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.1.0 (003)"
+                    "v$vName"
+                }
                 Text(
-                    text = "v0.1.0 (001)",
+                    text = versionLabel,
                     color = Color.White.copy(alpha = 0.85f),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,

@@ -28,10 +28,11 @@ type Session struct {
 	DeviceID       string
 	DeviceModel    string
 	AndroidVersion string
-	BaselineID         string
-	BaselineFiles      map[string]repo.FileEntry
-	BaselineStructured map[string]repo.BlobRef
-	Files              map[string]repo.FileEntry
+	BaselineID              string
+	BaselineFiles           map[string]repo.FileEntry
+	BaselineStructured      map[string]repo.BlobRef
+	BaselineHomescreenPages []repo.HomescreenPage
+	Files                   map[string]repo.FileEntry
 	Unchanged      map[string]bool
 	Structured     map[string]repo.BlobRef
 	StartChunkSeq  uint64
@@ -279,7 +280,7 @@ func (s *Session) buildAndWriteSnapshotLocked(r *repo.Repo, tags []string, incom
 		structuredCopy = make(map[string]repo.BlobRef, len(s.Structured)+len(s.BaselineStructured))
 		if !incomplete {
 			for k, ref := range s.BaselineStructured {
-				if k == "device_info" || k == "installed_apps" {
+				if k == "device_info" {
 					continue
 				}
 				structuredCopy[k] = ref
@@ -297,6 +298,22 @@ func (s *Session) buildAndWriteSnapshotLocked(r *repo.Repo, tags []string, incom
 			ref := structuredCopy[k]
 			stats.TotalBytes += ref.Size
 			for _, ch := range ref.Chunks {
+				countChunk(ch)
+			}
+		}
+	}
+
+	var homescreenCopy []repo.HomescreenPage
+	if !incomplete && len(s.BaselineHomescreenPages) > 0 {
+		homescreenCopy = make([]repo.HomescreenPage, 0, len(s.BaselineHomescreenPages))
+		for _, page := range s.BaselineHomescreenPages {
+			cp := page
+			if len(page.Chunks) > 0 {
+				cp.Chunks = append([]string(nil), page.Chunks...)
+			}
+			homescreenCopy = append(homescreenCopy, cp)
+			stats.TotalBytes += cp.Size
+			for _, ch := range cp.Chunks {
 				countChunk(ch)
 			}
 		}
@@ -322,6 +339,7 @@ func (s *Session) buildAndWriteSnapshotLocked(r *repo.Repo, tags []string, incom
 		CreatedAt:       time.Now().UTC(),
 		Files:           files,
 		Structured:      structuredCopy,
+		HomescreenPages: homescreenCopy,
 		Stats:           stats,
 		Tags:            cleanTags,
 		Incomplete:      incomplete,

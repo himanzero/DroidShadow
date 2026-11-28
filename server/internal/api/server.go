@@ -366,7 +366,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if active == nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":         "ok",
-			"version":        "0.1.0 (002)",
+			"version":        "0.1.0 (003)",
 			"vault_state":    st.State,
 			"can_shutdown":   canShutdown,
 			"snapshots":      0,
@@ -385,7 +385,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":         "ok",
-		"version":        "0.1.0 (002)",
+		"version":        "0.1.0 (003)",
 		"vault_state":    st.State,
 		"can_shutdown":   canShutdown,
 		"repo_id":        active.RepoID(),
@@ -611,6 +611,8 @@ func (s *Server) handleSessionStart(w http.ResponseWriter, r *http.Request) {
 	var baselineID string
 	baselineFiles := make(map[string]repo.FileEntry)
 	var baselineStructured map[string]repo.BlobRef
+	var baselineHomescreen []repo.HomescreenPage
+	var baselineSnap *repo.Snapshot
 	if req.LastSnapshotID != "" {
 		snap, err := active.GetSnapshot(req.LastSnapshotID)
 		if err != nil {
@@ -624,6 +626,7 @@ func (s *Server) handleSessionStart(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		} else {
+			baselineSnap = snap
 			baselineID = snap.ID
 			for _, f := range snap.Files {
 				baselineFiles[f.Path] = f
@@ -634,8 +637,13 @@ func (s *Server) handleSessionStart(w http.ResponseWriter, r *http.Request) {
 					baselineStructured[k] = ref
 				}
 			}
+			if len(snap.HomescreenPages) > 0 {
+				baselineHomescreen = cloneHomescreenPages(snap.HomescreenPages)
+			}
 		}
 	}
+
+	inheritMissingSessionAssets(active, baselineSnap, req.DeviceID, &baselineStructured, &baselineHomescreen)
 
 	sess, err := s.sessions.Create(req.DeviceID, req.DeviceModel, req.AndroidVersion, baselineID, baselineFiles, active.ChunkSeq())
 	if err != nil {
@@ -643,6 +651,7 @@ func (s *Server) handleSessionStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sess.BaselineStructured = baselineStructured
+	sess.BaselineHomescreenPages = baselineHomescreen
 
 	s.emitWirelessStart(sess)
 
@@ -653,6 +662,72 @@ func (s *Server) handleSessionStart(w http.ResponseWriter, r *http.Request) {
 		Chunker:       active.Chunker().Config(),
 		HashAlgorithm: "blake3",
 	})
+}
+
+func cloneHomescreenPages(pages []repo.HomescreenPage) []repo.HomescreenPage {
+	if len(pages) == 0 {
+		return nil
+	}
+	out := make([]repo.HomescreenPage, 0, len(pages))
+	for _, p := range pages {
+		cp := p
+		if len(p.Chunks) > 0 {
+			cp.Chunks = append([]string(nil), p.Chunks...)
+		}
+		out = append(out, cp)
+	}
+	return out
+}
+
+func inheritMissingSessionAssets(
+	active *repo.Repo,
+	baselineSnap *repo.Snapshot,
+	reqDeviceID string,
+	baselineStructured *map[string]repo.BlobRef,
+	baselineHomescreen *[]repo.HomescreenPage,
+) {
+	_, hasApps := (*baselineStructured)["installed_apps"]
+	hasHomescreen := len(*baselineHomescreen) > 0
+	if hasApps && hasHomescreen {
+		return
+	}
+	snaps, err := active.ListSnapshots()
+	if err != nil {
+		return
+	}
+	reqDeviceID = strings.TrimSpace(reqDeviceID)
+	baselineDevID := ""
+	if baselineSnap != nil {
+		baselineDevID = strings.TrimSpace(baselineSnap.DeviceID)
+	}
+	for _, s := range snaps {
+		if s.Incomplete {
+			continue
+		}
+		sDevID := strings.TrimSpace(s.DeviceID)
+		if sDevID == "" {
+			continue
+		}
+		if sDevID != reqDeviceID && (baselineDevID == "" || sDevID != baselineDevID) {
+			continue
+		}
+		if !hasApps {
+			if ref, ok := s.Structured["installed_apps"]; ok {
+				if *baselineStructured == nil {
+					*baselineStructured = make(map[string]repo.BlobRef)
+				}
+				(*baselineStructured)["installed_apps"] = ref
+				hasApps = true
+			}
+		}
+		if !hasHomescreen && len(s.HomescreenPages) > 0 {
+			*baselineHomescreen = cloneHomescreenPages(s.HomescreenPages)
+			hasHomescreen = true
+		}
+		if hasApps && hasHomescreen {
+			break
+		}
+	}
 }
 
 type manifestItem struct {

@@ -573,3 +573,187 @@ func TestSnapshotDeleteAndVaultGC(t *testing.T) {
 		t.Fatalf("expected unreferenced chunks and packs removed, got %+v", gcRep)
 	}
 }
+
+func TestSessionInheritsInstalledAppsAndHomescreenPages(t *testing.T) {
+	r := openTestRepo(t)
+	srv := NewServer(r, "")
+	defer srv.Close()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	client := ts.Client()
+	chk := r.Chunker()
+
+	// Seed an earlier ADB snapshot for device HW1 with installed_apps, homescreen_pages, and device_info.
+	appsJSON := []byte(`[{"package_name":"com.example.app","app_name":"Example","version_name":"1.0"}]`)
+	appsPut, err := r.PutStream(bytes.NewReader(appsJSON))
+	if err != nil {
+		t.Fatalf("PutStream apps failed: %v", err)
+	}
+	hsPNG := []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02}
+	hsPut, err := r.PutStream(bytes.NewReader(hsPNG))
+	if err != nil {
+		t.Fatalf("PutStream homescreen failed: %v", err)
+	}
+	devInfoPut, err := r.PutStream(strings.NewReader(`{"serial":"HW1"}`))
+	if err != nil {
+		t.Fatalf("PutStream device_info failed: %v", err)
+	}
+
+	adbSnap := &repo.Snapshot{
+		ID:          "20261128T010000Z-adb00001",
+		DeviceID:    "HW1",
+		DeviceModel: "Find X6 Pro",
+		Source:      "adb",
+		CreatedAt:   time.Now().UTC().Add(-2 * time.Hour),
+		Structured: map[string]repo.BlobRef{
+			"installed_apps": {
+				Name:        "installed_apps",
+				Size:        appsPut.TotalBytes,
+				Chunks:      appsPut.Chunks,
+				ContentHash: appsPut.ContentHash,
+			},
+			"device_info": {
+				Name:        "device_info",
+				Size:        devInfoPut.TotalBytes,
+				Chunks:      devInfoPut.Chunks,
+				ContentHash: devInfoPut.ContentHash,
+			},
+		},
+		HomescreenPages: []repo.HomescreenPage{
+			{
+				Index:       0,
+				Label:       "home",
+				Width:       1080,
+				Height:      2400,
+				Size:        hsPut.TotalBytes,
+				Chunks:      hsPut.Chunks,
+				ContentHash: hsPut.ContentHash,
+			},
+		},
+	}
+	if err := r.WriteSnapshot(adbSnap); err != nil {
+		t.Fatalf("WriteSnapshot adbSnap failed: %v", err)
+	}
+
+	// Seed a newer snapshot for a different device (HW2) with its own apps/homescreen to ensure no cross-device leakage.
+	otherAppsPut, err := r.PutStream(strings.NewReader(`[{"package_name":"com.other.app"}]`))
+	if err != nil {
+		t.Fatalf("PutStream otherApps failed: %v", err)
+	}
+	otherSnap := &repo.Snapshot{
+		ID:          "20261128T013000Z-adb00002",
+		DeviceID:    "HW2",
+		DeviceModel: "Find X6 Pro",
+		Source:      "adb",
+		CreatedAt:   time.Now().UTC().Add(-90 * time.Minute),
+		Structured: map[string]repo.BlobRef{
+			"installed_apps": {
+				Name:        "installed_apps",
+				Size:        otherAppsPut.TotalBytes,
+				Chunks:      otherAppsPut.Chunks,
+				ContentHash: otherAppsPut.ContentHash,
+			},
+		},
+	}
+	if err := r.WriteSnapshot(otherSnap); err != nil {
+		t.Fatalf("WriteSnapshot otherSnap failed: %v", err)
+	}
+
+	// Seed a newer protocol-v1 snapshot for HW1 that lacks installed_apps and homescreen_pages
+	// (simulating a prior wireless backup created before inheritance was fixed).
+	staleV1Snap := &repo.Snapshot{
+		ID:          "20261128T020000Z-v1000001",
+		DeviceID:    "HW1",
+		DeviceModel: "Find X6 Pro",
+		Source:      "protocol-v1",
+		CreatedAt:   time.Now().UTC().Add(-1 * time.Hour),
+	}
+	if err := r.WriteSnapshot(staleV1Snap); err != nil {
+		t.Fatalf("WriteSnapshot staleV1Snap failed: %v", err)
+	}
+
+	// 1. Start wireless session with last_snapshot_id="latest" (resolves to staleV1Snap for HW1).
+	var startResp startSessionResp
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/start", "", map[string]any{
+		"device_id":        "HW1",
+		"device_model":     "Find X6 Pro",
+		"android_version":  "15",
+		"last_snapshot_id": "latest",
+	}, http.StatusOK, &startResp)
+
+	entry := uploadFileChunks(t, client, ts.URL, "", chk, "DCIM/test.jpg", 1000, []byte("wireless-photo-bytes"))
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/"+startResp.SessionID+"/files", "", map[string]any{
+		"files": []repo.FileEntry{entry},
+	}, http.StatusOK, nil)
+
+	var committed repo.Snapshot
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/"+startResp.SessionID+"/commit", "", map[string]any{
+		"tags": []string{"android-companion"},
+	}, http.StatusOK, &committed)
+
+	if _, ok := committed.Structured["installed_apps"]; !ok {
+		t.Fatalf("expected committed wireless snapshot to inherit installed_apps, got %+v", committed.Structured)
+	}
+	if _, ok := committed.Structured["device_info"]; ok {
+		t.Fatalf("expected device_info NOT to be inherited from baseline")
+	}
+	if len(committed.HomescreenPages) != 1 || committed.HomescreenPages[0].Label != "home" {
+		t.Fatalf("expected committed wireless snapshot to inherit homescreen_pages, got %+v", committed.HomescreenPages)
+	}
+
+	gotApps := doGetRaw(t, client, ts.URL+"/api/v1/snapshots/"+committed.ID+"/structured/installed_apps", "", http.StatusOK)
+	if !bytes.Equal(gotApps, appsJSON) {
+		t.Fatalf("inherited installed_apps mismatch: got %q, want %q", string(gotApps), string(appsJSON))
+	}
+	gotHS := doGetRaw(t, client, ts.URL+"/api/v1/snapshots/"+committed.ID+"/homescreen/0", "", http.StatusOK)
+	if !bytes.Equal(gotHS, hsPNG) {
+		t.Fatalf("inherited homescreen page 0 mismatch")
+	}
+
+	// 2. Verify a different device (HW3) does NOT inherit HW1's assets even when last_snapshot_id is empty.
+	var startHW3 startSessionResp
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/start", "", map[string]any{
+		"device_id":       "HW3",
+		"device_model":    "Find X6 Pro",
+		"android_version": "15",
+	}, http.StatusOK, &startHW3)
+	entry3 := uploadFileChunks(t, client, ts.URL, "", chk, "DCIM/hw3.jpg", 1000, []byte("hw3-photo"))
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/"+startHW3.SessionID+"/files", "", map[string]any{
+		"files": []repo.FileEntry{entry3},
+	}, http.StatusOK, nil)
+	var committedHW3 repo.Snapshot
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/"+startHW3.SessionID+"/commit", "", nil, http.StatusOK, &committedHW3)
+	if _, ok := committedHW3.Structured["installed_apps"]; ok {
+		t.Fatalf("expected HW3 NOT to inherit HW1 installed_apps")
+	}
+	if len(committedHW3.HomescreenPages) != 0 {
+		t.Fatalf("expected HW3 NOT to inherit HW1 homescreen_pages, got %+v", committedHW3.HomescreenPages)
+	}
+
+	// 3. Verify CommitIncomplete does NOT inherit installed_apps or homescreen_pages.
+	var startInc startSessionResp
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/start", "", map[string]any{
+		"device_id":        "HW1",
+		"device_model":     "Find X6 Pro",
+		"android_version":  "15",
+		"last_snapshot_id": committed.ID,
+	}, http.StatusOK, &startInc)
+	sessInc, err := srv.sessions.Get(startInc.SessionID)
+	if err != nil {
+		t.Fatalf("sessions.Get failed: %v", err)
+	}
+	entryInc := uploadFileChunks(t, client, ts.URL, "", chk, "DCIM/inc.jpg", 1000, []byte("inc-photo"))
+	doJSONReq(t, client, http.MethodPost, ts.URL+"/api/v1/sessions/"+startInc.SessionID+"/files", "", map[string]any{
+		"files": []repo.FileEntry{entryInc},
+	}, http.StatusOK, nil)
+	incSnap, err := sessInc.CommitIncomplete(r, "disconnect")
+	if err != nil {
+		t.Fatalf("CommitIncomplete failed: %v", err)
+	}
+	if _, ok := incSnap.Structured["installed_apps"]; ok {
+		t.Fatalf("expected incomplete snapshot NOT to inherit installed_apps")
+	}
+	if len(incSnap.HomescreenPages) != 0 {
+		t.Fatalf("expected incomplete snapshot NOT to inherit homescreen_pages")
+	}
+}
