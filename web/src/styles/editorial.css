@@ -1682,3 +1682,191 @@ dialog.ds-dialog-guide {
   font-size: 11.5px;
   color: var(--fg-muted);
 }
+
+/* Zero-Footprint Restore Drill & Vault Verify */
+.drill-container {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.drill-zero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  align-self: flex-start;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--emerald);
+  background: var(--emerald-soft);
+  border: 1px solid var(--emerald);
+}
+
+.drill-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  background: var(--surface-elevated);
+}
+
+.drill-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+}
+
+.drill-metrics-compact {
+  grid-template-columns: 1fr;
+}
+
+.drill-options-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--hairline);
+  background: var(--surface-elevated);
+}
+
+.drill-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.drill-structured-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.drill-structured-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+}
+
+.drill-md-preview {
+  margin: 0;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--hairline);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 11.5px;
+  line-height: 1.5;
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.diag-verify-card {
+  grid-column: 1 / -1;
+}
+
+/* Restore Modal Hierarchy Controls */
+.ds-segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+}
+
+.ds-segmented-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.ds-segmented-btn:hover:not(:disabled) {
+  color: var(--fg);
+}
+
+.ds-segmented-btn[aria-selected='true'] {
+  background: var(--surface-elevated);
+  color: var(--fg);
+  font-weight: 600;
+  border-color: var(--hairline-strong);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.ds-segmented-btn[data-tone='emerald'][aria-selected='true'] {
+  color: var(--emerald);
+  border-color: var(--emerald);
+  background: var(--emerald-soft);
+}
+
+.restore-mode-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  color: var(--emerald);
+  background: var(--emerald-soft);
+  border: 1px solid var(--emerald);
+}
+
+.restore-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  background: var(--surface-elevated);
+}
+
+.restore-section-head {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+
+.restore-sandbox-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--hairline-strong);
+  background: var(--surface);
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.restore-sandbox-box[data-active='true'] {
+  border-style: solid;
+  border-color: var(--emerald);
+  background: var(--emerald-soft);
+}

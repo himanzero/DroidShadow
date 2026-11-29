@@ -101,6 +101,12 @@ type Server struct {
 	restoreCancel context.CancelFunc
 	restoreWG     sync.WaitGroup
 
+	drillMu       sync.Mutex
+	drillState    DrillJobState
+	drillReportMD string
+	drillCancel   context.CancelFunc
+	drillWG       sync.WaitGroup
+
 	restoreFilterMu sync.Mutex
 	restoreFilters  map[string]restoreFilterEntry
 
@@ -184,8 +190,9 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 	s := &Server{
 		sessions:     NewSessionManager(),
 		authToken:    authToken,
-		adbState:      ADBBackupState{State: "idle"},
-		restoreState:  RestoreJobState{State: "idle"},
+		adbState:       ADBBackupState{State: "idle"},
+		restoreState:   RestoreJobState{State: "idle"},
+		drillState:     DrillJobState{State: "idle"},
 		wirelessState:  WirelessSyncState{State: "idle"},
 		staleWifiFails: make(map[string]int),
 		wifiVerified:   make(map[string]bool),
@@ -215,6 +222,7 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 	mux.HandleFunc("POST /api/v1/vault/lock", s.handleVaultLock)
 	mux.HandleFunc("DELETE /api/v1/vault/recent", s.handleVaultRecentRemove)
 	mux.HandleFunc("POST /api/v1/vault/gc", s.handleVaultGC)
+	mux.HandleFunc("POST /api/v1/vault/verify", s.handleVaultVerify)
 	mux.HandleFunc("POST /api/v1/sessions/start", s.handleSessionStart)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/manifest", s.handleSessionManifest)
 	mux.HandleFunc("POST /api/v1/chunks/exists", s.handleChunksExists)
@@ -226,9 +234,15 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 	mux.HandleFunc("GET /api/v1/snapshots/{id}", s.handleSnapshotGet)
 	mux.HandleFunc("DELETE /api/v1/snapshots/{id}", s.handleSnapshotDelete)
 	mux.HandleFunc("POST /api/v1/snapshots/{id}/restore", s.handleSnapshotRestore)
+	mux.HandleFunc("POST /api/v1/snapshots/{id}/dry-run", s.handleSnapshotDryRun)
 	mux.HandleFunc("POST /api/v1/snapshots/{id}/zip", s.handleSnapshotZip)
 	mux.HandleFunc("GET /api/v1/restore/status", s.handleRestoreStatus)
 	mux.HandleFunc("POST /api/v1/restore/cancel", s.handleRestoreCancel)
+	mux.HandleFunc("GET /api/v1/drill/status", s.handleDrillStatus)
+	mux.HandleFunc("POST /api/v1/drill/cancel", s.handleDrillCancel)
+	mux.HandleFunc("POST /api/v1/drill/clear", s.handleDrillClear)
+	mux.HandleFunc("GET /api/v1/drill/preview/{kind}", s.handleDrillPreviewGet)
+	mux.HandleFunc("POST /api/v1/adb/cleanup-sandbox", s.handleADBCleanupSandbox)
 	mux.HandleFunc("GET /api/v1/snapshots/{id}/file", s.handleSnapshotFileGet)
 	mux.HandleFunc("GET /api/v1/snapshots/{id}/structured/{kind}", s.handleSnapshotStructuredGet)
 	mux.HandleFunc("GET /api/v1/snapshots/{id}/homescreen/{index}", s.handleSnapshotHomescreenGet)
@@ -291,6 +305,14 @@ func (s *Server) Close() {
 		rCancel()
 	}
 	s.restoreWG.Wait()
+
+	s.drillMu.Lock()
+	dCancel := s.drillCancel
+	s.drillMu.Unlock()
+	if dCancel != nil {
+		dCancel()
+	}
+	s.drillWG.Wait()
 
 	if s.vault != nil {
 		_ = s.vault.Close()
@@ -366,7 +388,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if active == nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":         "ok",
-			"version":        "0.1.0 (003)",
+			"version":        "0.1.1 (001)",
 			"vault_state":    st.State,
 			"can_shutdown":   canShutdown,
 			"snapshots":      0,
@@ -385,7 +407,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":         "ok",
-		"version":        "0.1.0 (003)",
+		"version":        "0.1.1 (001)",
 		"vault_state":    st.State,
 		"can_shutdown":   canShutdown,
 		"repo_id":        active.RepoID(),
@@ -472,6 +494,10 @@ func (s *Server) handleVaultInit(w http.ResponseWriter, r *http.Request) {
 		writeCodeError(w, http.StatusConflict, "cannot switch vault while a restore job is running", "restore_running")
 		return
 	}
+	if s.isDrillRunning() {
+		writeCodeError(w, http.StatusConflict, "cannot switch vault while a verify or dry-run job is running", "drill_running")
+		return
+	}
 	var req vaultCredsReq
 	if err := decodeJSONBody(w, r, &req); err != nil {
 		writeDecodeError(w, err)
@@ -492,6 +518,7 @@ func (s *Server) handleVaultInit(w http.ResponseWriter, r *http.Request) {
 	}
 	s.resetADBState()
 	s.resetRestoreState()
+	s.resetDrillState()
 	s.resetWirelessState()
 	writeJSON(w, http.StatusOK, st)
 }
@@ -503,6 +530,10 @@ func (s *Server) handleVaultUnlock(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.isRestoreRunning() {
 		writeCodeError(w, http.StatusConflict, "cannot switch vault while a restore job is running", "restore_running")
+		return
+	}
+	if s.isDrillRunning() {
+		writeCodeError(w, http.StatusConflict, "cannot switch vault while a verify or dry-run job is running", "drill_running")
 		return
 	}
 	var req vaultCredsReq
@@ -529,6 +560,7 @@ func (s *Server) handleVaultUnlock(w http.ResponseWriter, r *http.Request) {
 	}
 	s.resetADBState()
 	s.resetRestoreState()
+	s.resetDrillState()
 	s.resetWirelessState()
 	writeJSON(w, http.StatusOK, st)
 }
@@ -542,6 +574,10 @@ func (s *Server) handleVaultLock(w http.ResponseWriter, r *http.Request) {
 		writeCodeError(w, http.StatusConflict, "cannot lock vault while a restore job is running", "restore_running")
 		return
 	}
+	if s.isDrillRunning() {
+		writeCodeError(w, http.StatusConflict, "cannot lock vault while a verify or dry-run job is running", "drill_running")
+		return
+	}
 	st, err := s.vault.LockVault()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -549,6 +585,7 @@ func (s *Server) handleVaultLock(w http.ResponseWriter, r *http.Request) {
 	}
 	s.resetADBState()
 	s.resetRestoreState()
+	s.resetDrillState()
 	s.resetWirelessState()
 	writeJSON(w, http.StatusOK, st)
 }
@@ -1119,6 +1156,10 @@ func (s *Server) handleVaultGC(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.isRestoreRunning() {
 		writeCodeError(w, http.StatusConflict, "cannot run garbage collection while a restore job is running", "restore_running")
+		return
+	}
+	if s.isDrillRunning() {
+		writeCodeError(w, http.StatusConflict, "cannot run garbage collection while a verify or dry-run job is running", "drill_running")
 		return
 	}
 	active := s.requireRepo(w)

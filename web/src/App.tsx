@@ -17,6 +17,7 @@ import {
   UsersIcon,
 } from './components/Icons';
 import { LiquidDot } from './components/LiquidDot';
+import { RestoreModal } from './components/RestoreModal';
 import { SnapshotTimeline } from './components/SnapshotTimeline';
 import { StructuredViewer } from './components/StructuredViewer';
 import { TokenModal } from './components/TokenModal';
@@ -25,10 +26,12 @@ import { VaultStage } from './components/VaultStage';
 import { LOCALE_OPTIONS, type Locale, useI18n } from './i18n';
 import {
   APIError,
+  cancelDrill,
   cancelRestore,
   deleteSnapshot,
   fetchADBBackupStatus,
   fetchADBDevices,
+  fetchDrillStatus,
   fetchHealth,
   fetchRestoreStatus,
   fetchSnapshots,
@@ -37,14 +40,19 @@ import {
   setStoredToken,
   shutdownServer,
   startADBBackup,
+  startSnapshotDryRun,
   startSnapshotRestore,
+  startVaultVerify,
   subscribeEvents,
   type ADBBackupState,
   type ADBDevicesResponse,
+  type DrillJobState,
   type HealthResponse,
   type RestoreJobState,
   type Snapshot,
+  type StartDryRunReq,
   type StartRestoreReq,
+  type StartVaultVerifyReq,
   type VaultStatus,
   type WirelessSyncState,
   UnauthorizedError,
@@ -70,6 +78,12 @@ const INITIAL_RESTORE_STATE: RestoreJobState = {
   restored_bytes: 0,
 };
 
+const INITIAL_DRILL_STATE: DrillJobState = {
+  state: 'idle',
+  current: 0,
+  total: 0,
+};
+
 export const App: React.FC = () => {
   const { t, locale, setLocale } = useI18n();
 
@@ -81,6 +95,7 @@ export const App: React.FC = () => {
   const [adbDevices, setAdbDevices] = useState<ADBDevicesResponse | null>(null);
   const [adbBackup, setAdbBackup] = useState<ADBBackupState>(INITIAL_ADB_STATE);
   const [restoreState, setRestoreState] = useState<RestoreJobState>(INITIAL_RESTORE_STATE);
+  const [drillState, setDrillState] = useState<DrillJobState>(INITIAL_DRILL_STATE);
   const [wirelessSync, setWirelessSync] = useState<WirelessSyncState | null>(null);
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('files');
@@ -92,6 +107,7 @@ export const App: React.FC = () => {
   const [quitting, setQuitting] = useState(false);
   const [quitError, setQuitError] = useState<string | null>(null);
   const [serverStopped, setServerStopped] = useState(false);
+  const [timelineDrillOpen, setTimelineDrillOpen] = useState(false);
 
   const tabPanelRef = useRef<HTMLDivElement>(null);
   const quitDialogRef = useRef<HTMLDialogElement>(null);
@@ -118,21 +134,24 @@ export const App: React.FC = () => {
         setAdbDevices(null);
         setAdbBackup(INITIAL_ADB_STATE);
         setRestoreState(INITIAL_RESTORE_STATE);
+        setDrillState(INITIAL_DRILL_STATE);
         setWirelessSync(null);
         return;
       }
 
-      const [snaps, devs, job, restoreJob] = await Promise.all([
+      const [snaps, devs, job, restoreJob, drillJob] = await Promise.all([
         fetchSnapshots(),
         fetchADBDevices(),
         fetchADBBackupStatus(),
         fetchRestoreStatus(),
+        fetchDrillStatus(),
       ]);
 
       setSnapshots(snaps);
       setAdbDevices(devs);
       setAdbBackup(job);
       setRestoreState(restoreJob);
+      setDrillState(drillJob);
 
       setSelectedSnapshotId((prev) => {
         if (prev && snaps.some((s) => s.id === prev)) {
@@ -166,6 +185,9 @@ export const App: React.FC = () => {
       },
       onRestoreState: (next) => {
         setRestoreState(next);
+      },
+      onDrillState: (next) => {
+        setDrillState(next);
       },
       onADBDevices: (devs) => {
         setAdbDevices(devs);
@@ -255,6 +277,45 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const handleStartDryRun = useCallback(
+    async (snapshotId: string, req: StartDryRunReq) => {
+      try {
+        const started = await startSnapshotDryRun(snapshotId, req);
+        setDrillState(started);
+      } catch (err) {
+        if (err instanceof UnauthorizedError) {
+          setAuthNeeded(true);
+        }
+        throw err;
+      }
+    },
+    [],
+  );
+
+  const handleStartVaultVerify = useCallback(async (req?: StartVaultVerifyReq) => {
+    try {
+      const started = await startVaultVerify(req);
+      setDrillState(started);
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        setAuthNeeded(true);
+      }
+      throw err;
+    }
+  }, []);
+
+  const handleCancelDrill = useCallback(async () => {
+    try {
+      const canceled = await cancelDrill();
+      setDrillState(canceled);
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        setAuthNeeded(true);
+      }
+      throw err;
+    }
+  }, []);
+
   const handleLockVault = useCallback(async () => {
     try {
       const next = await lockVault();
@@ -264,6 +325,7 @@ export const App: React.FC = () => {
       setAdbDevices(null);
       setAdbBackup(INITIAL_ADB_STATE);
       setRestoreState(INITIAL_RESTORE_STATE);
+      setDrillState(INITIAL_DRILL_STATE);
       setWirelessSync(null);
       setHealth((prev) =>
         prev ? { ...prev, vault_state: next.state, repo_id: undefined, snapshots: 0, chunks: 0 } : prev,
@@ -366,7 +428,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 className="editorial-btn"
-                disabled={adbBackup.state === 'running'}
+                disabled={adbBackup.state === 'running' || restoreState.state === 'running' || drillState.state === 'running'}
                 onClick={() => void handleLockVault()}
               >
                 <LockIcon size={14} />
@@ -427,7 +489,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 className="editorial-btn"
-                disabled={adbBackup.state === 'running'}
+                disabled={adbBackup.state === 'running' || restoreState.state === 'running' || drillState.state === 'running'}
                 onClick={() => {
                   setQuitError(null);
                   setQuitDialogOpen(true);
@@ -497,6 +559,11 @@ export const App: React.FC = () => {
               snapshots={snapshots}
               selectedId={selectedSnapshot?.id ?? null}
               onSelect={setSelectedSnapshotId}
+              onDrillSnapshot={(snap) => {
+                setSelectedSnapshotId(snap.id);
+                setTimelineDrillOpen(true);
+              }}
+              drillRunning={drillState.state === 'running'}
               disabled={adbBackup.state === 'running'}
               onDelete={(id) => {
                 void deleteSnapshot(id)
@@ -574,8 +641,11 @@ export const App: React.FC = () => {
                     snapshot={selectedSnapshot}
                     adbDevices={adbDevices}
                     restoreState={restoreState}
+                    drillState={drillState}
                     onStartRestore={handleStartRestore}
                     onCancelRestore={handleCancelRestore}
+                    onStartDryRun={handleStartDryRun}
+                    onCancelDrill={handleCancelDrill}
                     onUnauthorized={handleUnauthorized}
                   />
                 )}
@@ -584,6 +654,9 @@ export const App: React.FC = () => {
                     snapshot={selectedSnapshot}
                     adbDevices={adbDevices}
                     mode="personal"
+                    drillState={drillState}
+                    onStartDryRun={handleStartDryRun}
+                    onCancelDrill={handleCancelDrill}
                     onUnauthorized={handleUnauthorized}
                   />
                 )}
@@ -609,6 +682,7 @@ export const App: React.FC = () => {
                     health={health}
                     adbDevices={adbDevices}
                     snapshot={selectedSnapshot}
+                    drillState={drillState}
                     backupRunning={adbBackup.state === 'running' || restoreState.state === 'running'}
                     onGCComplete={() => void refreshAll()}
                     onRefreshADB={() => {
@@ -620,6 +694,9 @@ export const App: React.FC = () => {
                           }
                         });
                     }}
+                    onStartVaultVerify={handleStartVaultVerify}
+                    onCancelDrill={handleCancelDrill}
+                    onUnauthorized={handleUnauthorized}
                   />
                 )}
               </div>
@@ -628,10 +705,27 @@ export const App: React.FC = () => {
         )}
 
         <footer className="ds-footer font-mono-num">
-          <span>{t('footer.version', { version: health?.version ?? '0.1.0 (003)' })}</span>
+          <span>{t('footer.version', { version: health?.version ?? '0.1.1 (001)' })}</span>
           <span>{t('footer.encryptionNote')}</span>
         </footer>
       </div>
+
+      <RestoreModal
+        open={timelineDrillOpen}
+        snapshot={selectedSnapshot}
+        paths={[]}
+        adbDevices={adbDevices}
+        restoreState={restoreState}
+        drillState={drillState}
+        initialMode="dryrun"
+        drillScope="full"
+        onClose={() => setTimelineDrillOpen(false)}
+        onStartRestore={handleStartRestore}
+        onCancelRestore={handleCancelRestore}
+        onStartDryRun={handleStartDryRun}
+        onCancelDrill={handleCancelDrill}
+        onUnauthorized={handleUnauthorized}
+      />
 
       <dialog
         ref={quitDialogRef}

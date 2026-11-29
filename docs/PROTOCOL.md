@@ -98,8 +98,13 @@
 | `DELETE /api/v1/snapshots/{id}` | Delete a snapshot manifest by ID | Implemented |
 | `GET /api/v1/snapshots/{id}/file` | Decrypt & stream file (`?inline=1` or `?download=1`) | Implemented |
 | `POST /api/v1/snapshots/{id}/zip` | Decrypt & stream full snapshot or selected paths/folders as an `application/zip` archive | Implemented |
-| `POST /api/v1/snapshots/{id}/restore` | Start async full or selective restore to a loopback local PC folder (`local`) or attached phone (`adb`, `/sdcard` confined), with size pre-filtered BLAKE3 hash deduplication and `skip`/`overwrite` conflict policy | Implemented |
+| `POST /api/v1/snapshots/{id}/restore` | Start async full or selective restore to a loopback local PC folder (`local`) or attached phone (`adb`, `/sdcard` confined, optional `write_nomedia` inside `/sdcard/DroidShadow_TestRestore/`), with size pre-filtered BLAKE3 hash deduplication and `skip`/`overwrite` conflict policy | Implemented |
 | `GET /api/v1/restore/status` & `POST .../cancel` | Poll or cancel the active background restore job (also pushed over SSE `restore_state`) | Implemented |
+| `POST /api/v1/vault/verify` | Start async zero-disk vault-wide or single-snapshot (`snapshot_id`) cryptographic chunk/file/structured integrity verification | Implemented |
+| `POST /api/v1/snapshots/{id}/dry-run` | Start async zero-write restore drill: chunk/file BLAKE3 verification, streaming in-memory structured Markdown extraction check, and optional read-only `local`/`adb` conflict & free-space diff | Implemented |
+| `GET /api/v1/drill/status`, `POST /api/v1/drill/{cancel,clear}` | Poll, cancel, or clear the active verify/dry-run drill job and zero its cached sanitized `DRILL_REPORT.md` (also cleared automatically on `vault/lock`, `vault/init`, and `vault/unlock`; pushed over SSE `drill_state`) | Implemented |
+| `GET /api/v1/drill/preview/{kind}` | Loopback-only (`isLoopbackRemote`) on-demand retrieval of cached sanitized `report` (`DRILL_REPORT.md`) or a bounded ~30-record in-memory Markdown sample (`?snapshot_id=...&seed=...`) for a structured dataset without disk writes | Implemented |
+| `POST /api/v1/adb/cleanup-sandbox` | Loopback-only removal (`rm -rf`) strictly confined to child paths beneath `/sdcard/DroidShadow_TestRestore/` | Implemented |
 | `GET /api/v1/snapshots/{id}/structured/{kind}` | Decrypt & stream structured JSON dataset | Implemented |
 | `GET /api/v1/adb/devices` | List attached USB / Wireless ADB devices (USB sorted first) with `transport`, model info, `host_os`, `host_arch`, `adb_path`, and `default_excludes` | Implemented |
 | `GET /api/v1/adb/device-identity` | Loopback/mTLS-restricted (`isLoopbackOrMTLS`, works even when vault is locked) lookup of the uniquely attached ADB device's hardware serial & display model deduplicated across USB/Wi-Fi transports: `200 OK` (`{"hardware_device_id", "device_model"}`), `404` (`code: "no_adb_device"`), or `409` (`code: "multiple_adb_devices"`) | Implemented |
@@ -121,7 +126,7 @@
 ## 4. Protocol TODOs
 
 - [x] **mTLS & QR Pairing**: Implemented ephemeral pairing token exchange (`POST /api/v1/pair/{start,exchange}`), CA fingerprint pinning, and X.509 client certificate issuance/revocation.
-- [x] **WebSocket / SSE Progress Stream**: `GET /api/v1/events` streams live `adb_backup`, `restore_state`, `adb_devices`, `wireless_sync`, and `snapshot_committed` events.
+- [x] **WebSocket / SSE Progress Stream**: `GET /api/v1/events` streams live `adb_backup`, `restore_state`, `drill_state`, `adb_devices`, `wireless_sync`, and `snapshot_committed` events.
   - **`wireless_sync` Event Schema**: Broadcast whenever a companion / protocol-v1 backup session starts, diffs a manifest, uploads chunks/files/structured datasets, commits, or times out into `"interrupted"` (5m inactivity watchdog persists an `incomplete: true` partial snapshot via `CommitIncomplete`, while `SessionManager` evicts stale sessions after 30m uncommitted / 10m committed TTL):
     ```json
     {
@@ -142,3 +147,4 @@
 - [x] **Server-Triggered Companion Sync**: `POST /api/v1/adb/sync-companion` (and `include_companion` on ADB backup) configures `adb reverse` and launches `ACTION_SYNC_NOW`.
 - [x] **Companion Personal Data Restore Flow**: `POST /api/v1/adb/restore-companion` triggers `ACTION_RESTORE_PERSONAL` with `snapshot_id`, `kinds`, and optional per-dataset `record_ids` (registered as a short-lived `filter_id`); Companion fetches `GET /api/v1/snapshots` and `GET /api/v1/snapshots/{id}/structured/{kind}[?filter_id=...]` over `adb reverse` or mTLS and writes deduplicated Contacts, Call Logs, Calendar Events, and SMS (`RoleManager.ROLE_SMS` temporary default app flow) back into Android ContentProviders.
 - [x] **Selective & Full-Snapshot Restore + ZIP Stream**: `POST /api/v1/snapshots/{id}/{restore,zip}` and `GET/POST /api/v1/restore/{status,cancel}` support loopback-confined local extraction and `/sdcard`-confined `adb push` recovery with `skip`/`overwrite` conflict handling and backup/GC concurrency locks (`409`).
+- [x] **Zero-Footprint Restore Drill, Vault Verify & Safe Sandbox Cleanup**: `POST /api/v1/vault/verify`, `POST /api/v1/snapshots/{id}/dry-run`, `GET/POST /api/v1/drill/{status,cancel,clear,preview/{kind}}`, and `POST /api/v1/adb/cleanup-sandbox` provide strictly in-memory verification, bounded on-demand Markdown previews, read-only local/ADB conflict + free-space diffing, and whitelist-confined `/sdcard/DroidShadow_TestRestore/` cleanup.

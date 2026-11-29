@@ -36,12 +36,13 @@ type RestoreJobState struct {
 }
 
 type restoreStartReq struct {
-	Target     string   `json:"target"`      // "local" or "adb"
-	DestDir    string   `json:"dest_dir"`    // used when target == "local"
-	Serial     string   `json:"serial"`      // used when target == "adb"
-	RemoteRoot string   `json:"remote_root"` // used when target == "adb"
-	Paths      []string `json:"paths"`       // empty => full snapshot
-	Conflict   string   `json:"conflict"`    // "skip" (default) or "overwrite"
+	Target       string   `json:"target"`      // "local" or "adb"
+	DestDir      string   `json:"dest_dir"`    // used when target == "local"
+	Serial       string   `json:"serial"`      // used when target == "adb"
+	RemoteRoot   string   `json:"remote_root"` // used when target == "adb"
+	Paths        []string `json:"paths"`       // empty => full snapshot
+	Conflict     string   `json:"conflict"`    // "skip" (default) or "overwrite"
+	WriteNoMedia bool     `json:"write_nomedia"`
 }
 
 type snapshotZipReq struct {
@@ -194,6 +195,7 @@ func (s *Server) handleSnapshotRestore(w http.ResponseWriter, r *http.Request) {
 
 	pathsCopy := append([]string(nil), req.Paths...)
 	serialCopy := strings.TrimSpace(req.Serial)
+	writeNoMedia := req.WriteNoMedia
 
 	go func() {
 		defer s.restoreWG.Done()
@@ -251,13 +253,14 @@ func (s *Server) handleSnapshotRestore(w http.ResponseWriter, r *http.Request) {
 		} else {
 			var res *adb.RestoreResult
 			res, runErr = adb.RestoreToDevice(ctx, adbClient, activeRepo, adb.RestoreOptions{
-				Serial:     serialCopy,
-				SnapshotID: snap.ID,
-				RemoteRoot: remoteRoot,
-				Paths:      pathsCopy,
-				Conflict:   conflict,
-				SkipErrors: true,
-				Progress:   onProgress,
+				Serial:       serialCopy,
+				SnapshotID:   snap.ID,
+				RemoteRoot:   remoteRoot,
+				Paths:        pathsCopy,
+				Conflict:     conflict,
+				WriteNoMedia: writeNoMedia,
+				SkipErrors:   true,
+				Progress:     onProgress,
 			})
 			if res != nil {
 				restoredFiles = res.RestoredFiles

@@ -3,7 +3,7 @@ import { useI18n } from '../i18n';
 import type { Snapshot } from '../lib/api';
 import { formatBytes, formatDateTime } from '../lib/format';
 import { EditorialCard } from './EditorialCard';
-import { SmartphoneIcon } from './Icons';
+import { ShieldVaultIcon, SmartphoneIcon } from './Icons';
 
 function formatCompactDeviceId(id: string): string {
   if (id.length <= 12) {
@@ -17,6 +17,8 @@ interface SnapshotTimelineProps {
   selectedId: string | null;
   onSelect: (id: string) => void;
   onDelete?: (id: string) => void;
+  onDrillSnapshot?: (snapshot: Snapshot) => void;
+  drillRunning?: boolean;
   disabled?: boolean;
 }
 
@@ -25,6 +27,8 @@ export const SnapshotTimeline: React.FC<SnapshotTimelineProps> = ({
   selectedId,
   onSelect,
   onDelete,
+  onDrillSnapshot,
+  drillRunning = false,
   disabled = false,
 }) => {
   const { t, locale } = useI18n();
@@ -58,9 +62,26 @@ export const SnapshotTimeline: React.FC<SnapshotTimelineProps> = ({
             {t('timeline.title')}
           </h3>
         </div>
-        <span className="font-mono-num" style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>
-          {snapshots.length}
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          {onDrillSnapshot && snapshots.length > 0 && (() => {
+            const activeSnap = snapshots.find((s) => s.id === selectedId) ?? snapshots[0];
+            return (
+              <button
+                type="button"
+                className="editorial-btn"
+                style={{ padding: '5px 11px', fontSize: 12 }}
+                disabled={disabled || drillRunning || !activeSnap}
+                onClick={() => activeSnap && onDrillSnapshot(activeSnap)}
+              >
+                <ShieldVaultIcon size={14} />
+                <span>{t('timeline.dryRunBtn')}</span>
+              </button>
+            );
+          })()}
+          <span className="font-mono-num" style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>
+            {snapshots.length}
+          </span>
+        </div>
       </div>
 
       {snapshots.length === 0 ? (

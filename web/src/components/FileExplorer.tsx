@@ -8,9 +8,11 @@ import {
   getStoredToken,
   UnauthorizedError,
   type ADBDevicesResponse,
+  type DrillJobState,
   type FileEntry,
   type RestoreJobState,
   type Snapshot,
+  type StartDryRunReq,
   type StartRestoreReq,
 } from '../lib/api';
 import {
@@ -36,8 +38,11 @@ interface FileExplorerProps {
   snapshot: Snapshot | null;
   adbDevices: ADBDevicesResponse | null;
   restoreState: RestoreJobState;
+  drillState: DrillJobState;
   onStartRestore: (snapshotId: string, req: StartRestoreReq) => Promise<void>;
   onCancelRestore: () => Promise<void>;
+  onStartDryRun: (snapshotId: string, req: StartDryRunReq) => Promise<void>;
+  onCancelDrill: () => Promise<void>;
   onUnauthorized: () => void;
 }
 
@@ -98,8 +103,11 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   snapshot,
   adbDevices,
   restoreState,
+  drillState,
   onStartRestore,
   onCancelRestore,
+  onStartDryRun,
+  onCancelDrill,
   onUnauthorized,
 }) => {
   const { t, locale } = useI18n();
@@ -870,9 +878,15 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
         paths={restoreTargetPaths}
         adbDevices={adbDevices}
         restoreState={restoreState}
+        drillState={drillState}
+        initialMode="restore"
+        drillScope="files"
         onClose={() => setRestoreModalOpen(false)}
         onStartRestore={onStartRestore}
         onCancelRestore={onCancelRestore}
+        onStartDryRun={onStartDryRun}
+        onCancelDrill={onCancelDrill}
+        onUnauthorized={onUnauthorized}
       />
     </div>
   );

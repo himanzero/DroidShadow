@@ -14,13 +14,14 @@ import (
 
 // RestoreOptions configures selective or full snapshot push-back to an Android device via ADB.
 type RestoreOptions struct {
-	Serial     string
-	SnapshotID string
-	RemoteRoot string
-	Paths      []string
-	Conflict   string // "skip" (default) or "overwrite"
-	SkipErrors bool
-	Progress   func(repo.RestoreProgress)
+	Serial       string
+	SnapshotID   string
+	RemoteRoot   string
+	Paths        []string
+	Conflict     string // "skip" (default) or "overwrite"
+	WriteNoMedia bool   // create .nomedia inside sandbox remote_root
+	SkipErrors   bool
+	Progress     func(repo.RestoreProgress)
 }
 
 // RestoreResult summarizes files pushed or skipped during an ADB push restore.
@@ -95,6 +96,14 @@ func RestoreToDevice(ctx context.Context, client *Client, r *repo.Repo, opts Res
 		SnapshotID: snap.ID,
 		Serial:     dev.Serial,
 		RemoteRoot: cleanRoot,
+	}
+
+	if opts.WriteNoMedia {
+		if _, sbErr := ValidateSandboxPath(cleanRoot); sbErr == nil {
+			if nmErr := client.WriteEmptyRemoteFile(ctx, dev.Serial, path.Join(cleanRoot, ".nomedia")); nmErr != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("failed to write .nomedia in sandbox: %v", nmErr))
+			}
+		}
 	}
 
 	existing := make(map[string]RemoteFile)

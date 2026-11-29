@@ -1,13 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
 import {
+  cleanupADBSandbox,
   type ADBDevicesResponse,
+  type DrillJobState,
   type RestoreJobState,
   type Snapshot,
+  type StartDryRunReq,
   type StartRestoreReq,
 } from '../lib/api';
 import { formatBytes, shortHash } from '../lib/format';
-import { CloseIcon, FolderIcon, SmartphoneIcon } from './Icons';
+import { DrillReportView } from './DrillReportView';
+import { CloseIcon, FolderIcon, ShieldVaultIcon, SmartphoneIcon } from './Icons';
 
 export interface RestoreModalProps {
   open: boolean;
@@ -15,13 +19,23 @@ export interface RestoreModalProps {
   paths: string[];
   adbDevices: ADBDevicesResponse | null;
   restoreState: RestoreJobState;
+  drillState: DrillJobState;
+  initialMode?: 'restore' | 'dryrun';
+  drillScope?: 'full' | 'files';
   onClose: () => void;
   onStartRestore: (snapshotId: string, req: StartRestoreReq) => Promise<void>;
   onCancelRestore: () => Promise<void>;
+  onStartDryRun: (snapshotId: string, req: StartDryRunReq) => Promise<void>;
+  onCancelDrill: () => Promise<void>;
+  onUnauthorized?: () => void;
 }
 
+type ModalMode = 'restore' | 'dryrun';
 type RestoreTarget = 'local' | 'adb';
+type DryRunTarget = 'none' | 'local' | 'adb';
 type ConflictPolicy = 'skip' | 'overwrite';
+
+const SANDBOX_PREFIX = '/sdcard/DroidShadow_TestRestore/';
 
 export const RestoreModal: React.FC<RestoreModalProps> = ({
   open,
@@ -29,22 +43,38 @@ export const RestoreModal: React.FC<RestoreModalProps> = ({
   paths,
   adbDevices,
   restoreState,
+  drillState,
+  initialMode = 'restore',
+  drillScope = 'full',
   onClose,
   onStartRestore,
   onCancelRestore,
+  onStartDryRun,
+  onCancelDrill,
+  onUnauthorized,
 }) => {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
 
+  const [modalMode, setModalMode] = useState<ModalMode>('restore');
   const [target, setTarget] = useState<RestoreTarget>('local');
+  const [dryRunTarget, setDryRunTarget] = useState<DryRunTarget>('none');
+  const [verifyChunks, setVerifyChunks] = useState(true);
+  const [verifyStructured, setVerifyStructured] = useState(true);
+
   const [destDir, setDestDir] = useState('');
   const [remoteRoot, setRemoteRoot] = useState('/sdcard');
   const [serial, setSerial] = useState('');
   const [conflict, setConflict] = useState<ConflictPolicy>('skip');
+  const [writeNoMedia, setWriteNoMedia] = useState(true);
+
   const [submitting, setSubmitting] = useState(false);
   const [canceling, setCanceling] = useState(false);
+  const [cleaningSandbox, setCleaningSandbox] = useState(false);
+  const [sandboxCleanedMsg, setSandboxCleanedMsg] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [jobSubmittedHere, setJobSubmittedHere] = useState(false);
+  const [drillSubmittedHere, setDrillSubmittedHere] = useState(false);
 
   const readyDevices = useMemo(
     () => (adbDevices?.devices ?? []).filter((d) => d.state === 'device'),
@@ -56,11 +86,20 @@ export const RestoreModal: React.FC<RestoreModalProps> = ({
     if (!open || !snapshot) {
       return;
     }
+    setModalMode(initialMode);
+    setVerifyChunks(true);
+    setVerifyStructured(drillScope === 'full');
     setDestDir(`~/DroidShadowRestored/${snapshot.id.slice(0, 12)}`);
     setRemoteRoot('/sdcard');
+    setWriteNoMedia(true);
     setLocalError(null);
+    setSandboxCleanedMsg(null);
     setJobSubmittedHere(restoreState.state === 'running');
-  }, [open, snapshot?.id]);
+    setDrillSubmittedHere(
+      drillState.state === 'running' ||
+        (drillState.mode === 'snapshot_dry_run' && drillState.snapshot_id === snapshot.id),
+    );
+  }, [open, snapshot?.id, initialMode, drillScope]);
 
   // Keep selected ADB device aligned with currently ready devices.
   useEffect(() => {
@@ -91,16 +130,50 @@ export const RestoreModal: React.FC<RestoreModalProps> = ({
   }
 
   const isRunning = restoreState.state === 'running';
+  const isDrillRunning = drillState.state === 'running';
+  const isAnyRunning = isRunning || isDrillRunning;
+
   const showJobPanel =
     isRunning || (jobSubmittedHere && restoreState.state !== 'idle');
+  const showDrillPanel =
+    isDrillRunning ||
+    (drillSubmittedHere &&
+      drillState.state !== 'idle' &&
+      drillState.mode === 'snapshot_dry_run');
+
   const total = restoreState.total ?? 0;
   const current = restoreState.current ?? 0;
   const pct = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
   const adbReady = Boolean(adbDevices?.available) && readyDevices.length > 0;
+  const isSandboxRoot = remoteRoot.trim().startsWith(SANDBOX_PREFIX);
+  const sandboxPresetPath = `${SANDBOX_PREFIX}${snapshot.id.slice(0, 12)}`;
+
+  const activeTarget = modalMode === 'restore' ? target : dryRunTarget;
+  const showTargetConfigSection =
+    activeTarget === 'local' || (activeTarget === 'adb' && adbReady);
+
+  const effectiveVerifyStructured = drillScope === 'full' ? verifyStructured : false;
+
   const canStart =
     !submitting &&
+    !isAnyRunning &&
+    (modalMode === 'dryrun'
+      ? (verifyChunks || effectiveVerifyStructured || dryRunTarget !== 'none') &&
+        (dryRunTarget === 'none' ||
+          (dryRunTarget === 'local'
+            ? destDir.trim().length > 0
+            : adbReady && remoteRoot.trim().length > 0))
+      : target === 'local'
+        ? destDir.trim().length > 0
+        : adbReady && remoteRoot.trim().length > 0);
+
+  const canCleanupSandbox =
     !isRunning &&
-    (target === 'local' ? destDir.trim().length > 0 : adbReady && remoteRoot.trim().length > 0);
+    !cleaningSandbox &&
+    (restoreState.state === 'succeeded' || restoreState.state === 'canceled') &&
+    restoreState.target === 'adb' &&
+    Boolean(restoreState.remote_root?.startsWith(SANDBOX_PREFIX)) &&
+    adbReady;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -108,21 +181,43 @@ export const RestoreModal: React.FC<RestoreModalProps> = ({
       return;
     }
     setLocalError(null);
+    setSandboxCleanedMsg(null);
     setSubmitting(true);
     try {
-      const req: StartRestoreReq = {
-        target,
-        conflict,
-        ...(paths.length > 0 ? { paths } : {}),
-      };
-      if (target === 'local') {
-        req.dest_dir = destDir.trim();
+      if (modalMode === 'dryrun') {
+        const req: StartDryRunReq = {
+          verify_chunks: verifyChunks,
+          verify_structured: effectiveVerifyStructured,
+          target: dryRunTarget,
+          conflict,
+          ...(paths.length > 0 ? { paths } : {}),
+        };
+        if (dryRunTarget === 'local') {
+          req.dest_dir = destDir.trim();
+        } else if (dryRunTarget === 'adb') {
+          req.serial = serial || readyDevices[0]?.serial;
+          req.remote_root = remoteRoot.trim() || '/sdcard';
+        }
+        await onStartDryRun(snapshot.id, req);
+        setDrillSubmittedHere(true);
       } else {
-        req.serial = serial || readyDevices[0]?.serial;
-        req.remote_root = remoteRoot.trim() || '/sdcard';
+        const req: StartRestoreReq = {
+          target,
+          conflict,
+          ...(paths.length > 0 ? { paths } : {}),
+        };
+        if (target === 'local') {
+          req.dest_dir = destDir.trim();
+        } else {
+          req.serial = serial || readyDevices[0]?.serial;
+          req.remote_root = remoteRoot.trim() || '/sdcard';
+          if (isSandboxRoot && writeNoMedia) {
+            req.write_nomedia = true;
+          }
+        }
+        await onStartRestore(snapshot.id, req);
+        setJobSubmittedHere(true);
       }
-      await onStartRestore(snapshot.id, req);
-      setJobSubmittedHere(true);
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -134,11 +229,41 @@ export const RestoreModal: React.FC<RestoreModalProps> = ({
     setLocalError(null);
     setCanceling(true);
     try {
-      await onCancelRestore();
+      if (modalMode === 'dryrun') {
+        await onCancelDrill();
+      } else {
+        await onCancelRestore();
+      }
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : String(err));
     } finally {
       setCanceling(false);
+    }
+  };
+
+  const handleCleanupSandbox = async () => {
+    if (!restoreState.remote_root) return;
+    setLocalError(null);
+    setSandboxCleanedMsg(null);
+    setCleaningSandbox(true);
+    try {
+      const res = await cleanupADBSandbox(
+        restoreState.serial || serial || readyDevices[0]?.serial,
+        restoreState.remote_root,
+      );
+      setSandboxCleanedMsg(t('restore.sandboxCleaned', { path: res.sandbox_dir }));
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCleaningSandbox(false);
+    }
+  };
+
+  const handleToggleSandbox = (checked: boolean) => {
+    if (checked) {
+      setRemoteRoot(sandboxPresetPath);
+    } else if (isSandboxRoot) {
+      setRemoteRoot('/sdcard');
     }
   };
 
@@ -154,7 +279,9 @@ export const RestoreModal: React.FC<RestoreModalProps> = ({
       aria-modal="true"
       aria-labelledby="restore-dialog-title"
       onClose={onClose}
-      style={{ width: 'min(580px, calc(100vw - 32px))' }}
+      style={{
+        width: modalMode === 'dryrun' ? 'min(780px, calc(100vw - 32px))' : 'min(620px, calc(100vw - 32px))',
+      }}
     >
       <div className="dialog-head">
         <div style={{ minWidth: 0 }}>
@@ -197,159 +324,287 @@ export const RestoreModal: React.FC<RestoreModalProps> = ({
       </div>
 
       <form className="dialog-body" onSubmit={handleSubmit}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div className="tab-bar" role="tablist" aria-label={t('restore.targetLabel')}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {/* Tier 1: Primary Mode Switcher */}
+          <div className="ds-segmented" role="tablist" aria-label={t('restore.modeLabel')}>
             <button
               type="button"
               role="tab"
-              aria-selected={target === 'local'}
-              className="tab-btn"
-              disabled={isRunning}
-              onClick={() => setTarget('local')}
+              aria-selected={modalMode === 'restore'}
+              className="ds-segmented-btn"
+              disabled={isAnyRunning}
+              onClick={() => setModalMode('restore')}
             >
               <FolderIcon size={14} />
-              <span>{t('restore.tabLocal')}</span>
+              <span>{t('restore.modeRestore')}</span>
             </button>
             <button
               type="button"
               role="tab"
-              aria-selected={target === 'adb'}
-              className="tab-btn"
-              disabled={isRunning}
-              onClick={() => setTarget('adb')}
+              data-tone="emerald"
+              aria-selected={modalMode === 'dryrun'}
+              className="ds-segmented-btn"
+              disabled={isAnyRunning}
+              onClick={() => setModalMode('dryrun')}
             >
-              <SmartphoneIcon size={14} />
-              <span>{t('restore.tabAdb')}</span>
+              <ShieldVaultIcon size={14} />
+              <span>{t('restore.modeDryRun')}</span>
             </button>
           </div>
 
-          {target === 'local' ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <label className="wifi-field-label">
-                <span>{t('restore.destDirLabel')}</span>
-                <input
-                  type="text"
-                  className="input-field input-field-plain font-mono-num"
-                  value={destDir}
-                  disabled={isRunning || submitting}
-                  onChange={(e) => setDestDir(e.target.value)}
-                  placeholder="~/DroidShadowRestored"
-                  required
-                />
-              </label>
-              <span style={{ fontSize: 11.5, color: 'var(--fg-subtle)' }}>
-                {t('restore.destDirHint')}
-              </span>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {!adbDevices?.available ? (
-                <div className="alert-banner alert-warn">{t('restore.adbUnavailable')}</div>
-              ) : readyDevices.length === 0 ? (
-                <div className="alert-banner alert-warn">{t('restore.adbNoDevice')}</div>
-              ) : readyDevices.length === 1 ? (
-                <div className="alert-banner alert-ok">
-                  <span>
-                    {readyDevices[0].market_name || readyDevices[0].model || readyDevices[0].serial}
-                  </span>
-                  <span className="font-mono-num" style={{ fontSize: 11.5 }}>
-                    {readyDevices[0].serial}
-                  </span>
-                </div>
-              ) : (
-                <label className="wifi-field-label">
-                  <span>{t('restore.deviceSelectLabel')}</span>
-                  <select
-                    className="input-field input-field-plain"
-                    value={serial}
-                    disabled={isRunning || submitting}
-                    onChange={(e) => setSerial(e.target.value)}
-                  >
-                    {readyDevices.map((dev) => (
-                      <option key={dev.serial} value={dev.serial}>
-                        {(dev.market_name || dev.model || dev.serial) + ` (${dev.serial})`}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-
-              <label className="wifi-field-label">
-                <span>{t('restore.remoteRootLabel')}</span>
-                <input
-                  type="text"
-                  className="input-field input-field-plain font-mono-num"
-                  value={remoteRoot}
-                  disabled={isRunning || submitting}
-                  onChange={(e) => setRemoteRoot(e.target.value)}
-                  placeholder="/sdcard"
-                  required
-                />
-              </label>
-
-              <div className="wifi-mdns-chips">
-                <button
-                  type="button"
-                  className="tag-chip tag-chip-btn"
-                  disabled={isRunning || submitting}
-                  onClick={() => setRemoteRoot('/sdcard')}
-                >
-                  <span className="font-mono-num">/sdcard</span>
-                  <span>· {t('restore.presetOriginal')}</span>
-                </button>
-                <button
-                  type="button"
-                  className="tag-chip tag-chip-btn"
-                  disabled={isRunning || submitting}
-                  onClick={() => setRemoteRoot('/sdcard/DroidShadowRestored')}
-                >
-                  <span className="font-mono-num">/sdcard/DroidShadowRestored</span>
-                  <span>· {t('restore.presetStaging')}</span>
-                </button>
-              </div>
-              <span style={{ fontSize: 11.5, color: 'var(--fg-subtle)' }}>
-                {t('restore.remoteRootHint')}
-              </span>
+          {modalMode === 'dryrun' && (
+            <div className="restore-mode-note">
+              <ShieldVaultIcon size={14} />
+              <span>{t('drill.modeSubtitle')}</span>
             </div>
           )}
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span className="wifi-field-label">{t('restore.conflictLabel')}</span>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {(['skip', 'overwrite'] as ConflictPolicy[]).map((mode) => {
-                const active = conflict === mode;
-                return (
-                  <button
-                    key={mode}
-                    type="button"
-                    className="editorial-btn"
-                    disabled={isRunning || submitting}
-                    style={
-                      active
-                        ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' }
-                        : undefined
-                    }
-                    onClick={() => setConflict(mode)}
-                  >
-                    {mode === 'skip' ? t('restore.conflictSkip') : t('restore.conflictOverwrite')}
-                  </button>
-                );
-              })}
+          {/* Tier 2 (Dry-Run): What to Verify */}
+          {modalMode === 'dryrun' && (
+            <div className="restore-section">
+              <div className="restore-section-head">{t('drill.secWhatToVerify')}</div>
+              <label className="drill-check-label">
+                <input
+                  type="checkbox"
+                  checked={verifyChunks}
+                  disabled={isAnyRunning || submitting}
+                  onChange={(e) => setVerifyChunks(e.target.checked)}
+                />
+                <span>{t('drill.optVerifyChunks')}</span>
+              </label>
+              {drillScope === 'full' && (
+                <label className="drill-check-label">
+                  <input
+                    type="checkbox"
+                    checked={verifyStructured}
+                    disabled={isAnyRunning || submitting}
+                    onChange={(e) => setVerifyStructured(e.target.checked)}
+                  />
+                  <span>{t('drill.optVerifyStructured')}</span>
+                </label>
+              )}
             </div>
+          )}
+
+          {/* Tier 2: Destination / Target Comparison */}
+          <div className="restore-section">
+            <div className="restore-section-head">
+              {modalMode === 'dryrun' ? t('drill.secTargetCompare') : t('restore.secDestination')}
+            </div>
+            <div className="tab-bar" role="tablist" aria-label={t('restore.targetLabel')}>
+              {modalMode === 'dryrun' && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={dryRunTarget === 'none'}
+                  className="tab-btn"
+                  disabled={isAnyRunning}
+                  onClick={() => setDryRunTarget('none')}
+                >
+                  <span>{t('drill.targetNone')}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTarget === 'local'}
+                className="tab-btn"
+                disabled={isAnyRunning}
+                onClick={() =>
+                  modalMode === 'restore' ? setTarget('local') : setDryRunTarget('local')
+                }
+              >
+                <FolderIcon size={14} />
+                <span>{modalMode === 'dryrun' ? t('drill.targetLocal') : t('restore.tabLocal')}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTarget === 'adb'}
+                className="tab-btn"
+                disabled={isAnyRunning}
+                onClick={() =>
+                  modalMode === 'restore' ? setTarget('adb') : setDryRunTarget('adb')
+                }
+              >
+                <SmartphoneIcon size={14} />
+                <span>{modalMode === 'dryrun' ? t('drill.targetAdb') : t('restore.tabAdb')}</span>
+              </button>
+            </div>
+
+            {modalMode === 'dryrun' && (
+              <span style={{ fontSize: 11.5, color: 'var(--fg-muted)', lineHeight: 1.45 }}>
+                {dryRunTarget === 'none'
+                  ? t('drill.targetNoneDesc')
+                  : dryRunTarget === 'local'
+                    ? t('drill.targetLocalDesc')
+                    : t('drill.targetAdbDesc')}
+              </span>
+            )}
+
+            {activeTarget === 'adb' && !adbDevices?.available && (
+              <div className="alert-banner alert-warn">{t('restore.adbUnavailable')}</div>
+            )}
+            {activeTarget === 'adb' && adbDevices?.available && readyDevices.length === 0 && (
+              <div className="alert-banner alert-warn">{t('restore.adbNoDevice')}</div>
+            )}
           </div>
 
-          {showJobPanel && (
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-                padding: '12px 14px',
-                borderRadius: 12,
-                border: '1px solid var(--hairline)',
-                background: 'var(--surface-elevated)',
-              }}
-            >
+          {/* Tier 3: Path & Conflict Policy (shown only when needed & device ready) */}
+          {showTargetConfigSection && (
+            <div className="restore-section">
+              <div className="restore-section-head">{t('restore.secPathAndPolicy')}</div>
+
+              {activeTarget === 'local' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <label className="wifi-field-label">
+                    <span>{t('restore.destDirLabel')}</span>
+                    <input
+                      type="text"
+                      className="input-field input-field-plain font-mono-num"
+                      value={destDir}
+                      disabled={isAnyRunning || submitting}
+                      onChange={(e) => setDestDir(e.target.value)}
+                      placeholder="~/DroidShadowRestored"
+                      required
+                    />
+                  </label>
+                  <span style={{ fontSize: 11.5, color: 'var(--fg-subtle)' }}>
+                    {modalMode === 'dryrun' ? t('drill.localDiffHint') : t('restore.destDirHint')}
+                  </span>
+                </div>
+              )}
+
+              {activeTarget === 'adb' && adbReady && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {readyDevices.length === 1 ? (
+                    <div className="alert-banner alert-ok">
+                      <span>
+                        {readyDevices[0].market_name || readyDevices[0].model || readyDevices[0].serial}
+                      </span>
+                      <span className="font-mono-num" style={{ fontSize: 11.5 }}>
+                        {readyDevices[0].serial}
+                      </span>
+                    </div>
+                  ) : (
+                    <label className="wifi-field-label">
+                      <span>{t('restore.deviceSelectLabel')}</span>
+                      <select
+                        className="input-field input-field-plain"
+                        value={serial}
+                        disabled={isAnyRunning || submitting}
+                        onChange={(e) => setSerial(e.target.value)}
+                      >
+                        {readyDevices.map((dev) => (
+                          <option key={dev.serial} value={dev.serial}>
+                            {(dev.market_name || dev.model || dev.serial) + ` (${dev.serial})`}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+
+                  <label className="wifi-field-label">
+                    <span>
+                      {modalMode === 'dryrun'
+                        ? t('drill.adbComparePathLabel')
+                        : t('restore.remoteRootLabel')}
+                    </span>
+                    <input
+                      type="text"
+                      className="input-field input-field-plain font-mono-num"
+                      value={remoteRoot}
+                      disabled={isAnyRunning || submitting}
+                      onChange={(e) => setRemoteRoot(e.target.value)}
+                      placeholder="/sdcard"
+                      required
+                    />
+                  </label>
+
+                  <div className="wifi-mdns-chips">
+                    <button
+                      type="button"
+                      className="tag-chip tag-chip-btn"
+                      disabled={isAnyRunning || submitting}
+                      onClick={() => setRemoteRoot('/sdcard')}
+                    >
+                      <span className="font-mono-num">/sdcard</span>
+                      <span>· {t('restore.presetOriginal')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="tag-chip tag-chip-btn"
+                      disabled={isAnyRunning || submitting}
+                      onClick={() => setRemoteRoot('/sdcard/DroidShadowRestored')}
+                    >
+                      <span className="font-mono-num">/sdcard/DroidShadowRestored</span>
+                      <span>· {t('restore.presetStaging')}</span>
+                    </button>
+                  </div>
+
+                  {modalMode === 'restore' && (
+                    <div className="restore-sandbox-box" data-active={isSandboxRoot ? 'true' : 'false'}>
+                      <label className="drill-check-label" style={{ fontWeight: 600 }}>
+                        <input
+                          type="checkbox"
+                          checked={isSandboxRoot}
+                          disabled={isAnyRunning || submitting}
+                          onChange={(e) => handleToggleSandbox(e.target.checked)}
+                        />
+                        <span>{t('restore.sandboxCardTitle')}</span>
+                      </label>
+                      <span style={{ fontSize: 11.5, color: 'var(--fg-muted)' }}>
+                        {t('restore.sandboxCardDesc')}
+                      </span>
+                      {isSandboxRoot && (
+                        <label className="drill-check-label" style={{ marginTop: 2 }}>
+                          <input
+                            type="checkbox"
+                            checked={writeNoMedia}
+                            disabled={isAnyRunning || submitting}
+                            onChange={(e) => setWriteNoMedia(e.target.checked)}
+                          />
+                          <span>{t('restore.sandboxNoMediaLabel')}</span>
+                        </label>
+                      )}
+                    </div>
+                  )}
+
+                  <span style={{ fontSize: 11.5, color: 'var(--fg-subtle)' }}>
+                    {modalMode === 'dryrun' ? t('drill.adbDiffHint') : t('restore.remoteRootHint')}
+                  </span>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span className="wifi-field-label">{t('restore.conflictLabel')}</span>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {(['skip', 'overwrite'] as ConflictPolicy[]).map((mode) => {
+                    const active = conflict === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        className="editorial-btn"
+                        disabled={isAnyRunning || submitting}
+                        style={
+                          active
+                            ? { borderColor: 'var(--accent)', background: 'var(--accent-soft)' }
+                            : undefined
+                        }
+                        onClick={() => setConflict(mode)}
+                      >
+                        {mode === 'skip' ? t('restore.conflictSkip') : t('restore.conflictOverwrite')}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {modalMode === 'restore' && showJobPanel && (
+            <div className="restore-section">
               {isRunning && (
                 <>
                   <div
@@ -419,6 +674,29 @@ export const RestoreModal: React.FC<RestoreModalProps> = ({
                 </div>
               )}
 
+              {canCleanupSandbox && (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                  <span className="font-mono-num" style={{ fontSize: 11.5, color: 'var(--fg-muted)' }}>
+                    {restoreState.remote_root}
+                  </span>
+                  <button
+                    type="button"
+                    className="editorial-btn"
+                    style={{ borderColor: 'var(--danger)', color: 'var(--danger)', fontSize: 12, padding: '5px 10px' }}
+                    disabled={cleaningSandbox}
+                    onClick={() => void handleCleanupSandbox()}
+                  >
+                    {cleaningSandbox ? t('restore.sandboxCleaning') : t('restore.sandboxCleanupBtn')}
+                  </button>
+                </div>
+              )}
+
+              {sandboxCleanedMsg && (
+                <div className="alert-banner alert-ok" style={{ fontSize: 12 }}>
+                  <span>{sandboxCleanedMsg}</span>
+                </div>
+              )}
+
               {(restoreState.warnings?.length ?? 0) > 0 && (
                 <div className="warnings-list" style={{ maxHeight: 160 }}>
                   {restoreState.warnings!.map((w, idx) => (
@@ -432,6 +710,16 @@ export const RestoreModal: React.FC<RestoreModalProps> = ({
             </div>
           )}
 
+          {modalMode === 'dryrun' && showDrillPanel && (
+            <DrillReportView
+              drillState={drillState}
+              compact
+              onCancel={onCancelDrill}
+              onProceedToRestore={() => setModalMode('restore')}
+              onUnauthorized={onUnauthorized}
+            />
+          )}
+
           {localError && <div className="alert-banner alert-err">{localError}</div>}
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 4 }}>
@@ -441,9 +729,9 @@ export const RestoreModal: React.FC<RestoreModalProps> = ({
               onClick={onClose}
               disabled={submitting}
             >
-              {isRunning ? t('restore.runInBackground') : t('restore.close')}
+              {isAnyRunning ? t('restore.runInBackground') : t('restore.close')}
             </button>
-            {isRunning ? (
+            {isAnyRunning ? (
               <button
                 type="button"
                 className="editorial-btn"
@@ -459,7 +747,11 @@ export const RestoreModal: React.FC<RestoreModalProps> = ({
                 className="editorial-btn editorial-btn-primary"
                 disabled={!canStart}
               >
-                {submitting ? t('restore.starting') : t('restore.startBtn')}
+                {submitting
+                  ? t('restore.starting')
+                  : modalMode === 'dryrun'
+                    ? t('drill.startBtn')
+                    : t('restore.startBtn')}
               </button>
             )}
           </div>

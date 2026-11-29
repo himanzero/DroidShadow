@@ -10,9 +10,11 @@ import {
   type CallLogRecord,
   type ContactRecord,
   type DeviceInfo,
+  type DrillJobState,
   type InstalledApp,
   type SmsRecord,
   type Snapshot,
+  type StartDryRunReq,
 } from '../lib/api';
 import {
   buildContactsCSV,
@@ -20,7 +22,8 @@ import {
   downloadTextFile,
 } from '../lib/contactsExport';
 import { formatDateTime, shortHash } from '../lib/format';
-import { CloseIcon, SearchIcon, SmartphoneIcon } from './Icons';
+import { DrillReportView } from './DrillReportView';
+import { CloseIcon, SearchIcon, ShieldVaultIcon, SmartphoneIcon } from './Icons';
 import { HomescreenGallery } from './HomescreenGallery';
 import { LiquidDot } from './LiquidDot';
 
@@ -31,6 +34,9 @@ interface StructuredViewerProps {
   snapshots?: Snapshot[];
   adbDevices: ADBDevicesResponse | null;
   mode?: StructuredViewMode;
+  drillState?: DrillJobState;
+  onStartDryRun?: (snapshotId: string, req: StartDryRunReq) => Promise<void>;
+  onCancelDrill?: () => Promise<void>;
   onUnauthorized: () => void;
 }
 
@@ -61,6 +67,9 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
   snapshots,
   adbDevices,
   mode = 'all',
+  drillState,
+  onStartDryRun,
+  onCancelDrill,
   onUnauthorized,
 }) => {
   const { t, locale } = useI18n();
@@ -109,8 +118,12 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
     kinds: string[];
     recordIds?: Record<string, string[]>;
   } | null>(null);
+  const [personalDrillOpen, setPersonalDrillOpen] = useState(false);
+  const [personalDrillStartedHere, setPersonalDrillStartedHere] = useState(false);
+  const [personalDrillBusy, setPersonalDrillBusy] = useState(false);
   const contactDialogRef = useRef<HTMLDialogElement | null>(null);
   const restoreConfirmDialogRef = useRef<HTMLDialogElement | null>(null);
+  const personalDrillDialogRef = useRef<HTMLDialogElement | null>(null);
 
   useEffect(() => {
     setVisibleLimit(200);
@@ -144,6 +157,46 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
       dlg.close();
     }
   }, [pendingRestoreReq]);
+
+  useEffect(() => {
+    const dlg = personalDrillDialogRef.current;
+    if (!dlg) return;
+    if (personalDrillOpen) {
+      if (!dlg.open) dlg.showModal();
+    } else if (dlg.open) {
+      dlg.close();
+    }
+  }, [personalDrillOpen]);
+
+  const handleOpenPersonalDrillModal = () => {
+    setCompanionError(null);
+    setPersonalDrillStartedHere(
+      drillState?.state === 'running' &&
+        drillState.mode === 'snapshot_dry_run' &&
+        drillState.snapshot_id === snapshot?.id,
+    );
+    setPersonalDrillOpen(true);
+  };
+
+  const handleStartPersonalDrill = async () => {
+    if (!snapshot || !onStartDryRun) return;
+    setCompanionError(null);
+    setPersonalDrillBusy(true);
+    try {
+      await onStartDryRun(snapshot.id, {
+        verify_chunks: false,
+        verify_structured: true,
+        target: 'none',
+      });
+      setPersonalDrillStartedHere(true);
+    } catch (err) {
+      if (!(err instanceof UnauthorizedError)) {
+        setCompanionError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setPersonalDrillBusy(false);
+    }
+  };
 
   const handleListScroll = (totalCount: number) => (e: React.UIEvent<HTMLDivElement>) => {
     if (visibleLimit >= totalCount) {
@@ -527,6 +580,18 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
           </div>
 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            {mode === 'personal' && onStartDryRun && snapshot && (
+              <button
+                type="button"
+                className="editorial-btn"
+                style={{ borderColor: 'var(--emerald)', color: 'var(--emerald)' }}
+                disabled={drillState?.state === 'running'}
+                onClick={handleOpenPersonalDrillModal}
+              >
+                <ShieldVaultIcon size={14} />
+                <span>{t('structured.dryRunBtn')}</span>
+              </button>
+            )}
             {totalSelectedCount > 0 && (
               <>
                 <button
@@ -1441,6 +1506,88 @@ export const StructuredViewer: React.FC<StructuredViewerProps> = ({
             </div>
           </>
         )}
+      </dialog>
+
+      <dialog
+        ref={personalDrillDialogRef}
+        className="ds-dialog"
+        aria-modal="true"
+        aria-labelledby="personal-drill-dialog-title"
+        onClose={() => setPersonalDrillOpen(false)}
+        style={{ width: 'min(760px, calc(100vw - 32px))' }}
+      >
+        <div className="dialog-head">
+          <div style={{ minWidth: 0 }}>
+            <div
+              id="personal-drill-dialog-title"
+              style={{ fontWeight: 600, fontSize: 15, color: 'var(--fg)' }}
+            >
+              {t('structured.dryRunModalTitle')}
+            </div>
+            {snapshot && (
+              <span className="tag-chip tag-chip-accent" style={{ marginTop: 4 }}>
+                {shortHash(snapshot.id)}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            className="editorial-btn editorial-btn-icon"
+            onClick={() => setPersonalDrillOpen(false)}
+            aria-label={t('restore.close')}
+          >
+            <CloseIcon size={15} />
+          </button>
+        </div>
+        <div className="dialog-body">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="restore-mode-note">
+              <ShieldVaultIcon size={14} />
+              <span>{t('structured.dryRunModalDesc')}</span>
+            </div>
+
+            {restorableKinds.length > 0 && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                {restorableKinds.map((k) => (
+                  <span key={k} className="tag-chip font-mono-num">
+                    {k}.md
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {personalDrillStartedHere && drillState && drillState.state !== 'idle' && (
+              <DrillReportView
+                drillState={drillState}
+                compact
+                onCancel={onCancelDrill}
+                onUnauthorized={onUnauthorized}
+              />
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 4 }}>
+              <button
+                type="button"
+                className="editorial-btn"
+                disabled={personalDrillBusy}
+                onClick={() => setPersonalDrillOpen(false)}
+              >
+                {t('restore.close')}
+              </button>
+              {drillState?.state !== 'running' && (
+                <button
+                  type="button"
+                  className="editorial-btn editorial-btn-primary"
+                  disabled={personalDrillBusy || !snapshot}
+                  onClick={() => void handleStartPersonalDrill()}
+                >
+                  <ShieldVaultIcon size={14} />
+                  <span>{personalDrillBusy ? t('restore.starting') : t('drill.startBtn')}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       </dialog>
     </div>
   );

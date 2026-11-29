@@ -22,7 +22,7 @@
   - Android 11+ **Wireless Debugging (Wi-Fi ADB)** is built directly into the Web UI (**Wi-Fi ADB** button / Connection Guide modal) with LAN mDNS auto-discovery, 6-digit pairing (`adb pair`), and one-click connect (`adb connect`).
 - **FastCDC Content-Defined Chunking & Encrypted Vault**:
   - **FastCDC + BLAKE3** content-addressed deduplication, conditional **Zstd** compression, and **Argon2id + AES-256-GCM** encryption inside self-describing 64 MiB pack files (your passphrase derives the master key in memory and is never written to disk).
-  - Immutable snapshots with timeline browsing (including per-card device identity badges and tooltips for multi-device vaults), decrypted inline browser preview (images, video, audio, PDF, text), direct file download, streaming `.zip` folder/batch export, selective or full-snapshot restoration (to a local PC folder or directly back onto a phone via `adb push` into `/sdcard` with skip/overwrite policies), snapshot deletion/retention pruning (`gc`), and CLI `restore`.
+  - Immutable snapshots with timeline browsing (including per-card device identity badges and tooltips for multi-device vaults), decrypted inline browser preview (images, video, audio, PDF, text), direct file download, streaming `.zip` folder/batch export, selective or full-snapshot restoration (to a local PC folder or directly back onto a phone via `adb push` into `/sdcard` with skip/overwrite policies and a **Safe Sandbox** `/sdcard/DroidShadow_TestRestore/` mode with `.nomedia` isolation and one-click cleanup), **Zero-Footprint Restore Dry-Run & Vault Integrity Verify** (strictly in-memory AES-GCM + Zstd + BLAKE3 verification, streaming personal data `.md` readability checks with bounded on-demand previews, read-only target conflict/free-space diffing, and sanitized `DRILL_REPORT.md` export), snapshot deletion/retention pruning (`gc`), and CLI `restore` / `verify`.
 - **Non-Root Android Companion App (`android/`)**:
   - Lightweight Kotlin + Jetpack Compose app that exports and restores **Contacts** (including title, nickname, addresses, websites, events, and notes), **SMS Messages** (standard Android `content://sms`; carrier 5G Messages/RCS and some OEM-protected OTP texts remain isolated in OS/OEM sandboxes), **Call Logs**, and **Calendar Events** after explicit runtime permission grants, syncing with the encrypted PC vault over USB (`adb reverse`) or zero-trust LAN **mTLS** (8 languages matching the Web UI, Prism Dopamine UI, semantic haptics).
   - **Idempotent Personal Data Restore**: Trigger directly from the Web UI's **Personal Data** tab or inside the Android app to pull any vault snapshot and restore non-duplicate contacts, call logs, calendar events, and SMS (with guided temporary Default SMS App switching via `RoleManager`).
@@ -179,7 +179,11 @@ export DROIDSHADOW_PASSWORD="your-strong-passphrase"
 # 8. Restore the latest snapshot to a target directory
 ./bin/droidshadow restore --repo ~/Backups/FindX6Pro.shadowrepo --snapshot latest --dest ~/RestoredPhone
 
-# 9. Prune older snapshots and compact unreferenced pack chunks
+# 9. Verify vault or snapshot integrity in memory (zero disk writes)
+./bin/droidshadow verify --repo ~/Backups/FindX6Pro.shadowrepo
+./bin/droidshadow verify --repo ~/Backups/FindX6Pro.shadowrepo --snapshot latest --json
+
+# 10. Prune older snapshots and compact unreferenced pack chunks
 ./bin/droidshadow gc --repo ~/Backups/FindX6Pro.shadowrepo --keep-last 5
 ```
 

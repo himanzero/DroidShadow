@@ -3,12 +3,15 @@ import { useI18n } from '../i18n';
 import {
   runVaultGC,
   type ADBDevicesResponse,
+  type DrillJobState,
   type GCReport,
   type HealthResponse,
   type Snapshot,
+  type StartVaultVerifyReq,
 } from '../lib/api';
 import { formatBytes, shortHash } from '../lib/format';
 import { ADBEnvGuide, formatHostEnvLabel } from './ADBEnvGuide';
+import { DrillReportView } from './DrillReportView';
 import { EditorialCard } from './EditorialCard';
 import { RefreshIcon } from './Icons';
 import { LiquidDot } from './LiquidDot';
@@ -17,24 +20,51 @@ interface DiagnosticsPanelProps {
   health: HealthResponse | null;
   adbDevices: ADBDevicesResponse | null;
   snapshot: Snapshot | null;
+  drillState: DrillJobState;
   backupRunning?: boolean;
   onGCComplete?: () => void;
   onRefreshADB?: () => void;
+  onStartVaultVerify: (req?: StartVaultVerifyReq) => Promise<void>;
+  onCancelDrill: () => Promise<void>;
+  onUnauthorized?: () => void;
 }
 
 export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
   health,
   adbDevices,
   snapshot,
+  drillState,
   backupRunning = false,
   onGCComplete,
   onRefreshADB,
+  onStartVaultVerify,
+  onCancelDrill,
+  onUnauthorized,
 }) => {
   const { t } = useI18n();
   const [keepLast, setKeepLast] = useState<number>(0);
   const [runningGC, setRunningGC] = useState(false);
   const [gcReport, setGcReport] = useState<GCReport | null>(null);
   const [gcError, setGcError] = useState<string | null>(null);
+  const [verifyScope, setVerifyScope] = useState<'vault' | 'snapshot'>('vault');
+  const [startingVerify, setStartingVerify] = useState(false);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+
+  const isDrillRunning = drillState.state === 'running';
+
+  const handleRunVerify = async () => {
+    setStartingVerify(true);
+    setVerifyError(null);
+    try {
+      await onStartVaultVerify(
+        verifyScope === 'snapshot' && snapshot ? { snapshot_id: snapshot.id } : {},
+      );
+    } catch (err) {
+      setVerifyError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStartingVerify(false);
+    }
+  };
 
   const handleRunGC = async () => {
     setRunningGC(true);
@@ -216,7 +246,7 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
             <button
               type="button"
               className="editorial-btn editorial-btn-primary"
-              disabled={runningGC || backupRunning}
+              disabled={runningGC || backupRunning || isDrillRunning}
               onClick={() => void handleRunGC()}
             >
               {runningGC ? t('diag.gcRunningBtn') : t('diag.gcRunBtn')}
@@ -237,6 +267,59 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
           {gcError && (
             <div className="alert-banner alert-err" style={{ marginTop: 6, fontSize: 12 }}>
               <span>{gcError}</span>
+            </div>
+          )}
+        </div>
+      </EditorialCard>
+
+      <EditorialCard stagger={5} tilt={false} className="diag-verify-card">
+        <div className="kicker">{t('diag.verifyTitle')}</div>
+        <div className="kv-list">
+          <div className="kv-row">
+            <span style={{ color: 'var(--fg-muted)' }}>{t('diag.verifyScopeLabel')}</span>
+            <select
+              className="editorial-btn"
+              value={verifyScope === 'snapshot' && snapshot ? 'snapshot' : 'vault'}
+              disabled={startingVerify || isDrillRunning || backupRunning || runningGC}
+              onChange={(e) => setVerifyScope(e.target.value as 'vault' | 'snapshot')}
+              style={{ fontSize: 12, paddingInline: 8 }}
+            >
+              <option value="vault">{t('diag.verifyScopeVault')}</option>
+              {snapshot && (
+                <option value="snapshot">
+                  {t('diag.verifyScopeSnapshot', { id: shortHash(snapshot.id) })}
+                </option>
+              )}
+            </select>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginTop: 6, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 11.5, color: 'var(--fg-subtle)' }}>
+              {t('diag.verifyHint')}
+            </span>
+            <button
+              type="button"
+              className="editorial-btn editorial-btn-primary"
+              disabled={startingVerify || isDrillRunning || backupRunning || runningGC}
+              onClick={() => void handleRunVerify()}
+            >
+              {isDrillRunning && drillState.mode === 'vault_verify'
+                ? t('diag.verifyRunningBtn')
+                : t('diag.verifyRunBtn')}
+            </button>
+          </div>
+          {verifyError && (
+            <div className="alert-banner alert-err" style={{ marginTop: 6, fontSize: 12 }}>
+              <span>{verifyError}</span>
+            </div>
+          )}
+          {drillState.state !== 'idle' && (
+            <div style={{ marginTop: 10 }}>
+              <DrillReportView
+                drillState={drillState}
+                compact
+                onCancel={onCancelDrill}
+                onUnauthorized={onUnauthorized}
+              />
             </div>
           )}
         </div>

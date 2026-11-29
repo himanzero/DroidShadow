@@ -55,6 +55,8 @@ func run(args []string) error {
 		return cmdExportStructured(args[1:])
 	case "restore":
 		return cmdRestore(args[1:])
+	case "verify":
+		return cmdVerify(args[1:])
 	case "gc":
 		return cmdGC(args[1:])
 	case "serve":
@@ -85,6 +87,7 @@ Commands:
   snapshots          List snapshots stored in the repository
   export-structured  Decrypt and export a structured dataset (e.g. installed_apps)
   restore            Restore a snapshot (ID or "latest") to a target directory
+  verify             Decrypt and verify chunk/snapshot integrity in memory
   gc                 Prune older snapshots and compact unreferenced pack chunks`)
 }
 
@@ -675,4 +678,72 @@ func cmdGC(args []string) error {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(report)
+}
+
+func cmdVerify(args []string) error {
+	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	repoPath := fs.String("repo", "", "path to repository directory")
+	snapshotID := fs.String("snapshot", "", "optional snapshot ID or \"latest\" (default: entire vault)")
+	password := fs.String("password", "", "repository passphrase (or DROIDSHADOW_PASSWORD)")
+	jsonOut := fs.Bool("json", false, "output verification report as JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *repoPath == "" {
+		return errors.New("--repo is required")
+	}
+
+	pw, err := resolvePassword(*password)
+	if err != nil {
+		return err
+	}
+	r, err := repo.Open(*repoPath, pw)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	rep, err := repo.Verify(ctx, r, repo.VerifyOptions{
+		SnapshotID:      strings.TrimSpace(*snapshotID),
+		CheckFiles:      true,
+		CheckStructured: true,
+	})
+	if err != nil {
+		return err
+	}
+
+	if *jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if encErr := enc.Encode(rep); encErr != nil {
+			return encErr
+		}
+	} else {
+		fmt.Printf("Status: %s (scope=%s", strings.ToUpper(rep.Status), rep.Scope)
+		if rep.SnapshotID != "" {
+			fmt.Printf(", snapshot=%s", rep.SnapshotID)
+		}
+		fmt.Printf(")\n")
+		fmt.Printf("Snapshots: %d checked, %d failed\n", rep.SnapshotsChecked, rep.SnapshotsFailed)
+		fmt.Printf("Unique chunks: %d checked, %d failed (%d plaintext bytes verified)\n",
+			rep.UniqueChunksChecked, rep.UniqueChunksFailed, rep.VerifiedBytes)
+		fmt.Printf("Files: %d checked, %d failed\n", rep.FilesChecked, rep.FilesFailed)
+		fmt.Printf("Structured blobs: %d checked, %d failed\n", rep.StructuredChecked, rep.StructuredFailed)
+		fmt.Printf("Duration: %d ms\n", rep.DurationMs)
+		for _, iss := range rep.Issues {
+			fmt.Fprintf(os.Stderr, "[%s/%s] %s %s: %s\n", iss.Severity, iss.Scope, iss.SnapshotID, iss.Path, iss.Message)
+		}
+		if rep.TruncatedIssues > 0 {
+			fmt.Fprintf(os.Stderr, "... and %d more issues truncated\n", rep.TruncatedIssues)
+		}
+	}
+
+	if rep.Status != "passed" {
+		return fmt.Errorf("verification failed (%d chunk errors, %d file errors, %d snapshot errors, %d structured errors)",
+			rep.UniqueChunksFailed, rep.FilesFailed, rep.SnapshotsFailed, rep.StructuredFailed)
+	}
+	return nil
 }

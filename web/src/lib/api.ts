@@ -595,6 +595,182 @@ export interface StartRestoreReq {
   remote_root?: string;
   paths?: string[];
   conflict?: 'skip' | 'overwrite';
+  write_nomedia?: boolean;
+}
+
+export interface VerifyIssue {
+  severity: 'error' | 'warning';
+  scope: string;
+  snapshot_id?: string;
+  path?: string;
+  chunk_id?: string;
+  message: string;
+}
+
+export interface VerifyReport {
+  scope: 'vault' | 'snapshot';
+  snapshot_id?: string;
+  snapshots_checked: number;
+  snapshots_failed: number;
+  unique_chunks_checked: number;
+  unique_chunks_failed: number;
+  files_checked: number;
+  files_failed: number;
+  verified_bytes: number;
+  structured_checked: number;
+  structured_failed: number;
+  duration_ms: number;
+  status: 'passed' | 'failed';
+  issues?: VerifyIssue[];
+  truncated_issues?: number;
+}
+
+export interface StructuredDatasetMetric {
+  kind: string;
+  status: 'passed' | 'warning' | 'failed';
+  blob_bytes: number;
+  content_hash?: string;
+  record_count: number;
+  valid_records: number;
+  invalid_records: number;
+  earliest_time?: string;
+  latest_time?: string;
+  markdown_bytes: number;
+  rendered_all: boolean;
+  error?: string;
+}
+
+export interface TargetDiffResult {
+  target: 'local' | 'adb';
+  destination: string;
+  conflict: 'skip' | 'overwrite';
+  total_files: number;
+  to_create_files: number;
+  to_create_bytes: number;
+  identical_files: number;
+  conflict_files: number;
+  conflict_bytes: number;
+  will_skip_files: number;
+  will_overwrite_files: number;
+  estimated_write_bytes: number;
+  available_bytes: number;
+  space_sufficient?: boolean;
+  sample_conflicts?: string[];
+  warnings?: string[];
+}
+
+export interface DrillJobState {
+  state: 'idle' | 'running' | 'succeeded' | 'failed' | 'canceled';
+  mode?: 'vault_verify' | 'snapshot_dry_run';
+  snapshot_id?: string;
+  target?: 'none' | 'local' | 'adb';
+  destination?: string;
+  serial?: string;
+  conflict?: 'skip' | 'overwrite';
+  phase?: string;
+  current: number;
+  total: number;
+  path?: string;
+  started_at?: string;
+  finished_at?: string;
+  error?: string;
+  verify?: VerifyReport;
+  structured?: StructuredDatasetMetric[];
+  target_diff?: TargetDiffResult;
+  has_report?: boolean;
+}
+
+export interface StartDryRunReq {
+  verify_chunks?: boolean;
+  verify_structured?: boolean;
+  target?: 'none' | 'local' | 'adb';
+  dest_dir?: string;
+  serial?: string;
+  remote_root?: string;
+  paths?: string[];
+  conflict?: 'skip' | 'overwrite';
+}
+
+export interface StartVaultVerifyReq {
+  snapshot_id?: string;
+}
+
+export interface DrillPreviewResponse {
+  kind: string;
+  snapshot_id?: string;
+  total_records?: number;
+  sampled_records?: number;
+  seed?: number;
+  markdown: string;
+}
+
+export async function startSnapshotDryRun(
+  snapshotId: string,
+  req: StartDryRunReq,
+): Promise<DrillJobState> {
+  return requestJSON<DrillJobState>(
+    `/api/v1/snapshots/${encodeURIComponent(snapshotId)}/dry-run`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+    },
+  );
+}
+
+export async function startVaultVerify(req?: StartVaultVerifyReq): Promise<DrillJobState> {
+  return requestJSON<DrillJobState>('/api/v1/vault/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(req ?? {}),
+  });
+}
+
+export async function fetchDrillStatus(): Promise<DrillJobState> {
+  return requestJSON<DrillJobState>('/api/v1/drill/status');
+}
+
+export async function cancelDrill(): Promise<DrillJobState> {
+  return requestJSON<DrillJobState>('/api/v1/drill/cancel', {
+    method: 'POST',
+  });
+}
+
+export async function clearDrill(): Promise<{ ok: boolean }> {
+  return requestJSON<{ ok: boolean }>('/api/v1/drill/clear', {
+    method: 'POST',
+  });
+}
+
+export async function fetchDrillPreview(
+  kind: string,
+  opts?: { snapshotId?: string; seed?: number },
+): Promise<DrillPreviewResponse> {
+  const params = new URLSearchParams();
+  if (opts?.snapshotId) {
+    params.set('snapshot_id', opts.snapshotId);
+  }
+  if (opts?.seed !== undefined) {
+    params.set('seed', String(opts.seed));
+  }
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return requestJSON<DrillPreviewResponse>(
+    `/api/v1/drill/preview/${encodeURIComponent(kind)}${qs}`,
+  );
+}
+
+export async function cleanupADBSandbox(
+  serial: string | undefined,
+  sandboxDir: string,
+): Promise<{ ok: boolean; serial: string; sandbox_dir: string }> {
+  return requestJSON<{ ok: boolean; serial: string; sandbox_dir: string }>(
+    '/api/v1/adb/cleanup-sandbox',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ serial: serial || undefined, sandbox_dir: sandboxDir }),
+    },
+  );
 }
 
 export async function startSnapshotRestore(
@@ -714,6 +890,7 @@ export interface WirelessSyncState {
 export interface SSEHandlers {
   onADBBackup?: (state: ADBBackupState) => void;
   onRestoreState?: (state: RestoreJobState) => void;
+  onDrillState?: (state: DrillJobState) => void;
   onADBDevices?: (devices: ADBDevicesResponse) => void;
   onSnapshotCommitted?: (snapshot: Snapshot) => void;
   onWirelessSync?: (state: WirelessSyncState) => void;
@@ -736,6 +913,8 @@ export function subscribeEvents(handlers: SSEHandlers): () => void {
         handlers.onADBBackup?.(parsed as ADBBackupState);
       } else if (eventName === 'restore_state') {
         handlers.onRestoreState?.(parsed as RestoreJobState);
+      } else if (eventName === 'drill_state') {
+        handlers.onDrillState?.(parsed as DrillJobState);
       } else if (eventName === 'adb_devices') {
         handlers.onADBDevices?.(parsed as ADBDevicesResponse);
       } else if (eventName === 'snapshot_committed') {

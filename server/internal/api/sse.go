@@ -302,6 +302,12 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 	if raw, err := json.Marshal(initialRestore); err == nil {
 		_, _ = fmt.Fprintf(w, "event: restore_state\ndata: %s\n\n", raw)
 	}
+	s.drillMu.Lock()
+	initialDrill := copyDrillState(s.drillState)
+	s.drillMu.Unlock()
+	if raw, err := json.Marshal(initialDrill); err == nil {
+		_, _ = fmt.Fprintf(w, "event: drill_state\ndata: %s\n\n", raw)
+	}
 	if raw, err := json.Marshal(s.currentADBDevicesPayload(r.Context())); err == nil {
 		_, _ = fmt.Fprintf(w, "event: adb_devices\ndata: %s\n\n", raw)
 	}
