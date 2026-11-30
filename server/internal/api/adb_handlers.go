@@ -640,8 +640,8 @@ func (s *Server) resolveAutoBackupSerial(ctx context.Context, client *adb.Client
 	}
 
 	// If all alive transports share the same hardware serial (e.g. same phone over both
-	// host:port and _adb-tls-connect._tcp), prefer mDNS TLS-connect over static host:port
-	// because Android 11+ rotates wireless debugging ports dynamically.
+	// host:port and _adb-tls-connect._tcp), prefer a responsive host:port transport over
+	// mDNS _adb-tls-connect._tcp to avoid mDNS auto-connector churn and dual-TLS contention.
 	commonHW := alive[0].hwID
 	if commonHW == "" {
 		return ""
@@ -652,12 +652,12 @@ func (s *Server) resolveAutoBackupSerial(ctx context.Context, client *adb.Client
 		}
 	}
 	for _, a := range alive {
-		if strings.Contains(a.dev.Serial, "._adb-tls-connect._tcp") {
+		if adb.IsHostPortSerial(a.dev.Serial) {
 			return a.dev.Serial
 		}
 	}
 	for _, a := range alive {
-		if !adb.IsHostPortSerial(a.dev.Serial) {
+		if strings.Contains(a.dev.Serial, "._adb-tls-connect._tcp") {
 			return a.dev.Serial
 		}
 	}

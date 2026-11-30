@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -341,6 +342,12 @@ func (z *zombieProbeRunner) Run(_ context.Context, args ...string) ([]byte, []by
 		z.mu.Unlock()
 		return []byte("disconnected " + args[1]), nil, nil
 	}
+	if len(args) >= 5 && args[0] == "-s" && args[2] == "pull" {
+		if err := os.WriteFile(args[4], []byte("data"), 0o600); err != nil {
+			return nil, nil, err
+		}
+		return []byte("1 file pulled"), nil, nil
+	}
 	return nil, nil, nil
 }
 
@@ -481,6 +488,12 @@ func (e *excludesBackupRunner) Run(_ context.Context, args ...string) ([]byte, [
 		}
 		return []byte(""), nil, nil
 	}
+	if len(args) >= 5 && args[0] == "-s" && args[2] == "pull" {
+		if err := os.WriteFile(args[4], []byte("data"), 0o600); err != nil {
+			return nil, nil, err
+		}
+		return []byte("1 file pulled"), nil, nil
+	}
 	return nil, nil, nil
 }
 
@@ -591,6 +604,12 @@ func (m *multiWifiSamePhoneRunner) Run(_ context.Context, args ...string) ([]byt
 		}
 		return []byte(""), nil, nil
 	}
+	if len(args) >= 5 && args[0] == "-s" && args[2] == "pull" {
+		if err := os.WriteFile(args[4], []byte("data"), 0o600); err != nil {
+			return nil, nil, err
+		}
+		return []byte("1 file pulled"), nil, nil
+	}
 	return nil, nil, nil
 }
 
@@ -628,8 +647,8 @@ func TestHandleADBBackupResolvesSamePhoneMultipleWifiTransports(t *testing.T) {
 	if job.State != "succeeded" || job.Snapshot == nil {
 		t.Fatalf("expected backup to succeed across duplicate Wi-Fi transports of same phone, got %+v", job)
 	}
-	if job.Serial != "adb-c8dd2c1c-sGLHjH._adb-tls-connect._tcp" {
-		t.Fatalf("expected mDNS TLS-connect serial to be preferred over host:port, got %q", job.Serial)
+	if job.Serial != "192.168.5.205:38265" {
+		t.Fatalf("expected host:port serial to be preferred over mDNS _adb-tls-connect._tcp, got %q", job.Serial)
 	}
 }
 
@@ -695,6 +714,12 @@ func (s *singleWifiProbeRunner) Run(_ context.Context, args ...string) ([]byte, 
 		}
 		return []byte("ok\n"), nil, nil
 	}
+	if len(args) >= 5 && args[0] == "-s" && args[2] == "pull" {
+		if err := os.WriteFile(args[4], []byte("data"), 0o600); err != nil {
+			return nil, nil, err
+		}
+		return []byte("1 file pulled"), nil, nil
+	}
 	return nil, nil, nil
 }
 
@@ -743,6 +768,12 @@ func (d *deviceExcludesFailRunner) Run(_ context.Context, args ...string) ([]byt
 			return []byte("[ro.serialno]: [USB1]\n[ro.product.model]: [M]\n"), nil, nil
 		}
 		return []byte(""), nil, nil
+	}
+	if len(args) >= 5 && args[0] == "-s" && args[2] == "pull" {
+		if err := os.WriteFile(args[4], []byte("data"), 0o600); err != nil {
+			return nil, nil, err
+		}
+		return []byte("1 file pulled"), nil, nil
 	}
 	return nil, nil, nil
 }
@@ -818,6 +849,12 @@ func (c *countProbeRunner) Run(_ context.Context, args ...string) ([]byte, []byt
 				"14", "34", "fp", "12345", "12345",
 			}, sep)), nil, nil
 		}
+	}
+	if len(args) >= 5 && args[0] == "-s" && args[2] == "pull" {
+		if err := os.WriteFile(args[4], []byte("data"), 0o600); err != nil {
+			return nil, nil, err
+		}
+		return []byte("1 file pulled"), nil, nil
 	}
 	return nil, nil, nil
 }

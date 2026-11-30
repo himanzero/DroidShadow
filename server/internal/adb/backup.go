@@ -747,9 +747,11 @@ func ensureWirelessTransportReady(ctx context.Context, client *Client, serial, h
 	}
 	if IsHostPortSerial(serial) {
 		if _, err := client.Connect(ctx, serial); err == nil {
-			_ = client.ProbeDevice(ctx, serial)
+			if client.ProbeDevice(ctx, serial) == nil {
+				return serial
+			}
 		}
-		return serial
+		// Fall through to mDNS discovery in case Android rotated the wireless debugging port.
 	}
 
 	services, err := client.DiscoverMDNS(ctx)
@@ -776,11 +778,12 @@ func ensureWirelessTransportReady(ctx context.Context, client *Client, serial, h
 	}
 	if matchedAddr != "" {
 		if _, connErr := client.Connect(ctx, matchedAddr); connErr == nil {
-			if client.ProbeDevice(ctx, serial) == nil {
-				return serial
-			}
+			// Prefer the direct host:port transport over mDNS _adb-tls-connect._tcp.
 			if client.ProbeDevice(ctx, matchedAddr) == nil {
 				return matchedAddr
+			}
+			if client.ProbeDevice(ctx, serial) == nil {
+				return serial
 			}
 		}
 	}
@@ -788,7 +791,16 @@ func ensureWirelessTransportReady(ctx context.Context, client *Client, serial, h
 }
 
 func streamSingleRemoteFile(ctx context.Context, client *Client, serial string, rf RemoteFile, r *repo.Repo, idleTimeout time.Duration) (repo.FileEntry, repo.StreamResult, error) {
-	rc, waitFn, err := client.OpenRemoteFileWithTimeout(ctx, serial, rf.RemotePath, idleTimeout)
+	var (
+		rc     io.ReadCloser
+		waitFn func() ([]byte, error)
+		err    error
+	)
+	if IsWirelessSerial(serial) {
+		rc, waitFn, err = client.PullRemoteFileWithTimeout(ctx, serial, rf.RemotePath, idleTimeout)
+	} else {
+		rc, waitFn, err = client.OpenRemoteFileWithTimeout(ctx, serial, rf.RemotePath, idleTimeout)
+	}
 	if err != nil {
 		return repo.FileEntry{}, repo.StreamResult{}, err
 	}

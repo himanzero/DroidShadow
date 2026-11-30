@@ -849,6 +849,7 @@ func isPerFileRemoteOpenError(msg string) bool {
 	for _, token := range []string{
 		"permission denied",
 		"no such file",
+		"does not exist",
 		"operation not permitted",
 		"is a directory",
 		"can't open",
@@ -858,6 +859,121 @@ func isPerFileRemoteOpenError(msg string) bool {
 		}
 	}
 	return false
+}
+
+type tempFileReadCloser struct {
+	file *os.File
+	dir  string
+}
+
+func (t *tempFileReadCloser) Read(p []byte) (int, error) {
+	return t.file.Read(p)
+}
+
+func (t *tempFileReadCloser) Close() error {
+	closeErr := t.file.Close()
+	rmErr := os.RemoveAll(t.dir)
+	if closeErr != nil {
+		return closeErr
+	}
+	return rmErr
+}
+
+// PullRemoteFileWithTimeout transfers remotePath via `adb pull` (ADB sync protocol)
+// into a temporary file while monitoring file growth as an idle watchdog, then returns
+// a ReadCloser that cleans up the temporary directory upon Close.
+func (c *Client) PullRemoteFileWithTimeout(ctx context.Context, serial, remotePath string, idleTimeout time.Duration) (io.ReadCloser, func() ([]byte, error), error) {
+	cleanSerial := strings.TrimSpace(serial)
+	if cleanSerial == "" || strings.HasPrefix(cleanSerial, "-") {
+		return nil, nil, errors.New("invalid device serial")
+	}
+	if idleTimeout <= 0 {
+		idleTimeout = defaultWirelessIdleTimeout
+	}
+
+	tmpDir, err := os.MkdirTemp("", "droidshadow-pull-*")
+	if err != nil {
+		return nil, nil, fmt.Errorf("create temp pull dir: %w", err)
+	}
+	localPath := filepath.Join(tmpDir, "payload.bin")
+
+	pullCtx, cancelPull := context.WithCancel(ctx)
+	doneCh := make(chan struct{})
+
+	var (
+		timedOutMu sync.Mutex
+		timedOut   bool
+	)
+	pollInterval := idleTimeout / 3
+	if pollInterval > time.Second {
+		pollInterval = time.Second
+	}
+	if pollInterval < 20*time.Millisecond {
+		pollInterval = 20 * time.Millisecond
+	}
+
+	go func() {
+		ticker := time.NewTicker(pollInterval)
+		defer ticker.Stop()
+		lastProgress := time.Now()
+		var lastSize int64 = -1
+		for {
+			select {
+			case <-doneCh:
+				return
+			case <-pullCtx.Done():
+				return
+			case <-ticker.C:
+				if info, statErr := os.Stat(localPath); statErr == nil {
+					if info.Size() > lastSize {
+						lastSize = info.Size()
+						lastProgress = time.Now()
+					}
+				}
+				if time.Since(lastProgress) > idleTimeout {
+					timedOutMu.Lock()
+					timedOut = true
+					timedOutMu.Unlock()
+					cancelPull()
+					return
+				}
+			}
+		}
+	}()
+
+	stdout, stderr, runErr := c.runner.Run(pullCtx, "-s", cleanSerial, "pull", remotePath, localPath)
+	close(doneCh)
+	cancelPull()
+
+	timedOutMu.Lock()
+	wasTimedOut := timedOut
+	timedOutMu.Unlock()
+
+	if wasTimedOut && ctx.Err() == nil {
+		_ = os.RemoveAll(tmpDir)
+		return nil, nil, fmt.Errorf("adb pull %s idle timeout after %s: %w", remotePath, idleTimeout, context.DeadlineExceeded)
+	}
+	if runErr != nil {
+		_ = os.RemoveAll(tmpDir)
+		combined := strings.TrimSpace(strings.TrimSpace(string(stderr)) + " " + strings.TrimSpace(string(stdout)))
+		if isPerFileRemoteOpenError(combined) {
+			return nil, nil, fmt.Errorf("remote open %s: %s", remotePath, combined)
+		}
+		if combined != "" {
+			return nil, nil, fmt.Errorf("adb pull %s: %w (%s)", remotePath, runErr, combined)
+		}
+		return nil, nil, fmt.Errorf("adb pull %s: %w", remotePath, runErr)
+	}
+
+	f, openErr := os.Open(localPath)
+	if openErr != nil {
+		_ = os.RemoveAll(tmpDir)
+		return nil, nil, fmt.Errorf("open pulled file %s: %w", remotePath, openErr)
+	}
+	waitFn := func() ([]byte, error) {
+		return nil, nil
+	}
+	return &tempFileReadCloser{file: f, dir: tmpDir}, waitFn, nil
 }
 
 // ReversePort maps devicePort on the Android device to hostPort on the PC over USB ADB.

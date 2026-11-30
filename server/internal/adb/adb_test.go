@@ -107,6 +107,55 @@ func (m *mockRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, e
 		m.files[rest[2]] = &virtualFile{data: data, mtimeSec: 1700003000, mode: "660"}
 		return []byte("1 file pushed"), nil, nil
 	}
+	if len(rest) >= 3 && rest[0] == "pull" {
+		remotePath := rest[1]
+		localPath := rest[2]
+		m.streamCount++
+		callNum := m.streamCount
+		hook := m.streamHook
+		vf, ok := m.files[remotePath]
+		if hook != nil {
+			m.mu.Unlock()
+			rc, waitFn, err, handled := hook(ctx, serial, remotePath, callNum)
+			m.mu.Lock()
+			if handled {
+				if err != nil {
+					return nil, []byte(err.Error()), err
+				}
+				raw, readErr := io.ReadAll(rc)
+				_ = rc.Close()
+				var stderrBytes []byte
+				var waitErr error
+				if waitFn != nil {
+					stderrBytes, waitErr = waitFn()
+				}
+				if readErr != nil {
+					return nil, stderrBytes, readErr
+				}
+				if waitErr != nil {
+					return nil, stderrBytes, waitErr
+				}
+				payload := bytes.TrimPrefix(raw, []byte("__DS_OK__\n"))
+				if writeErr := os.WriteFile(localPath, payload, 0o600); writeErr != nil {
+					return nil, nil, writeErr
+				}
+				return []byte("1 file pulled"), nil, nil
+			}
+		}
+		if !ok {
+			return nil, []byte(fmt.Sprintf("adb: error: remote object '%s' does not exist", remotePath)), errors.New("exit status 1")
+		}
+		if vf.openErr != "" {
+			return nil, []byte(vf.openErr), errors.New("exit status 1")
+		}
+		if vf.catErr != nil {
+			return nil, []byte(vf.catErr.Error()), vf.catErr
+		}
+		if writeErr := os.WriteFile(localPath, vf.data, 0o600); writeErr != nil {
+			return nil, nil, writeErr
+		}
+		return []byte("1 file pulled"), nil, nil
+	}
 	if len(rest) >= 2 && rest[0] == "shell" {
 		cmdStr := strings.Join(rest[1:], " ")
 		switch {
@@ -2178,5 +2227,101 @@ func TestResolveADBBinaryInDir(t *testing.T) {
 				t.Fatalf("expected non-executable file to be skipped, got %q", got)
 			}
 		})
+	}
+}
+
+type pullWatchdogRunner struct {
+	mode string // "grow", "stall", "missing"
+}
+
+func (p *pullWatchdogRunner) Stream(_ context.Context, _ ...string) (io.ReadCloser, func() ([]byte, error), error) {
+	return io.NopCloser(bytes.NewReader(nil)), func() ([]byte, error) { return nil, nil }, nil
+}
+
+func (p *pullWatchdogRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, error) {
+	if len(args) >= 5 && args[0] == "-s" && args[2] == "pull" {
+		localPath := args[4]
+		switch p.mode {
+		case "grow":
+			for i := 0; i < 3; i++ {
+				if err := os.WriteFile(localPath, bytes.Repeat([]byte("a"), (i+1)*16), 0o600); err != nil {
+					return nil, nil, err
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			return []byte("1 file pulled"), nil, nil
+		case "stall":
+			<-ctx.Done()
+			return nil, nil, ctx.Err()
+		case "missing":
+			return nil, []byte("adb: error: remote object '/sdcard/missing.bin' does not exist"), errors.New("exit status 1")
+		}
+	}
+	return nil, nil, nil
+}
+
+func TestPullRemoteFileWithTimeoutGrowthAndIdleWatchdog(t *testing.T) {
+	// 1. Growing temp file stays alive past a short idleTimeout and cleans up on Close.
+	cGrow := NewClientWithRunner(&pullWatchdogRunner{mode: "grow"})
+	rc, waitFn, err := cGrow.PullRemoteFileWithTimeout(context.Background(), "192.168.5.205:39393", "/sdcard/grow.bin", 55*time.Millisecond)
+	if err != nil {
+		t.Fatalf("expected growing pull to succeed, got %v", err)
+	}
+	data, readErr := io.ReadAll(rc)
+	closeErr := rc.Close()
+	_, waitErr := waitFn()
+	if readErr != nil || closeErr != nil || waitErr != nil {
+		t.Fatalf("unexpected read/close/wait error: read=%v close=%v wait=%v", readErr, closeErr, waitErr)
+	}
+	if len(data) != 48 {
+		t.Fatalf("expected 48 bytes, got %d", len(data))
+	}
+
+	// 2. Stalled pull triggers idle timeout and is treated as fatal disconnect.
+	cStall := NewClientWithRunner(&pullWatchdogRunner{mode: "stall"})
+	_, _, stallErr := cStall.PullRemoteFileWithTimeout(context.Background(), "192.168.5.205:39393", "/sdcard/stall.bin", 40*time.Millisecond)
+	if !errors.Is(stallErr, context.DeadlineExceeded) || !isFatalADBDisconnectErr(stallErr) {
+		t.Fatalf("expected DeadlineExceeded fatal disconnect error, got %v", stallErr)
+	}
+
+	// 3. Missing/permission-denied remote object is NOT treated as fatal disconnect.
+	cMissing := NewClientWithRunner(&pullWatchdogRunner{mode: "missing"})
+	_, _, missErr := cMissing.PullRemoteFileWithTimeout(context.Background(), "192.168.5.205:39393", "/sdcard/missing.bin", time.Second)
+	if missErr == nil || isFatalADBDisconnectErr(missErr) {
+		t.Fatalf("expected non-fatal per-file error, got %v", missErr)
+	}
+}
+
+func TestEnsureWirelessTransportReadyPrefersHostPort(t *testing.T) {
+	// 1. When mDNS serial disconnects and DiscoverMDNS yields host:port, prefer host:port.
+	m := &mockRunner{
+		mdnsOut:    "List of discovered mdns services\nadb-HW1-abc\t_adb-tls-connect._tcp.\t192.168.5.205:39393\n",
+		connectOut: "connected to 192.168.5.205:39393",
+		probeHook: func(_ int, serial string) error {
+			if serial == "adb-HW1-abc._adb-tls-connect._tcp" {
+				return errors.New("not found")
+			}
+			return nil
+		},
+	}
+	got := ensureWirelessTransportReady(context.Background(), NewClientWithRunner(m), "adb-HW1-abc._adb-tls-connect._tcp", "HW1")
+	if got != "192.168.5.205:39393" {
+		t.Fatalf("expected host:port 192.168.5.205:39393, got %q", got)
+	}
+
+	// 2. When host:port fails because Android rotated the port, fall through to DiscoverMDNS.
+	m2 := &mockRunner{
+		mdnsOut:    "List of discovered mdns services\nadb-HW1-abc\t_adb-tls-connect._tcp.\t192.168.5.205:41111\n",
+		connectOut: "connected to 192.168.5.205:41111",
+		probeHook: func(_ int, serial string) error {
+			if serial == "192.168.5.205:39393" {
+				return errors.New("device offline")
+			}
+			return nil
+		},
+	}
+	got2 := ensureWirelessTransportReady(context.Background(), NewClientWithRunner(m2), "192.168.5.205:39393", "HW1")
+	if got2 != "192.168.5.205:41111" {
+		t.Fatalf("expected rotated port 192.168.5.205:41111, got %q", got2)
 	}
 }
