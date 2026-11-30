@@ -3,13 +3,16 @@ package adb
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func makeTestPNG(w, h int, statusColor, bodyColor color.RGBA) []byte {
@@ -40,16 +43,33 @@ type mockHomescreenRunner struct {
 	hasMinusOne  bool
 	pages        map[string][]byte
 	statusToggle bool
+	tempFiles    map[string][]byte
+	execOutCalls int
+	pullCalls    int
+	rmCalls      int
 }
 
 func (m *mockHomescreenRunner) Stream(_ context.Context, _ ...string) (io.ReadCloser, func() ([]byte, error), error) {
 	return io.NopCloser(bytes.NewReader(nil)), func() ([]byte, error) { return nil, nil }, nil
 }
 
+func (m *mockHomescreenRunner) currentPNG() []byte {
+	if m.statusToggle && m.currentPage == "home" {
+		// Flip status bar color on subsequent captures of "home" to ensure status bar is ignored.
+		m.statusToggle = false
+		return makeTestPNG(20, 40, color.RGBA{255, 0, 0, 255}, color.RGBA{10, 20, 30, 255})
+	}
+	return m.pages[m.currentPage]
+}
+
 func (m *mockHomescreenRunner) Run(_ context.Context, args ...string) ([]byte, []byte, error) {
 	if len(args) >= 3 && args[0] == "-s" && args[2] == "shell" {
 		cmd := strings.Join(args[3:], " ")
 		switch {
+		case cmd == screenStateCombinedCmd:
+			return []byte(m.powerOut + "\n" + screenStateWinSeparator + "\n" + m.windowOut + "\n"), nil, nil
+		case cmd == screenStateFallbackCmd:
+			return []byte(m.windowOut + "\n"), nil, nil
 		case cmd == "dumpsys power":
 			return []byte(m.powerOut), nil, nil
 		case cmd == "dumpsys window policy":
@@ -58,6 +78,18 @@ func (m *mockHomescreenRunner) Run(_ context.Context, args ...string) ([]byte, [
 			return []byte(m.wmSizeOut), nil, nil
 		case cmd == "input keyevent KEYCODE_HOME":
 			m.currentPage = "home"
+			return nil, nil, nil
+		case strings.HasPrefix(cmd, "screencap -p "):
+			remotePath := strings.TrimSpace(strings.TrimPrefix(cmd, "screencap -p "))
+			if m.tempFiles == nil {
+				m.tempFiles = make(map[string][]byte)
+			}
+			m.tempFiles[remotePath] = m.currentPNG()
+			return nil, nil, nil
+		case strings.HasPrefix(cmd, "rm -f "):
+			remotePath := strings.TrimSpace(strings.TrimPrefix(cmd, "rm -f "))
+			m.rmCalls++
+			delete(m.tempFiles, remotePath)
 			return nil, nil, nil
 		case strings.HasPrefix(cmd, "input swipe "):
 			parts := strings.Fields(cmd)
@@ -86,13 +118,22 @@ func (m *mockHomescreenRunner) Run(_ context.Context, args ...string) ([]byte, [
 			return nil, nil, nil
 		}
 	}
-	if len(args) >= 4 && args[0] == "-s" && args[2] == "exec-out" && args[3] == "screencap" {
-		if m.statusToggle && m.currentPage == "home" {
-			// Flip status bar color on subsequent captures of "home" to ensure status bar is ignored.
-			m.statusToggle = false
-			return makeTestPNG(20, 40, color.RGBA{255, 0, 0, 255}, color.RGBA{10, 20, 30, 255}), nil, nil
+	if len(args) >= 5 && args[0] == "-s" && args[2] == "pull" {
+		m.pullCalls++
+		remotePath := args[3]
+		localPath := args[4]
+		data, ok := m.tempFiles[remotePath]
+		if !ok {
+			return nil, []byte("remote object does not exist"), errors.New("exit status 1")
 		}
-		return m.pages[m.currentPage], nil, nil
+		if err := os.WriteFile(localPath, data, 0o600); err != nil {
+			return nil, nil, err
+		}
+		return nil, nil, nil
+	}
+	if len(args) >= 4 && args[0] == "-s" && args[2] == "exec-out" && args[3] == "screencap" {
+		m.execOutCalls++
+		return m.currentPNG(), nil, nil
 	}
 	return nil, nil, nil
 }
@@ -180,5 +221,228 @@ func TestCaptureHomescreenNoMinusOneStatusBarChangeStop(t *testing.T) {
 	}
 	if len(pages) != 1 || pages[0].Label != "home" {
 		t.Fatalf("expected only [home], got %+v", pages)
+	}
+}
+
+type stalledScreencapRunner struct {
+	mockHomescreenRunner
+}
+
+func (s *stalledScreencapRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, error) {
+	if len(args) >= 4 && args[0] == "-s" && ((args[2] == "exec-out" && args[3] == "screencap") || (args[2] == "shell" && args[3] == "screencap")) {
+		<-ctx.Done()
+		return nil, nil, ctx.Err()
+	}
+	return s.mockHomescreenRunner.Run(ctx, args...)
+}
+
+func TestCaptureScreenshotWirelessUsesTempFileAndPull(t *testing.T) {
+	wantPNG := makeTestPNG(20, 40, color.RGBA{0, 0, 0, 255}, color.RGBA{10, 20, 30, 255})
+	runner := &mockHomescreenRunner{
+		currentPage: "home",
+		pages:       map[string][]byte{"home": wantPNG},
+	}
+	client := NewClientWithRunner(runner)
+
+	got, err := client.CaptureScreenshot(context.Background(), "adb-c8dd2c1c-sGLHjH._adb-tls-connect._tcp")
+	if err != nil {
+		t.Fatalf("CaptureScreenshot wireless failed: %v", err)
+	}
+	if !bytes.Equal(got, wantPNG) {
+		t.Fatalf("pulled PNG mismatch: got %d bytes, want %d bytes", len(got), len(wantPNG))
+	}
+	if runner.execOutCalls != 0 {
+		t.Fatalf("expected 0 exec-out calls for wireless serial, got %d", runner.execOutCalls)
+	}
+	if runner.pullCalls != 1 || runner.rmCalls != 1 {
+		t.Fatalf("expected 1 pull and 1 rm cleanup call, got pull=%d rm=%d", runner.pullCalls, runner.rmCalls)
+	}
+	if len(runner.tempFiles) != 0 {
+		t.Fatalf("expected remote temp file to be cleaned up, remaining: %v", runner.tempFiles)
+	}
+}
+
+func TestCaptureHomescreenCommandTimeout(t *testing.T) {
+	prevDelay := homescreenSettleDelay
+	prevCmdTimeout := homescreenCommandTimeout
+	prevShotTimeout := homescreenScreenshotTimeout
+	prevRetryDelay := homescreenRetryDelay
+	prevMaxRetries := homescreenMaxPageRetries
+	homescreenSettleDelay = 0
+	homescreenCommandTimeout = 30 * time.Millisecond
+	homescreenScreenshotTimeout = 30 * time.Millisecond
+	homescreenRetryDelay = 0
+	homescreenMaxPageRetries = 0
+	defer func() {
+		homescreenSettleDelay = prevDelay
+		homescreenCommandTimeout = prevCmdTimeout
+		homescreenScreenshotTimeout = prevShotTimeout
+		homescreenRetryDelay = prevRetryDelay
+		homescreenMaxPageRetries = prevMaxRetries
+	}()
+
+	runner := &stalledScreencapRunner{
+		mockHomescreenRunner: mockHomescreenRunner{
+			powerOut:  "mWakefulness=Awake",
+			windowOut: "mShowingLockscreen=false",
+			wmSizeOut: "Physical size: 1080x2400\n",
+		},
+	}
+	client := NewClientWithRunner(runner)
+	parentCtx := context.Background()
+	_, err := CaptureHomescreen(parentCtx, client, "SER1", nil)
+	if err == nil {
+		t.Fatal("expected timeout error when screencap stalls, got nil")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected DeadlineExceeded error, got %v", err)
+	}
+	if parentCtx.Err() != nil {
+		t.Fatalf("expected parent context to remain active, got %v", parentCtx.Err())
+	}
+}
+
+type flakyPageRunner struct {
+	mockHomescreenRunner
+	failPage      string
+	remainingFail int
+}
+
+func (f *flakyPageRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, error) {
+	if len(args) >= 4 && args[0] == "-s" && args[2] == "exec-out" && args[3] == "screencap" {
+		if f.currentPage == f.failPage && f.remainingFail > 0 {
+			f.remainingFail--
+			return nil, nil, errors.New("exit status 255")
+		}
+	}
+	if len(args) >= 4 && args[0] == "-s" && args[2] == "shell" && args[3] == "screencap" {
+		if f.currentPage == f.failPage && f.remainingFail > 0 {
+			f.remainingFail--
+			return nil, nil, errors.New("exit status 255")
+		}
+	}
+	return f.mockHomescreenRunner.Run(ctx, args...)
+}
+
+func TestCaptureHomescreenRetriesTransientPageError(t *testing.T) {
+	prevDelay := homescreenSettleDelay
+	prevRetryDelay := homescreenRetryDelay
+	prevMaxRetries := homescreenMaxPageRetries
+	homescreenSettleDelay = 0
+	homescreenRetryDelay = 0
+	homescreenMaxPageRetries = 1
+	defer func() {
+		homescreenSettleDelay = prevDelay
+		homescreenRetryDelay = prevRetryDelay
+		homescreenMaxPageRetries = prevMaxRetries
+	}()
+
+	runner := &flakyPageRunner{
+		mockHomescreenRunner: mockHomescreenRunner{
+			powerOut:  "mWakefulness=Awake",
+			windowOut: "mShowingLockscreen=false",
+			wmSizeOut: "Physical size: 1080x2400\n",
+			pages: map[string][]byte{
+				"home":   makeTestPNG(20, 40, color.RGBA{0, 0, 0, 255}, color.RGBA{10, 20, 30, 255}),
+				"page_2": makeTestPNG(20, 40, color.RGBA{0, 0, 0, 255}, color.RGBA{40, 80, 120, 255}),
+			},
+		},
+		failPage:      "page_2",
+		remainingFail: 1,
+	}
+	client := NewClientWithRunner(runner)
+	pages, err := CaptureHomescreen(context.Background(), client, "SER1", nil)
+	if err != nil {
+		t.Fatalf("expected transient error on page_2 to recover via retry, got %v", err)
+	}
+	if len(pages) != 2 || pages[0].Label != "home" || pages[1].Label != "page_2" {
+		t.Fatalf("expected [home page_2], got %+v", pages)
+	}
+}
+
+func TestCaptureHomescreenPreservesPartialPagesOnDisconnect(t *testing.T) {
+	prevDelay := homescreenSettleDelay
+	prevRetryDelay := homescreenRetryDelay
+	prevMaxRetries := homescreenMaxPageRetries
+	homescreenSettleDelay = 0
+	homescreenRetryDelay = 0
+	homescreenMaxPageRetries = 1
+	defer func() {
+		homescreenSettleDelay = prevDelay
+		homescreenRetryDelay = prevRetryDelay
+		homescreenMaxPageRetries = prevMaxRetries
+	}()
+
+	runner := &flakyPageRunner{
+		mockHomescreenRunner: mockHomescreenRunner{
+			powerOut:  "mWakefulness=Awake",
+			windowOut: "mShowingLockscreen=false",
+			wmSizeOut: "Physical size: 1080x2400\n",
+			pages: map[string][]byte{
+				"home":   makeTestPNG(20, 40, color.RGBA{0, 0, 0, 255}, color.RGBA{10, 20, 30, 255}),
+				"page_2": makeTestPNG(20, 40, color.RGBA{0, 0, 0, 255}, color.RGBA{40, 80, 120, 255}),
+				"page_3": makeTestPNG(20, 40, color.RGBA{0, 0, 0, 255}, color.RGBA{90, 10, 150, 255}),
+			},
+		},
+		failPage:      "page_3",
+		remainingFail: 10,
+	}
+	client := NewClientWithRunner(runner)
+	pages, err := CaptureHomescreen(context.Background(), client, "SER1", nil)
+	if err == nil {
+		t.Fatal("expected error when page_3 persistently disconnects")
+	}
+	if len(pages) != 2 || pages[0].Label != "home" || pages[1].Label != "page_2" {
+		t.Fatalf("expected partial pages [home page_2] to be preserved, got %d pages", len(pages))
+	}
+}
+
+type flakyScanRunner struct {
+	scanAttempts int
+}
+
+func (f *flakyScanRunner) Stream(_ context.Context, _ ...string) (io.ReadCloser, func() ([]byte, error), error) {
+	return io.NopCloser(bytes.NewReader(nil)), func() ([]byte, error) { return nil, nil }, nil
+}
+
+func (f *flakyScanRunner) Run(_ context.Context, args ...string) ([]byte, []byte, error) {
+	if len(args) >= 4 && args[0] == "-s" && args[2] == "shell" {
+		cmd := strings.Join(args[3:], " ")
+		if cmd == "echo ok" {
+			return []byte("ok\n"), nil, nil
+		}
+		f.scanAttempts++
+		if f.scanAttempts == 1 {
+			return nil, []byte("adb: device 'adb-c8dd2c1c-sGLHjH._adb-tls-connect._tcp' not found"), errors.New("exit status 1")
+		}
+		return []byte("12 1700000000 644 /sdcard/./note.txt\n"), nil, nil
+	}
+	return nil, nil, nil
+}
+
+func TestScanRemoteFilesWithRetryWireless(t *testing.T) {
+	runner := &flakyScanRunner{}
+	client := NewClientWithRunner(runner)
+	serial := "adb-c8dd2c1c-sGLHjH._adb-tls-connect._tcp"
+
+	files, _, err := scanRemoteFilesWithRetry(
+		context.Background(),
+		client,
+		&serial,
+		"c8dd2c1c",
+		true,
+		"/sdcard",
+		nil,
+		2,
+		time.Millisecond,
+	)
+	if err != nil {
+		t.Fatalf("expected wireless scan retry to succeed, got %v", err)
+	}
+	if runner.scanAttempts != 2 {
+		t.Fatalf("expected 2 scan attempts, got %d", runner.scanAttempts)
+	}
+	if len(files) != 1 || files[0].RelPath != "note.txt" {
+		t.Fatalf("unexpected scanned files: %+v", files)
 	}
 }

@@ -156,48 +156,63 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 		return nil, err
 	}
 
+	activeSerial := dev.Serial
+
 	var (
 		homescreenPages []repo.HomescreenPage
 		homescreenStats repo.SnapshotStats
 	)
 	if opts.CaptureHomescreen {
 		emit(ProgressEvent{Phase: "homescreen"})
-		captured, hsErr := CaptureHomescreen(ctx, client, dev.Serial, func(pageNum int) {
+		captured, hsErr := CaptureHomescreen(ctx, client, activeSerial, func(pageNum int) {
 			emit(ProgressEvent{Phase: "homescreen", Current: pageNum})
 		})
 		if hsErr != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			warnings = append(warnings, fmt.Sprintf("skipped homescreen capture: %v", hsErr))
-		} else {
-			for idx, cap := range captured {
-				putRes, putErr := r.PutStream(bytes.NewReader(cap.PNG))
-				if putErr != nil {
-					warnings = append(warnings, fmt.Sprintf("skipped homescreen page %d (%s): %v", idx, cap.Label, putErr))
-					continue
-				}
-				homescreenPages = append(homescreenPages, repo.HomescreenPage{
-					Index:       idx,
-					Label:       cap.Label,
-					Width:       cap.Width,
-					Height:      cap.Height,
-					Size:        putRes.TotalBytes,
-					Chunks:      putRes.Chunks,
-					ContentHash: putRes.ContentHash,
-					CapturedAt:  cap.CapturedAt,
-				})
-				homescreenStats.TotalBytes += putRes.TotalBytes
-				homescreenStats.NewChunks += putRes.NewChunks
-				homescreenStats.ReusedChunks += putRes.ReusedChunks
-				homescreenStats.UploadedBytes += putRes.UploadedBytes
-				homescreenStats.StoredBytes += putRes.StoredBytes
+			if len(captured) > 0 {
+				warnings = append(warnings, fmt.Sprintf("partial homescreen capture (%d pages saved): %v", len(captured), hsErr))
+			} else {
+				warnings = append(warnings, fmt.Sprintf("skipped homescreen capture: %v", hsErr))
 			}
+		}
+		for idx, cap := range captured {
+			putRes, putErr := r.PutStream(bytes.NewReader(cap.PNG))
+			if putErr != nil {
+				warnings = append(warnings, fmt.Sprintf("skipped homescreen page %d (%s): %v", idx, cap.Label, putErr))
+				continue
+			}
+			homescreenPages = append(homescreenPages, repo.HomescreenPage{
+				Index:       idx,
+				Label:       cap.Label,
+				Width:       cap.Width,
+				Height:      cap.Height,
+				Size:        putRes.TotalBytes,
+				Chunks:      putRes.Chunks,
+				ContentHash: putRes.ContentHash,
+				CapturedAt:  cap.CapturedAt,
+			})
+			homescreenStats.TotalBytes += putRes.TotalBytes
+			homescreenStats.NewChunks += putRes.NewChunks
+			homescreenStats.ReusedChunks += putRes.ReusedChunks
+			homescreenStats.UploadedBytes += putRes.UploadedBytes
+			homescreenStats.StoredBytes += putRes.StoredBytes
 		}
 	}
 
 	emit(ProgressEvent{Phase: "scan", Path: opts.RemoteRoot})
-	remoteFiles, scanWarnings, err := client.ScanRemoteFiles(ctx, dev.Serial, opts.RemoteRoot, opts.Excludes)
+	remoteFiles, scanWarnings, err := scanRemoteFilesWithRetry(
+		ctx,
+		client,
+		&activeSerial,
+		devInfo.HardwareSerial,
+		isWireless,
+		opts.RemoteRoot,
+		opts.Excludes,
+		maxRetries,
+		retryBaseDelay,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +241,6 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 
 	emit(ProgressEvent{Phase: "pull", Current: 0, Total: len(toTransfer)})
 
-	activeSerial := dev.Serial
 	var reconnectMu sync.Mutex
 	getActiveSerial := func() string {
 		reconnectMu.Lock()
@@ -553,6 +567,48 @@ func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID string, a
 	return parentSnapID, baseline, inheritedStructured, nil
 }
 
+func scanRemoteFilesWithRetry(
+	ctx context.Context,
+	client *Client,
+	activeSerial *string,
+	hwSerial string,
+	isWireless bool,
+	remoteRoot string,
+	excludes []string,
+	maxRetries int,
+	retryBaseDelay time.Duration,
+) ([]RemoteFile, []string, error) {
+	files, warnings, err := client.ScanRemoteFiles(ctx, *activeSerial, remoteRoot, excludes)
+	if err == nil || !isWireless || !isFatalADBDisconnectErr(err) || ctx.Err() != nil {
+		return files, warnings, err
+	}
+
+	for attempt := 1; attempt <= maxRetries; attempt++ {
+		shift := attempt - 1
+		if shift > 10 {
+			shift = 10
+		}
+		backoff := retryBaseDelay << uint(shift)
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, nil, err
+		case <-timer.C:
+		}
+		if ctx.Err() != nil {
+			return nil, nil, err
+		}
+
+		*activeSerial = ensureWirelessTransportReady(ctx, client, *activeSerial, hwSerial)
+		files, warnings, err = client.ScanRemoteFiles(ctx, *activeSerial, remoteRoot, excludes)
+		if err == nil || !isFatalADBDisconnectErr(err) || ctx.Err() != nil {
+			return files, warnings, err
+		}
+	}
+	return nil, nil, err
+}
+
 func streamRemoteFileWithRetry(
 	parentCtx context.Context,
 	poolCtx context.Context,
@@ -722,6 +778,7 @@ func isFatalADBDisconnectErr(err error) bool {
 		"transport error",
 		"device closed",
 		"adb server",
+		"exit status 255",
 	} {
 		if strings.Contains(msg, token) {
 			return true
