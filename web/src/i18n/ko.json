@@ -530,5 +530,12 @@
   "structured.dryRunBtn": "제로 디스크 모의 훈련 (.md)",
   "structured.dryRunModalTitle": "개인 데이터 가독성 훈련 (메모리 전용)",
   "drill.completedAt": "완료 시각: {time} ({duration})",
-  "structured.dryRunModalDesc": "모든 개인 데이터셋을 메모리에서 복호화하여 BLAKE3 해시 및 Markdown 추출을 검증하고 샘플 미리보기를 제공합니다(디스크 쓰기 없음·휴대폰 연결 불필요)."
+  "structured.dryRunModalDesc": "모든 개인 데이터셋을 메모리에서 복호화하여 BLAKE3 해시 및 Markdown 추출을 검증하고 샘플 미리보기를 제공합니다(디스크 쓰기 없음·휴대폰 연결 불필요).",
+  "stage.stateReconnecting": "재연결 중 ({attempt}/{max})",
+  "stage.retryAttempt": "연결이 불안정합니다 — 재시도 중 ({attempt}/{max})…",
+  "stage.retryCountdown": "{seconds}초 후 재시도",
+  "stage.retryProbing": "기기 확인 중…",
+  "stage.retryRecovered": "연결 복구됨 — 백업을 계속합니다",
+  "stage.waitingDevice": "기기 응답 대기 · {seconds}s",
+  "stage.retryProbingElapsed": "기기 확인 중 · {seconds}s"
 }

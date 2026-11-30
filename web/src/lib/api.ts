@@ -113,6 +113,14 @@ export interface ADBDevicesResponse {
   default_excludes?: string[];
 }
 
+export interface ADBRetryState {
+  attempt: number;
+  max_attempts: number;
+  next_retry_at?: string;
+  probing?: boolean;
+  stage?: string;
+}
+
 export interface ADBBackupState {
   state: 'idle' | 'running' | 'succeeded' | 'failed';
   serial?: string;
@@ -121,6 +129,7 @@ export interface ADBBackupState {
   current: number;
   total: number;
   path?: string;
+  retry?: ADBRetryState;
   started_at?: string;
   finished_at?: string;
   snapshot?: Snapshot;

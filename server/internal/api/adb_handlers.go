@@ -39,11 +39,12 @@ type ADBBackupState struct {
 	State        string         `json:"state"`
 	Serial       string         `json:"serial,omitempty"`
 	RemoteRoot   string         `json:"remote_root,omitempty"`
-	Phase        string         `json:"phase,omitempty"`
-	Current      int            `json:"current"`
-	Total        int            `json:"total"`
-	Path         string         `json:"path,omitempty"`
-	StartedAt    *time.Time     `json:"started_at,omitempty"`
+	Phase        string          `json:"phase,omitempty"`
+	Current      int             `json:"current"`
+	Total        int             `json:"total"`
+	Path         string          `json:"path,omitempty"`
+	Retry        *adb.RetryState `json:"retry,omitempty"`
+	StartedAt    *time.Time      `json:"started_at,omitempty"`
 	FinishedAt   *time.Time     `json:"finished_at,omitempty"`
 	Snapshot     *repo.Snapshot `json:"snapshot,omitempty"`
 	Warnings     []string       `json:"warnings,omitempty"`
@@ -476,6 +477,16 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 					if ev.Path != "" {
 						s.adbState.Path = ev.Path
 					}
+					if ev.Retry != nil {
+						rs := *ev.Retry
+						if ev.Retry.NextRetryAt != nil {
+							t := *ev.Retry.NextRetryAt
+							rs.NextRetryAt = &t
+						}
+						s.adbState.Retry = &rs
+					} else {
+						s.adbState.Retry = nil
+					}
 					cp := copyADBState(s.adbState)
 					snapshot = &cp
 				}
@@ -504,6 +515,7 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 		doneAt := time.Now().UTC()
 		s.adbMu.Lock()
 		s.adbState.FinishedAt = &doneAt
+		s.adbState.Retry = nil
 		if runErr != nil {
 			s.adbState.State = "failed"
 			if res != nil && res.Snapshot != nil {
@@ -678,6 +690,14 @@ func copyADBState(st ADBBackupState) ADBBackupState {
 	cp := st
 	if len(st.Warnings) > 0 {
 		cp.Warnings = append([]string(nil), st.Warnings...)
+	}
+	if st.Retry != nil {
+		rs := *st.Retry
+		if st.Retry.NextRetryAt != nil {
+			t := *st.Retry.NextRetryAt
+			rs.NextRetryAt = &t
+		}
+		cp.Retry = &rs
 	}
 	return cp
 }

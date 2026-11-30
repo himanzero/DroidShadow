@@ -530,5 +530,12 @@
   "structured.dryRunBtn": "ゼロディスク演習 (.md)",
   "structured.dryRunModalTitle": "個人データ可読性演習（メモリ上のみ）",
   "drill.completedAt": "完了時刻: {time}（所要 {duration}）",
-  "structured.dryRunModalDesc": "すべての個人データセットをメモリ上で復号し、BLAKE3 ハッシュと Markdown 抽出を検証してサンプルプレビューを生成します（ディスク書き込みゼロ・端末接続不要）。"
+  "structured.dryRunModalDesc": "すべての個人データセットをメモリ上で復号し、BLAKE3 ハッシュと Markdown 抽出を検証してサンプルプレビューを生成します（ディスク書き込みゼロ・端末接続不要）。",
+  "stage.stateReconnecting": "再接続中 ({attempt}/{max})",
+  "stage.retryAttempt": "接続が不安定です — 再試行中 ({attempt}/{max})…",
+  "stage.retryCountdown": "{seconds}秒後に再試行",
+  "stage.retryProbing": "デバイスを確認中…",
+  "stage.retryRecovered": "接続が回復しました — バックアップを再開します",
+  "stage.waitingDevice": "デバイス応答待ち · {seconds}s",
+  "stage.retryProbingElapsed": "デバイスを確認中 · {seconds}s"
 }

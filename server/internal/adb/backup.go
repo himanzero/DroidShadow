@@ -15,6 +15,15 @@ import (
 	"droidshadow/server/internal/repo"
 )
 
+// RetryState describes an active ADB transport backoff/reconnect attempt.
+type RetryState struct {
+	Attempt     int        `json:"attempt"`
+	MaxAttempts int        `json:"max_attempts"`
+	NextRetryAt *time.Time `json:"next_retry_at,omitempty"`
+	Probing     bool       `json:"probing,omitempty"`
+	Stage       string     `json:"stage,omitempty"`
+}
+
 // ProgressEvent reports live ADB scan/stream/commit milestones.
 type ProgressEvent struct {
 	Phase   string
@@ -22,6 +31,7 @@ type ProgressEvent struct {
 	Total   int
 	Path    string
 	Bytes   int64
+	Retry   *RetryState
 }
 
 // BackupOptions configures an incremental USB or Wi-Fi ADB device backup.
@@ -164,8 +174,13 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 	)
 	if opts.CaptureHomescreen {
 		emit(ProgressEvent{Phase: "homescreen"})
-		captured, hsErr := CaptureHomescreen(ctx, client, activeSerial, func(pageNum int) {
+		capturedPages := 0
+		captured, hsErr := CaptureHomescreenWithRetry(ctx, client, activeSerial, func(pageNum int) {
+			capturedPages = pageNum
 			emit(ProgressEvent{Phase: "homescreen", Current: pageNum})
+		}, func(rs RetryState) {
+			rsCopy := rs
+			emit(ProgressEvent{Phase: "homescreen", Current: capturedPages, Retry: &rsCopy})
 		})
 		if hsErr != nil {
 			if ctx.Err() != nil {
@@ -212,6 +227,10 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 		opts.Excludes,
 		maxRetries,
 		retryBaseDelay,
+		func(rs RetryState) {
+			rsCopy := rs
+			emit(ProgressEvent{Phase: "scan", Path: opts.RemoteRoot, Retry: &rsCopy})
+		},
 	)
 	if err != nil {
 		return nil, err
@@ -282,6 +301,19 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 						idleTimeout,
 						maxRetries,
 						retryBaseDelay,
+						func(rs RetryState) {
+							filesMu.Lock()
+							cur := doneCnt
+							filesMu.Unlock()
+							rsCopy := rs
+							emit(ProgressEvent{
+								Phase:   "pull",
+								Current: cur,
+								Total:   len(toTransfer),
+								Path:    rf.RelPath,
+								Retry:   &rsCopy,
+							})
+						},
 					)
 					filesMu.Lock()
 					doneCnt++
@@ -577,6 +609,7 @@ func scanRemoteFilesWithRetry(
 	excludes []string,
 	maxRetries int,
 	retryBaseDelay time.Duration,
+	onRetry func(RetryState),
 ) ([]RemoteFile, []string, error) {
 	files, warnings, err := client.ScanRemoteFiles(ctx, *activeSerial, remoteRoot, excludes)
 	if err == nil || !isWireless || !isFatalADBDisconnectErr(err) || ctx.Err() != nil {
@@ -589,6 +622,15 @@ func scanRemoteFilesWithRetry(
 			shift = 10
 		}
 		backoff := retryBaseDelay << uint(shift)
+		if onRetry != nil {
+			nextAt := time.Now().UTC().Add(backoff)
+			onRetry(RetryState{
+				Attempt:     attempt,
+				MaxAttempts: maxRetries,
+				NextRetryAt: &nextAt,
+				Stage:       "scan",
+			})
+		}
 		timer := time.NewTimer(backoff)
 		select {
 		case <-ctx.Done():
@@ -600,6 +642,14 @@ func scanRemoteFilesWithRetry(
 			return nil, nil, err
 		}
 
+		if onRetry != nil {
+			onRetry(RetryState{
+				Attempt:     attempt,
+				MaxAttempts: maxRetries,
+				Probing:     true,
+				Stage:       "scan",
+			})
+		}
 		*activeSerial = ensureWirelessTransportReady(ctx, client, *activeSerial, hwSerial)
 		files, warnings, err = client.ScanRemoteFiles(ctx, *activeSerial, remoteRoot, excludes)
 		if err == nil || !isFatalADBDisconnectErr(err) || ctx.Err() != nil {
@@ -622,6 +672,7 @@ func streamRemoteFileWithRetry(
 	idleTimeout time.Duration,
 	maxRetries int,
 	retryBaseDelay time.Duration,
+	onRetry func(RetryState),
 ) (repo.FileEntry, repo.StreamResult, error) {
 	reconnectMu.Lock()
 	serial := *activeSerial
@@ -638,6 +689,15 @@ func streamRemoteFileWithRetry(
 			shift = 10
 		}
 		backoff := retryBaseDelay << uint(shift)
+		if onRetry != nil {
+			nextAt := time.Now().UTC().Add(backoff)
+			onRetry(RetryState{
+				Attempt:     attempt,
+				MaxAttempts: maxRetries,
+				NextRetryAt: &nextAt,
+				Stage:       "pull",
+			})
+		}
 		timer := time.NewTimer(backoff)
 		select {
 		case <-poolCtx.Done():
@@ -653,6 +713,14 @@ func streamRemoteFileWithRetry(
 			return repo.FileEntry{}, repo.StreamResult{}, err
 		}
 
+		if onRetry != nil {
+			onRetry(RetryState{
+				Attempt:     attempt,
+				MaxAttempts: maxRetries,
+				Probing:     true,
+				Stage:       "pull",
+			})
+		}
 		if isWireless {
 			reconnectMu.Lock()
 			updatedSerial := ensureWirelessTransportReady(poolCtx, client, *activeSerial, hwSerial)

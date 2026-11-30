@@ -530,5 +530,12 @@
   "structured.dryRunBtn": "Zero-Disk Drill (.md)",
   "structured.dryRunModalTitle": "Personal Data Readability Drill (Zero-Disk)",
   "drill.completedAt": "Completed at {time} ({duration})",
-  "structured.dryRunModalDesc": "Decrypts all personal datasets in memory, verifies BLAKE3 hashes & Markdown extractability, and lets you preview bounded samples — zero disk writes and no phone needed."
+  "structured.dryRunModalDesc": "Decrypts all personal datasets in memory, verifies BLAKE3 hashes & Markdown extractability, and lets you preview bounded samples — zero disk writes and no phone needed.",
+  "stage.stateReconnecting": "Reconnecting ({attempt}/{max})",
+  "stage.retryAttempt": "Connection interrupted — retrying ({attempt}/{max})…",
+  "stage.retryCountdown": "Retrying in {seconds}s",
+  "stage.retryProbing": "Probing device…",
+  "stage.retryRecovered": "Connection restored — resuming backup",
+  "stage.waitingDevice": "Waiting for device · {seconds}s",
+  "stage.retryProbingElapsed": "Probing device · {seconds}s"
 }

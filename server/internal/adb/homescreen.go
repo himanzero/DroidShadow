@@ -320,6 +320,7 @@ func retryHomescreenAction[T any](
 	ctx context.Context,
 	client *Client,
 	activeSerial *string,
+	onRetry func(RetryState),
 	fn func(serial string) (T, error),
 ) (T, error) {
 	val, err := fn(*activeSerial)
@@ -331,9 +332,27 @@ func retryHomescreenAction[T any](
 		if shift > 4 {
 			shift = 4
 		}
-		if sleepErr := sleepWithContext(ctx, homescreenRetryDelay<<uint(shift)); sleepErr != nil {
+		backoff := homescreenRetryDelay << uint(shift)
+		if onRetry != nil {
+			nextAt := time.Now().UTC().Add(backoff)
+			onRetry(RetryState{
+				Attempt:     attempt,
+				MaxAttempts: homescreenMaxPageRetries,
+				NextRetryAt: &nextAt,
+				Stage:       "homescreen",
+			})
+		}
+		if sleepErr := sleepWithContext(ctx, backoff); sleepErr != nil {
 			var zero T
 			return zero, sleepErr
+		}
+		if onRetry != nil {
+			onRetry(RetryState{
+				Attempt:     attempt,
+				MaxAttempts: homescreenMaxPageRetries,
+				Probing:     true,
+				Stage:       "homescreen",
+			})
 		}
 		if IsWirelessSerial(*activeSerial) {
 			*activeSerial = ensureWirelessTransportReady(ctx, client, *activeSerial, "")
@@ -356,12 +375,24 @@ func CaptureHomescreen(
 	serial string,
 	onPage func(pageNum int),
 ) ([]HomescreenCapture, error) {
+	return CaptureHomescreenWithRetry(ctx, client, serial, onPage, nil)
+}
+
+// CaptureHomescreenWithRetry behaves like CaptureHomescreen while also reporting
+// backoff/reconnect attempts through onRetry.
+func CaptureHomescreenWithRetry(
+	ctx context.Context,
+	client *Client,
+	serial string,
+	onPage func(pageNum int),
+	onRetry func(RetryState),
+) ([]HomescreenCapture, error) {
 	if client == nil {
 		return nil, errors.New("adb: nil client")
 	}
 	activeSerial := serial
 
-	unlocked, err := retryHomescreenAction(ctx, client, &activeSerial, func(s string) (bool, error) {
+	unlocked, err := retryHomescreenAction(ctx, client, &activeSerial, onRetry, func(s string) (bool, error) {
 		return client.IsScreenUnlocked(ctx, s)
 	})
 	if err != nil {
@@ -372,7 +403,7 @@ func CaptureHomescreen(
 	}
 
 	type screenDims struct{ w, h int }
-	dims, err := retryHomescreenAction(ctx, client, &activeSerial, func(s string) (screenDims, error) {
+	dims, err := retryHomescreenAction(ctx, client, &activeSerial, onRetry, func(s string) (screenDims, error) {
 		w, h, e := client.GetScreenSize(ctx, s)
 		return screenDims{w: w, h: h}, e
 	})
@@ -392,7 +423,7 @@ func CaptureHomescreen(
 	yMid := height / 2
 
 	// 1. Go to the default home screen and capture it.
-	if _, err := retryHomescreenAction(ctx, client, &activeSerial, func(s string) (struct{}, error) {
+	if _, err := retryHomescreenAction(ctx, client, &activeSerial, onRetry, func(s string) (struct{}, error) {
 		return struct{}{}, client.sendKeyEvent(ctx, s, "KEYCODE_HOME")
 	}); err != nil {
 		return nil, err
@@ -401,7 +432,7 @@ func CaptureHomescreen(
 		return nil, err
 	}
 
-	homePNG, err := retryHomescreenAction(ctx, client, &activeSerial, func(s string) ([]byte, error) {
+	homePNG, err := retryHomescreenAction(ctx, client, &activeSerial, onRetry, func(s string) ([]byte, error) {
 		return client.CaptureScreenshot(ctx, s)
 	})
 	if err != nil {
@@ -423,7 +454,7 @@ func CaptureHomescreen(
 	seen := map[string]bool{homeHash: true}
 
 	// 2. Probe for a minus-one screen by swiping from left to right.
-	if _, err := retryHomescreenAction(ctx, client, &activeSerial, func(s string) (struct{}, error) {
+	if _, err := retryHomescreenAction(ctx, client, &activeSerial, onRetry, func(s string) (struct{}, error) {
 		return struct{}{}, client.sendSwipe(ctx, s, xLeft, yMid, xRight, yMid, 280)
 	}); err != nil {
 		if ctx.Err() != nil {
@@ -435,7 +466,7 @@ func CaptureHomescreen(
 		return nil, err
 	}
 
-	leftPNG, err := retryHomescreenAction(ctx, client, &activeSerial, func(s string) ([]byte, error) {
+	leftPNG, err := retryHomescreenAction(ctx, client, &activeSerial, onRetry, func(s string) ([]byte, error) {
 		return client.CaptureScreenshot(ctx, s)
 	})
 	if err != nil {
@@ -461,7 +492,7 @@ func CaptureHomescreen(
 			onPage(len(pages))
 		}
 		// Return reliably to the default home screen before scanning rightward pages.
-		if _, err := retryHomescreenAction(ctx, client, &activeSerial, func(s string) (struct{}, error) {
+		if _, err := retryHomescreenAction(ctx, client, &activeSerial, onRetry, func(s string) (struct{}, error) {
 			return struct{}{}, client.sendKeyEvent(ctx, s, "KEYCODE_HOME")
 		}); err != nil {
 			if ctx.Err() != nil {
@@ -486,7 +517,7 @@ func CaptureHomescreen(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if _, err := retryHomescreenAction(ctx, client, &activeSerial, func(s string) (struct{}, error) {
+		if _, err := retryHomescreenAction(ctx, client, &activeSerial, onRetry, func(s string) (struct{}, error) {
 			return struct{}{}, client.sendSwipe(ctx, s, xRight, yMid, xLeft, yMid, 280)
 		}); err != nil {
 			if ctx.Err() != nil {
@@ -498,7 +529,7 @@ func CaptureHomescreen(
 			return nil, err
 		}
 
-		nextPNG, err := retryHomescreenAction(ctx, client, &activeSerial, func(s string) ([]byte, error) {
+		nextPNG, err := retryHomescreenAction(ctx, client, &activeSerial, onRetry, func(s string) ([]byte, error) {
 			return client.CaptureScreenshot(ctx, s)
 		})
 		if err != nil {

@@ -530,5 +530,12 @@
   "structured.dryRunBtn": "零落盘演练 (.md 抽检)",
   "structured.dryRunModalTitle": "个人数据零落盘演练（内存态 .md）",
   "drill.completedAt": "完成于 {time}（耗时 {duration}）",
-  "structured.dryRunModalDesc": "在内存中解密全部个人数据集，校验 BLAKE3 哈希与 Markdown 提取完整性，并支持随机抽检预览——零落盘写入，无需连接手机。"
+  "structured.dryRunModalDesc": "在内存中解密全部个人数据集，校验 BLAKE3 哈希与 Markdown 提取完整性，并支持随机抽检预览——零落盘写入，无需连接手机。",
+  "stage.stateReconnecting": "重连中 ({attempt}/{max})",
+  "stage.retryAttempt": "连接波动，正在第 {attempt}/{max} 次重试…",
+  "stage.retryCountdown": "{seconds}s 后重试",
+  "stage.retryProbing": "正在探测设备…",
+  "stage.retryRecovered": "已恢复连接，继续备份",
+  "stage.waitingDevice": "等待设备响应 · {seconds}s",
+  "stage.retryProbingElapsed": "正在探测设备 · {seconds}s"
 }

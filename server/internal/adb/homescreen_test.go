@@ -425,6 +425,7 @@ func TestScanRemoteFilesWithRetryWireless(t *testing.T) {
 	client := NewClientWithRunner(runner)
 	serial := "adb-c8dd2c1c-sGLHjH._adb-tls-connect._tcp"
 
+	var retryEvents []RetryState
 	files, _, err := scanRemoteFilesWithRetry(
 		context.Background(),
 		client,
@@ -435,9 +436,15 @@ func TestScanRemoteFilesWithRetryWireless(t *testing.T) {
 		nil,
 		2,
 		time.Millisecond,
+		func(rs RetryState) {
+			retryEvents = append(retryEvents, rs)
+		},
 	)
 	if err != nil {
 		t.Fatalf("expected wireless scan retry to succeed, got %v", err)
+	}
+	if len(retryEvents) != 2 || retryEvents[0].Attempt != 1 || retryEvents[0].MaxAttempts != 2 || retryEvents[0].NextRetryAt == nil || !retryEvents[1].Probing {
+		t.Fatalf("expected backoff + probing retry telemetry, got %+v", retryEvents)
 	}
 	if runner.scanAttempts != 2 {
 		t.Fatalf("expected 2 scan attempts, got %d", runner.scanAttempts)

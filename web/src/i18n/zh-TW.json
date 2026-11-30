@@ -530,5 +530,12 @@
   "structured.dryRunBtn": "零寫入演練 (.md 抽檢)",
   "structured.dryRunModalTitle": "個人資料零寫入演練（記憶體 .md）",
   "drill.completedAt": "完成於 {time}（耗時 {duration}）",
-  "structured.dryRunModalDesc": "於記憶體解密全部個人資料集，校驗 BLAKE3 雜湊與 Markdown 提取完整性，並支援隨機抽檢預覽——零磁碟寫入，無需連接手機。"
+  "structured.dryRunModalDesc": "於記憶體解密全部個人資料集，校驗 BLAKE3 雜湊與 Markdown 提取完整性，並支援隨機抽檢預覽——零磁碟寫入，無需連接手機。",
+  "stage.stateReconnecting": "重連中 ({attempt}/{max})",
+  "stage.retryAttempt": "連線波動，正在進行第 {attempt}/{max} 次重試…",
+  "stage.retryCountdown": "{seconds}s 後重試",
+  "stage.retryProbing": "正在探測裝置…",
+  "stage.retryRecovered": "已恢復連線，繼續備份",
+  "stage.waitingDevice": "等待裝置回應 · {seconds}s",
+  "stage.retryProbingElapsed": "正在探測裝置 · {seconds}s"
 }

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { type TranslationKey, useI18n } from '../i18n';
 import type {
   ADBBackupState,
@@ -145,6 +145,10 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   const [installingApk, setInstallingApk] = useState(false);
   const [pairedInfo, setPairedInfo] = useState<PairedDevicesResponse | null>(null);
   const [dismissedSyncKey, setDismissedSyncKey] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [lastProgressAt, setLastProgressAt] = useState<number>(() => Date.now());
+  const [reconnectedNotice, setReconnectedNotice] = useState(false);
+  const wasRetryingRef = useRef(false);
   const [apkBanner, setApkBanner] = useState<{
     ok: boolean;
     key: TranslationKey;
@@ -169,6 +173,50 @@ export const VaultStage: React.FC<VaultStageProps> = ({
       void loadPairedDevices();
     }
   }, [guideOpen, loadPairedDevices]);
+
+  const backupRunning = adbBackup.state === 'running';
+  useEffect(() => {
+    if (!backupRunning) {
+      wasRetryingRef.current = false;
+      setReconnectedNotice(false);
+      return;
+    }
+    setNowMs(Date.now());
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [backupRunning]);
+
+  useEffect(() => {
+    setLastProgressAt(Date.now());
+  }, [
+    backupRunning,
+    adbBackup.phase,
+    adbBackup.current,
+    adbBackup.total,
+    adbBackup.path,
+    adbBackup.retry?.attempt,
+    adbBackup.retry?.probing,
+    adbBackup.retry?.next_retry_at,
+  ]);
+
+  useEffect(() => {
+    const retryingNow = backupRunning && Boolean(adbBackup.retry);
+    if (retryingNow) {
+      wasRetryingRef.current = true;
+      setReconnectedNotice(false);
+      return;
+    }
+    if (backupRunning && wasRetryingRef.current) {
+      wasRetryingRef.current = false;
+      setReconnectedNotice(true);
+      const timer = window.setTimeout(() => {
+        setReconnectedNotice(false);
+      }, 2200);
+      return () => window.clearTimeout(timer);
+    }
+  }, [backupRunning, adbBackup.retry]);
 
   const handleExcludesChange = useCallback(
     (next: string[]) => {
@@ -366,8 +414,16 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   let subtitle = t('stage.subtitleEmpty');
 
   if (isRunning) {
-    dotTone = 'active';
-    statusBadge = t('stage.stateSyncing');
+    if (adbBackup.retry) {
+      dotTone = 'warning';
+      statusBadge = t('stage.stateReconnecting', {
+        attempt: adbBackup.retry.attempt,
+        max: adbBackup.retry.max_attempts,
+      });
+    } else {
+      dotTone = 'active';
+      statusBadge = t('stage.stateSyncing');
+    }
     headline = t('stage.headlineSyncing');
     const syncingIsWifi = adbBackup.serial ? isWifiSerial(adbBackup.serial) : readyIsWifi;
     subtitle = t(syncingIsWifi ? 'stage.subtitleSyncingWifi' : 'stage.subtitleSyncing', {
@@ -475,6 +531,19 @@ export const VaultStage: React.FC<VaultStageProps> = ({
     isRunning && adbBackup.total > 0
       ? Math.min(100, Math.round((adbBackup.current / adbBackup.total) * 100))
       : 0;
+  const activeRetry = isRunning ? adbBackup.retry : undefined;
+  const retryRemainingSec =
+    activeRetry?.next_retry_at
+      ? Math.max(0, Math.ceil((Date.parse(activeRetry.next_retry_at) - nowMs) / 1000))
+      : 0;
+  const probingElapsedSec =
+    activeRetry && (activeRetry.probing || retryRemainingSec <= 0)
+      ? Math.max(0, Math.floor((nowMs - lastProgressAt) / 1000))
+      : 0;
+  const stalledWaitSec =
+    isRunning && !activeRetry && adbBackup.phase !== 'canceling'
+      ? Math.max(0, Math.floor((nowMs - lastProgressAt) / 1000))
+      : 0;
 
   const wirelessSyncing = wirelessSync?.state === 'syncing';
   const wirelessSyncKey = `${wirelessSync?.session_id || ''}:${wirelessSync?.updated_at || ''}`;
@@ -567,6 +636,11 @@ export const VaultStage: React.FC<VaultStageProps> = ({
                 {phaseText}
               </span>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+                {!activeRetry && stalledWaitSec >= 3 && (
+                  <span className="font-mono-num" style={{ fontSize: 11.5, color: 'var(--fg-muted)' }}>
+                    {t('stage.waitingDevice', { seconds: stalledWaitSec })}
+                  </span>
+                )}
                 {adbBackup.total > 0 && (
                   <span className="font-mono-num">{pct}%</span>
                 )}
@@ -584,11 +658,42 @@ export const VaultStage: React.FC<VaultStageProps> = ({
             </div>
             <div className="usb-progress-track">
               {adbBackup.total > 0 ? (
-                <div className="usb-progress-fill" style={{ width: `${pct}%` }} />
+                <div
+                  className={`usb-progress-fill${activeRetry ? ' usb-progress-fill--retrying' : ''}`}
+                  style={{ width: `${pct}%` }}
+                />
               ) : (
-                <div className="usb-progress-indeterminate" />
+                <div
+                  className={`usb-progress-indeterminate${activeRetry ? ' usb-progress-indeterminate--retrying' : ''}`}
+                />
               )}
             </div>
+            {activeRetry && (
+              <div className="vault-retry-banner" role="status" aria-live="polite">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                  <LiquidDot tone="warning" pulse />
+                  <span>
+                    {t('stage.retryAttempt', {
+                      attempt: activeRetry.attempt,
+                      max: activeRetry.max_attempts,
+                    })}
+                  </span>
+                </span>
+                <span className="font-mono-num" style={{ flexShrink: 0 }}>
+                  {activeRetry.probing || retryRemainingSec <= 0
+                    ? probingElapsedSec > 0
+                      ? t('stage.retryProbingElapsed', { seconds: probingElapsedSec })
+                      : t('stage.retryProbing')
+                    : t('stage.retryCountdown', { seconds: retryRemainingSec })}
+                </span>
+              </div>
+            )}
+            {!activeRetry && reconnectedNotice && (
+              <div className="vault-reconnected-toast" role="status" aria-live="polite">
+                <LiquidDot tone="protected" />
+                <span>{t('stage.retryRecovered')}</span>
+              </div>
+            )}
           </div>
         )}
 

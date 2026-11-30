@@ -530,5 +530,12 @@
   "structured.dryRunBtn": "Simulation zéro disque (.md)",
   "structured.dryRunModalTitle": "Simulation de lisibilité des données perso",
   "drill.completedAt": "Terminé à {time} ({duration})",
-  "structured.dryRunModalDesc": "Déchiffre toutes les données personnelles en mémoire, vérifie les empreintes BLAKE3 et l’extraction Markdown, avec aperçu d’échantillons — zéro écriture disque, sans téléphone."
+  "structured.dryRunModalDesc": "Déchiffre toutes les données personnelles en mémoire, vérifie les empreintes BLAKE3 et l’extraction Markdown, avec aperçu d’échantillons — zéro écriture disque, sans téléphone.",
+  "stage.stateReconnecting": "Reconnexion ({attempt}/{max})",
+  "stage.retryAttempt": "Connexion interrompue — nouvelle tentative ({attempt}/{max})…",
+  "stage.retryCountdown": "Nouvelle tentative dans {seconds}s",
+  "stage.retryProbing": "Détection de l’appareil…",
+  "stage.retryRecovered": "Connexion rétablie — reprise de la sauvegarde",
+  "stage.waitingDevice": "En attente de l’appareil · {seconds}s",
+  "stage.retryProbingElapsed": "Détection de l’appareil · {seconds}s"
 }

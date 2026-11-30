@@ -530,5 +530,12 @@
   "structured.dryRunBtn": "Simulacro cero disco (.md)",
   "structured.dryRunModalTitle": "Simulacro de datos personales (en memoria)",
   "drill.completedAt": "Completado a las {time} ({duration})",
-  "structured.dryRunModalDesc": "Descifra todos los conjuntos de datos personales en memoria, verifica los hashes BLAKE3 y la extracción Markdown con vista previa — cero escrituras en disco y sin teléfono."
+  "structured.dryRunModalDesc": "Descifra todos los conjuntos de datos personales en memoria, verifica los hashes BLAKE3 y la extracción Markdown con vista previa — cero escrituras en disco y sin teléfono.",
+  "stage.stateReconnecting": "Reconectando ({attempt}/{max})",
+  "stage.retryAttempt": "Conexión interrumpida — reintentando ({attempt}/{max})…",
+  "stage.retryCountdown": "Reintentando en {seconds}s",
+  "stage.retryProbing": "Comprobando dispositivo…",
+  "stage.retryRecovered": "Conexión restablecida — reanudando respaldo",
+  "stage.waitingDevice": "Esperando al dispositivo · {seconds}s",
+  "stage.retryProbingElapsed": "Comprobando dispositivo · {seconds}s"
 }
