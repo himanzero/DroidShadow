@@ -1055,6 +1055,17 @@ type commitReq struct {
 	Tags []string `json:"tags"`
 }
 
+// snapshotSummary returns a shallow copy of snap with the potentially multi-megabyte
+// Files slice omitted, keeping all metadata, stats, structured refs, and homescreen pages.
+func snapshotSummary(snap *repo.Snapshot) *repo.Snapshot {
+	if snap == nil {
+		return nil
+	}
+	cp := *snap
+	cp.Files = nil
+	return &cp
+}
+
 func (s *Server) handleSessionCommit(w http.ResponseWriter, r *http.Request) {
 	active := s.requireRepo(w)
 	if active == nil {
@@ -1083,9 +1094,10 @@ func (s *Server) handleSessionCommit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.emitWirelessCommit(sess, snap)
-	s.publishEvent("snapshot_committed", snap)
-	writeJSON(w, http.StatusOK, snap)
+	summary := snapshotSummary(snap)
+	s.emitWirelessCommit(sess, summary)
+	s.publishEvent("snapshot_committed", summary)
+	writeJSON(w, http.StatusOK, summary)
 }
 
 func (s *Server) handleSnapshotsList(w http.ResponseWriter, r *http.Request) {
@@ -1099,8 +1111,16 @@ func (s *Server) handleSnapshotsList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	includeFiles := r.URL.Query().Get("include_files") == "1" || strings.EqualFold(r.URL.Query().Get("include_files"), "true")
+	out := snaps
+	if !includeFiles {
+		out = make([]*repo.Snapshot, len(snaps))
+		for i, snap := range snaps {
+			out[i] = snapshotSummary(snap)
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"snapshots": snaps,
+		"snapshots": out,
 	})
 }
 

@@ -94,7 +94,7 @@
 | `POST /api/v1/vault/{init,unlock,lock}` | Initialize, unlock, or lock the encrypted vault | Implemented |
 | `DELETE /api/v1/vault/recent` | Remove a path from the `recent_repos` list without deleting disk files | Implemented |
 | `POST /api/v1/vault/gc` | Prune snapshots (`keep_last`) and compact unreferenced pack chunks (`dry_run` optional) | Implemented |
-| `GET /api/v1/snapshots` & `/{id}` | List snapshots or fetch snapshot manifest | Implemented |
+| `GET /api/v1/snapshots` & `/{id}` | List lightweight snapshot summaries (omitting `files` unless `?include_files=1`) or fetch full snapshot manifest by ID (supports `latest`) | Implemented |
 | `DELETE /api/v1/snapshots/{id}` | Delete a snapshot manifest by ID | Implemented |
 | `GET /api/v1/snapshots/{id}/file` | Decrypt & stream file (`?inline=1` or `?download=1`) | Implemented |
 | `POST /api/v1/snapshots/{id}/zip` | Decrypt & stream full snapshot or selected paths/folders as an `application/zip` archive | Implemented |

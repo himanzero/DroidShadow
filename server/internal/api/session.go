@@ -162,37 +162,49 @@ func (s *Session) Commit(r *repo.Repo, tags []string) (*repo.Snapshot, error) {
 	// Contacts/SMS/Call Logs/Calendar) without file entries, attach them to the latest
 	// existing snapshot instead of creating a separate 0-file snapshot in the timeline.
 	if len(s.Files) == 0 && len(s.Structured) > 0 {
-		if snaps, listErr := r.ListSnapshots(); listErr == nil && len(snaps) > 0 {
-			var target *repo.Snapshot
-			for _, candidate := range snaps {
+		if ids, listErr := r.ListSnapshotIDs(); listErr == nil && len(ids) > 0 {
+			var (
+				target *repo.Snapshot
+				newest *repo.Snapshot
+			)
+			for _, id := range ids {
+				candidate, getErr := r.GetSnapshot(id)
+				if getErr != nil {
+					continue
+				}
+				if newest == nil {
+					newest = candidate
+				}
 				if candidate.Source == "adb" {
 					target = candidate
 					break
 				}
 			}
 			if target == nil {
-				target = snaps[0]
+				target = newest
 			}
-			if target.Structured == nil {
-				target.Structured = make(map[string]repo.BlobRef, len(s.Structured))
-			}
-			for k, ref := range s.Structured {
-				if k == "device_info" {
-					if _, hasADBDeviceInfo := target.Structured["device_info"]; hasADBDeviceInfo && target.Source == "adb" {
-						continue
+			if target != nil {
+				if target.Structured == nil {
+					target.Structured = make(map[string]repo.BlobRef, len(s.Structured))
+				}
+				for k, ref := range s.Structured {
+					if k == "device_info" {
+						if _, hasADBDeviceInfo := target.Structured["device_info"]; hasADBDeviceInfo && target.Source == "adb" {
+							continue
+						}
 					}
+					if prev, exists := target.Structured[k]; exists {
+						target.Stats.TotalBytes -= prev.Size
+					}
+					target.Structured[k] = ref
+					target.Stats.TotalBytes += ref.Size
 				}
-				if prev, exists := target.Structured[k]; exists {
-					target.Stats.TotalBytes -= prev.Size
+				if err := r.WriteSnapshot(target); err != nil {
+					return nil, err
 				}
-				target.Structured[k] = ref
-				target.Stats.TotalBytes += ref.Size
+				s.Committed = true
+				return target, nil
 			}
-			if err := r.WriteSnapshot(target); err != nil {
-				return nil, err
-			}
-			s.Committed = true
-			return target, nil
 		}
 	}
 

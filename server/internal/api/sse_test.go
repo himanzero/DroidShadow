@@ -531,8 +531,15 @@ func TestHandleADBBackupUsesCompanionExcludesWhenOmitted(t *testing.T) {
 	if job.State != "succeeded" || job.Snapshot == nil {
 		t.Fatalf("expected backup to succeed, got %+v", job)
 	}
-	if len(job.Snapshot.Files) != 1 || job.Snapshot.Files[0].Path != "DCIM/keep.jpg" {
-		t.Fatalf("expected Download/skip_me/a.bin to be excluded by companion excludes.json, got %+v", job.Snapshot.Files)
+	if len(job.Snapshot.Files) != 0 {
+		t.Fatalf("expected ADBBackupState.Snapshot summary to omit Files, got %d", len(job.Snapshot.Files))
+	}
+	persisted, err := r.GetSnapshot(job.Snapshot.ID)
+	if err != nil {
+		t.Fatalf("GetSnapshot failed: %v", err)
+	}
+	if len(persisted.Files) != 1 || persisted.Files[0].Path != "DCIM/keep.jpg" {
+		t.Fatalf("expected Download/skip_me/a.bin to be excluded by companion excludes.json, got %+v", persisted.Files)
 	}
 }
 
@@ -575,8 +582,12 @@ func TestServerExcludesSyncServerNewerThanDevice(t *testing.T) {
 	if job.State != "succeeded" || job.Snapshot == nil {
 		t.Fatalf("expected backup to succeed, got %+v", job)
 	}
-	if len(job.Snapshot.Files) != 1 || job.Snapshot.Files[0].Path != "Download/skip_me/a.bin" {
-		t.Fatalf("expected newer server excludes.json to exclude DCIM/keep.jpg, got %+v", job.Snapshot.Files)
+	persisted, err := r.GetSnapshot(job.Snapshot.ID)
+	if err != nil {
+		t.Fatalf("GetSnapshot failed: %v", err)
+	}
+	if len(persisted.Files) != 1 || persisted.Files[0].Path != "Download/skip_me/a.bin" {
+		t.Fatalf("expected newer server excludes.json to exclude DCIM/keep.jpg, got %+v", persisted.Files)
 	}
 }
 
@@ -819,8 +830,12 @@ func TestHandleADBBackupRetainsServerExcludesOnDeviceReadFailure(t *testing.T) {
 	if job.State != "succeeded" || job.Snapshot == nil {
 		t.Fatalf("expected backup to succeed, got %+v", job)
 	}
-	if len(job.Snapshot.Files) != 1 || job.Snapshot.Files[0].Path != "DCIM/keep.jpg" {
-		t.Fatalf("expected server excludes.json to exclude Download/custom_skip/a.bin even when device excludes read fails, got %+v", job.Snapshot.Files)
+	persisted, err := r.GetSnapshot(job.Snapshot.ID)
+	if err != nil {
+		t.Fatalf("GetSnapshot failed: %v", err)
+	}
+	if len(persisted.Files) != 1 || persisted.Files[0].Path != "DCIM/keep.jpg" {
+		t.Fatalf("expected server excludes.json to exclude Download/custom_skip/a.bin even when device excludes read fails, got %+v", persisted.Files)
 	}
 }
 

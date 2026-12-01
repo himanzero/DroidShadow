@@ -540,6 +540,27 @@ func (r *Repo) GetSnapshot(id string) (*Snapshot, error) {
 	return &snap, nil
 }
 
+// ListSnapshotIDs returns snapshot IDs sorted descending by ID (newest-first for
+// UTC timestamp-prefixed IDs) without decrypting or parsing snapshot payloads.
+func (r *Repo) ListSnapshotIDs() ([]string, error) {
+	dir := filepath.Join(r.root, "snapshots")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("repo: list snapshots: %w", err)
+	}
+	ids := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".snap") {
+			continue
+		}
+		ids = append(ids, strings.TrimSuffix(entry.Name(), ".snap"))
+	}
+	sort.Slice(ids, func(i, j int) bool {
+		return ids[i] > ids[j]
+	})
+	return ids, nil
+}
+
 // ListSnapshots returns all snapshots sorted newest-first by CreatedAt.
 func (r *Repo) ListSnapshots() ([]*Snapshot, error) {
 	dir := filepath.Join(r.root, "snapshots")

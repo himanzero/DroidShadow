@@ -175,11 +175,14 @@ func TestProtocolEndToEndAndAuth(t *testing.T) {
 	if len(listResp.Snapshots) != 2 {
 		t.Fatalf("expected 2 snapshots, got %d", len(listResp.Snapshots))
 	}
+	if len(snap1.Files) != 0 || len(listResp.Snapshots[0].Files) != 0 {
+		t.Fatalf("expected commit and snapshot list summaries to omit Files, got commit=%d list=%d", len(snap1.Files), len(listResp.Snapshots[0].Files))
+	}
 
 	var fetchedSnap1 repo.Snapshot
 	doJSONReq(t, client, http.MethodGet, ts.URL+"/api/v1/snapshots/"+snap1.ID, token, nil, http.StatusOK, &fetchedSnap1)
-	if fetchedSnap1.ID != snap1.ID {
-		t.Fatalf("snapshot ID mismatch: %s vs %s", fetchedSnap1.ID, snap1.ID)
+	if fetchedSnap1.ID != snap1.ID || len(fetchedSnap1.Files) != 2 {
+		t.Fatalf("expected full snapshot detail with 2 files for %s, got id=%s files=%d", snap1.ID, fetchedSnap1.ID, len(fetchedSnap1.Files))
 	}
 
 	gotFileA := doGetRaw(t, client, ts.URL+"/api/v1/snapshots/"+snap1.ID+"/file?path=DCIM/photo_a.bin", token, http.StatusOK)

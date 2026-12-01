@@ -34,6 +34,7 @@ import {
   fetchDrillStatus,
   fetchHealth,
   fetchRestoreStatus,
+  fetchSnapshot,
   fetchSnapshots,
   fetchVaultStatus,
   lockVault,
@@ -92,6 +93,7 @@ export const App: React.FC = () => {
   const [vaultStatus, setVaultStatus] = useState<VaultStatus | null>(null);
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [selectedSnapshotId, setSelectedSnapshotId] = useState<string | null>(null);
+  const [snapshotDetail, setSnapshotDetail] = useState<Snapshot | null>(null);
   const [adbDevices, setAdbDevices] = useState<ADBDevicesResponse | null>(null);
   const [adbBackup, setAdbBackup] = useState<ADBBackupState>(INITIAL_ADB_STATE);
   const [restoreState, setRestoreState] = useState<RestoreJobState>(INITIAL_RESTORE_STATE);
@@ -148,6 +150,7 @@ export const App: React.FC = () => {
       ]);
 
       setSnapshots(snaps);
+      setSnapshotDetail(null);
       setAdbDevices(devs);
       setAdbBackup(job);
       setRestoreState(restoreJob);
@@ -322,6 +325,7 @@ export const App: React.FC = () => {
       setVaultStatus(next);
       setSnapshots([]);
       setSelectedSnapshotId(null);
+      setSnapshotDetail(null);
       setAdbDevices(null);
       setAdbBackup(INITIAL_ADB_STATE);
       setRestoreState(INITIAL_RESTORE_STATE);
@@ -402,6 +406,43 @@ export const App: React.FC = () => {
   );
 
   const isUnlocked = vaultStatus?.state === 'unlocked';
+
+  // Lazily load the selected snapshot's full file list only when the Files tab is active,
+  // since GET /api/v1/snapshots returns lightweight metadata summaries without `files`.
+  const activeSnapshotId = selectedSnapshot?.id ?? null;
+  useEffect(() => {
+    if (!isUnlocked || !activeSnapshotId || activeTab !== 'files') {
+      return;
+    }
+    if (snapshotDetail?.id === activeSnapshotId && Array.isArray(snapshotDetail.files)) {
+      return;
+    }
+    let cancelled = false;
+    fetchSnapshot(activeSnapshotId)
+      .then((full) => {
+        if (!cancelled) {
+          setSnapshotDetail(full);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled && err instanceof UnauthorizedError) {
+          setAuthNeeded(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isUnlocked, activeSnapshotId, activeTab, snapshotDetail]);
+
+  const selectedSnapshotForFiles = useMemo(() => {
+    if (!selectedSnapshot) {
+      return null;
+    }
+    if (snapshotDetail && snapshotDetail.id === selectedSnapshot.id) {
+      return snapshotDetail;
+    }
+    return selectedSnapshot;
+  }, [selectedSnapshot, snapshotDetail]);
 
   return (
     <>
@@ -638,7 +679,7 @@ export const App: React.FC = () => {
               >
                 {activeTab === 'files' && (
                   <FileExplorer
-                    snapshot={selectedSnapshot}
+                    snapshot={selectedSnapshotForFiles}
                     adbDevices={adbDevices}
                     restoreState={restoreState}
                     drillState={drillState}

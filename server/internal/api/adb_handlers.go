@@ -519,7 +519,7 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 		if runErr != nil {
 			s.adbState.State = "failed"
 			if res != nil && res.Snapshot != nil {
-				s.adbState.Snapshot = res.Snapshot
+				s.adbState.Snapshot = snapshotSummary(res.Snapshot)
 			}
 			if errors.Is(runErr, context.Canceled) {
 				s.adbState.Error = "backup canceled"
@@ -529,7 +529,7 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 		} else {
 			s.adbState.State = "succeeded"
 			s.adbState.Phase = "done"
-			s.adbState.Snapshot = res.Snapshot
+			s.adbState.Snapshot = snapshotSummary(res.Snapshot)
 			s.adbState.Warnings = append([]string(nil), res.Warnings...)
 			s.adbState.SkippedFiles = res.SkippedFiles
 			if len(res.Warnings) > 0 {
@@ -549,7 +549,7 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 
 		s.publishEvent("adb_backup", finalCopy)
 		if res != nil && res.Snapshot != nil {
-			s.publishEvent("snapshot_committed", res.Snapshot)
+			s.publishEvent("snapshot_committed", snapshotSummary(res.Snapshot))
 		}
 	}()
 

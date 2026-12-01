@@ -396,7 +396,7 @@ func (s *Server) expireStaleSyncAndSessions(now time.Time, wirelessTimeout, unco
 				if activeRepo := s.activeRepo(); activeRepo != nil {
 					if partialSnap, snapErr := sess.CommitIncomplete(activeRepo, "connection interrupted or timed out"); snapErr == nil && partialSnap != nil {
 						interruptedPayload.SnapshotID = partialSnap.ID
-						s.publishEvent("snapshot_committed", partialSnap)
+						s.publishEvent("snapshot_committed", snapshotSummary(partialSnap))
 					}
 				}
 			}
