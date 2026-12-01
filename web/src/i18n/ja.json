@@ -537,5 +537,8 @@
   "stage.retryProbing": "デバイスを確認中…",
   "stage.retryRecovered": "接続が回復しました — バックアップを再開します",
   "stage.waitingDevice": "デバイス応答待ち · {seconds}s",
-  "stage.retryProbingElapsed": "デバイスを確認中 · {seconds}s"
+  "stage.retryProbingElapsed": "デバイスを確認中 · {seconds}s",
+  "adbEnv.restartBtn": "ADB サーバーを再起動",
+  "adbEnv.restartingBtn": "ADB を再起動中…",
+  "adbEnv.restartSucceeded": "ADB サーバーを再起動し、デバイス一覧を更新しました。"
 }

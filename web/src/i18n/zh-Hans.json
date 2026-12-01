@@ -537,5 +537,8 @@
   "stage.retryProbing": "正在探测设备…",
   "stage.retryRecovered": "已恢复连接，继续备份",
   "stage.waitingDevice": "等待设备响应 · {seconds}s",
-  "stage.retryProbingElapsed": "正在探测设备 · {seconds}s"
+  "stage.retryProbingElapsed": "正在探测设备 · {seconds}s",
+  "adbEnv.restartBtn": "重启 ADB 服务",
+  "adbEnv.restartingBtn": "正在重启 ADB…",
+  "adbEnv.restartSucceeded": "ADB 服务已重启，设备列表已刷新。"
 }

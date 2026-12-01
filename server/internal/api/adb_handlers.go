@@ -976,6 +976,37 @@ func (s *Server) handleADBDisconnect(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleADBRestartServer(w http.ResponseWriter, r *http.Request) {
+	if s.isADBBackupRunning() {
+		writeCodeError(w, http.StatusConflict, "cannot restart ADB server while an ADB backup is running", "backup_running")
+		return
+	}
+	if s.isRestoreRunning() {
+		writeCodeError(w, http.StatusConflict, "cannot restart ADB server while a restore job is running", "restore_running")
+		return
+	}
+
+	client, err := s.resolveADBClient()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	if err := client.RestartServer(ctx); err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+
+	s.pruneStaleWifiState(nil)
+	devicesPayload := s.currentADBDevicesPayload(ctx)
+	s.publishEvent("adb_devices", devicesPayload)
+	devicesPayload["ok"] = true
+	writeJSON(w, http.StatusOK, devicesPayload)
+}
+
 type adbInstallCompanionReq struct {
 	Serial      string `json:"serial"`
 	APKPath     string `json:"apk_path"`

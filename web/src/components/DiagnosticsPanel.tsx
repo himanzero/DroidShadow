@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { useI18n } from '../i18n';
 import {
+  restartADBServer,
   runVaultGC,
+  UnauthorizedError,
   type ADBDevicesResponse,
   type DrillJobState,
   type GCReport,
@@ -49,6 +51,28 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
   const [verifyScope, setVerifyScope] = useState<'vault' | 'snapshot'>('vault');
   const [startingVerify, setStartingVerify] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [restartingADB, setRestartingADB] = useState(false);
+  const [adbRestartNotice, setAdbRestartNotice] = useState<string | null>(null);
+  const [adbRestartError, setAdbRestartError] = useState<string | null>(null);
+
+  const handleRestartADB = async () => {
+    setRestartingADB(true);
+    setAdbRestartNotice(null);
+    setAdbRestartError(null);
+    try {
+      await restartADBServer();
+      setAdbRestartNotice(t('adbEnv.restartSucceeded'));
+      onRefreshADB?.();
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        onUnauthorized?.();
+      } else {
+        setAdbRestartError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setRestartingADB(false);
+    }
+  };
 
   const isDrillRunning = drillState.state === 'running';
 
@@ -143,18 +167,45 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
           }}
         >
           <div className="kicker" style={{ marginBottom: 0 }}>{t('diag.adbTitle')}</div>
-          {onRefreshADB && (
-            <button
-              type="button"
-              className="editorial-btn"
-              style={{ padding: '4px 10px', fontSize: 12 }}
-              onClick={onRefreshADB}
-            >
-              <RefreshIcon size={13} />
-              <span>{t('adbEnv.redetectBtn')}</span>
-            </button>
-          )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            {adbDevices?.available && (
+              <button
+                type="button"
+                className="editorial-btn"
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                disabled={restartingADB || backupRunning}
+                onClick={() => void handleRestartADB()}
+              >
+                <RefreshIcon size={13} />
+                <span>
+                  {restartingADB ? t('adbEnv.restartingBtn') : t('adbEnv.restartBtn')}
+                </span>
+              </button>
+            )}
+            {onRefreshADB && (
+              <button
+                type="button"
+                className="editorial-btn"
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                disabled={restartingADB}
+                onClick={onRefreshADB}
+              >
+                <RefreshIcon size={13} />
+                <span>{t('adbEnv.redetectBtn')}</span>
+              </button>
+            )}
+          </div>
         </div>
+        {adbRestartNotice && (
+          <div className="alert-banner alert-ok" style={{ marginBottom: 8 }}>
+            <span>{adbRestartNotice}</span>
+          </div>
+        )}
+        {adbRestartError && (
+          <div className="alert-banner alert-warn" style={{ marginBottom: 8 }}>
+            <span>{adbRestartError}</span>
+          </div>
+        )}
         <div className="kv-list">
           <div className="kv-row">
             <span style={{ color: 'var(--fg-muted)' }}>{t('diag.hostEnv')}</span>

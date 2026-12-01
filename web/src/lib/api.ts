@@ -412,6 +412,12 @@ export async function disconnectADBWiFi(address: string): Promise<ADBActionRespo
   });
 }
 
+export async function restartADBServer(): Promise<ADBDevicesResponse & { ok: boolean }> {
+  return requestJSON<ADBDevicesResponse & { ok: boolean }>('/api/v1/adb/restart-server', {
+    method: 'POST',
+  });
+}
+
 export interface ADBInstallCompanionResponse {
   ok: boolean;
   serial: string;

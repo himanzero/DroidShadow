@@ -253,6 +253,7 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 	mux.HandleFunc("POST /api/v1/adb/pair", s.handleADBPair)
 	mux.HandleFunc("POST /api/v1/adb/connect", s.handleADBConnect)
 	mux.HandleFunc("POST /api/v1/adb/disconnect", s.handleADBDisconnect)
+	mux.HandleFunc("POST /api/v1/adb/restart-server", s.handleADBRestartServer)
 	mux.HandleFunc("POST /api/v1/adb/install-companion", s.handleADBInstallCompanion)
 	mux.HandleFunc("POST /api/v1/adb/sync-companion", s.handleADBSyncCompanion)
 	mux.HandleFunc("POST /api/v1/adb/restore-companion", s.handleADBRestoreCompanion)
@@ -388,7 +389,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if active == nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":         "ok",
-			"version":        "0.1.1 (001)",
+			"version":        "0.1.2 (001)",
 			"vault_state":    st.State,
 			"can_shutdown":   canShutdown,
 			"snapshots":      0,
@@ -407,7 +408,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":         "ok",
-		"version":        "0.1.1 (001)",
+		"version":        "0.1.2 (001)",
 		"vault_state":    st.State,
 		"can_shutdown":   canShutdown,
 		"repo_id":        active.RepoID(),

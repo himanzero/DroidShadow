@@ -537,5 +537,8 @@
   "stage.retryProbing": "기기 확인 중…",
   "stage.retryRecovered": "연결 복구됨 — 백업을 계속합니다",
   "stage.waitingDevice": "기기 응답 대기 · {seconds}s",
-  "stage.retryProbingElapsed": "기기 확인 중 · {seconds}s"
+  "stage.retryProbingElapsed": "기기 확인 중 · {seconds}s",
+  "adbEnv.restartBtn": "ADB 서버 재시작",
+  "adbEnv.restartingBtn": "ADB 재시작 중…",
+  "adbEnv.restartSucceeded": "ADB 서버를 재시작하고 기기 목록을 새로고침했습니다."
 }

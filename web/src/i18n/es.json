@@ -537,5 +537,8 @@
   "stage.retryProbing": "Comprobando dispositivo…",
   "stage.retryRecovered": "Conexión restablecida — reanudando respaldo",
   "stage.waitingDevice": "Esperando al dispositivo · {seconds}s",
-  "stage.retryProbingElapsed": "Comprobando dispositivo · {seconds}s"
+  "stage.retryProbingElapsed": "Comprobando dispositivo · {seconds}s",
+  "adbEnv.restartBtn": "Reiniciar servidor ADB",
+  "adbEnv.restartingBtn": "Reiniciando ADB…",
+  "adbEnv.restartSucceeded": "Servidor ADB reiniciado y lista de dispositivos actualizada."
 }

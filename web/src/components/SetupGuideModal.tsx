@@ -6,6 +6,7 @@ import {
   fetchADBMDNS,
   fetchPairedDevices,
   pairADBWiFi,
+  restartADBServer,
   revokePairedDevice,
   startPairing,
   type ADBDeviceView,
@@ -51,6 +52,8 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
   const [mdnsLoading, setMdnsLoading] = useState(false);
   const [mdnsServices, setMdnsServices] = useState<ADBMDNSService[]>([]);
   const [mdnsError, setMdnsError] = useState<string | null>(null);
+  const [restartingADB, setRestartingADB] = useState(false);
+  const [restartNotice, setRestartNotice] = useState<string | null>(null);
 
   const [pairAddr, setPairAddr] = useState('');
   const [pairCode, setPairCode] = useState('');
@@ -601,21 +604,51 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
                   <span className="tag-chip tag-chip-accent">{t('guide.wifiBadge')}</span>
                 </div>
 
-                <button
-                  type="button"
-                  className="file-action-btn"
-                  disabled={!adbAvailable || mdnsLoading}
-                  onClick={() => void scanMDNS(false)}
-                >
-                  <RefreshIcon size={12} />
-                  <span>
-                    {mdnsLoading ? t('guide.wifiMdnsScanning') : t('guide.wifiMdnsScanBtn')}
-                  </span>
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="file-action-btn"
+                    disabled={!adbAvailable || restartingADB}
+                    onClick={() => {
+                      setRestartingADB(true);
+                      setRestartNotice(null);
+                      setMdnsError(null);
+                      void restartADBServer()
+                        .then(() => {
+                          setRestartNotice(t('adbEnv.restartSucceeded'));
+                          onDeviceConnected?.();
+                          return scanMDNS(true);
+                        })
+                        .catch((err: unknown) => {
+                          setMdnsError(err instanceof Error ? err.message : String(err));
+                        })
+                        .finally(() => {
+                          setRestartingADB(false);
+                        });
+                    }}
+                  >
+                    <RefreshIcon size={12} />
+                    <span>
+                      {restartingADB ? t('adbEnv.restartingBtn') : t('adbEnv.restartBtn')}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="file-action-btn"
+                    disabled={!adbAvailable || mdnsLoading || restartingADB}
+                    onClick={() => void scanMDNS(false)}
+                  >
+                    <RefreshIcon size={12} />
+                    <span>
+                      {mdnsLoading ? t('guide.wifiMdnsScanning') : t('guide.wifiMdnsScanBtn')}
+                    </span>
+                  </button>
+                </div>
               </div>
 
               <p className="guide-step-desc">{t('guide.wifiDesc')}</p>
 
+              {restartNotice && <div className="alert-banner alert-ok">{restartNotice}</div>}
               {mdnsError && <div className="alert-banner alert-warn">{mdnsError}</div>}
 
               {mdnsServices.length > 0 ? (

@@ -414,3 +414,35 @@ func TestADBMDNSAutoRecovery(t *testing.T) {
 		t.Fatalf("expected no adb restart when device is connected, got kill=%d start=%d", runnerBusy.killCount, runnerBusy.startCount)
 	}
 }
+
+func TestHandleADBRestartServer(t *testing.T) {
+	runner := &staleMDNSRunner{devicesOut: "List of devices attached\n"}
+	srv := NewServerWithOptions(nil, "", WithADBClient(adb.NewClientWithRunner(runner)))
+	defer srv.Close()
+
+	// 1. Restart succeeds when idle and invokes kill-server + start-server.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/adb/restart-server", nil)
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if runner.killCount != 1 || runner.startCount != 1 {
+		t.Fatalf("expected 1 kill/start cycle, got kill=%d start=%d", runner.killCount, runner.startCount)
+	}
+
+	// 2. Restart is rejected with 409 Conflict when an ADB backup is running.
+	srv.adbMu.Lock()
+	srv.adbState.State = "running"
+	srv.adbMu.Unlock()
+
+	recConflict := httptest.NewRecorder()
+	reqConflict := httptest.NewRequest(http.MethodPost, "/api/v1/adb/restart-server", nil)
+	srv.Handler().ServeHTTP(recConflict, reqConflict)
+	if recConflict.Code != http.StatusConflict {
+		t.Fatalf("expected 409 when backup running, got %d (%s)", recConflict.Code, recConflict.Body.String())
+	}
+	if runner.killCount != 1 || runner.startCount != 1 {
+		t.Fatalf("expected no extra kill/start during active backup, got kill=%d start=%d", runner.killCount, runner.startCount)
+	}
+}

@@ -537,5 +537,8 @@
   "stage.retryProbing": "Détection de l’appareil…",
   "stage.retryRecovered": "Connexion rétablie — reprise de la sauvegarde",
   "stage.waitingDevice": "En attente de l’appareil · {seconds}s",
-  "stage.retryProbingElapsed": "Détection de l’appareil · {seconds}s"
+  "stage.retryProbingElapsed": "Détection de l’appareil · {seconds}s",
+  "adbEnv.restartBtn": "Redémarrer le serveur ADB",
+  "adbEnv.restartingBtn": "Redémarrage d’ADB…",
+  "adbEnv.restartSucceeded": "Serveur ADB redémarré et liste des appareils actualisée."
 }
