@@ -17,7 +17,7 @@
 ## Current Capabilities
 
 - **Non-Root USB & Wireless ADB Incremental Backup**:
-  - Zero-temp-disk streaming pull of `/sdcard` (DCIM photos/videos, documents, downloads, `Android/media`, etc.), automatically skipping unchanged files on incremental runs.
+  - Zero-temp-disk streaming pull of `/sdcard` over USB (and resilient `adb pull` sync transfers with automatic reconnect + live retry countdown over Wireless ADB), automatically skipping unchanged files on incremental runs.
   - **Installed App Inventory** (package name, version code, installer metadata — without redundantly storing APK binaries) and **Device Hardware & OS Profile** (including OPPO / ColorOS marketing name detection).
   - Android 11+ **Wireless Debugging (Wi-Fi ADB)** is built directly into the Web UI (**Wi-Fi ADB** button / Connection Guide modal) with LAN mDNS auto-discovery, 6-digit pairing (`adb pair`), and one-click connect (`adb connect`).
 - **FastCDC Content-Defined Chunking & Encrypted Vault**:

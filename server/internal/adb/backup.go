@@ -741,52 +741,104 @@ func streamRemoteFileWithRetry(
 	return repo.FileEntry{}, repo.StreamResult{}, err
 }
 
+var wirelessReconnectOpTimeout = 5 * time.Second
+
 func ensureWirelessTransportReady(ctx context.Context, client *Client, serial, hwSerial string) string {
-	if err := client.ProbeDevice(ctx, serial); err == nil {
-		return serial
-	}
-	if IsHostPortSerial(serial) {
-		if _, err := client.Connect(ctx, serial); err == nil {
-			if client.ProbeDevice(ctx, serial) == nil {
-				return serial
-			}
+	opCtx := func() (context.Context, context.CancelFunc) {
+		if wirelessReconnectOpTimeout <= 0 {
+			return ctx, func() {}
 		}
-		// Fall through to mDNS discovery in case Android rotated the wireless debugging port.
+		return context.WithTimeout(ctx, wirelessReconnectOpTimeout)
+	}
+	probeShort := func(target string) error {
+		c, cancel := opCtx()
+		defer cancel()
+		return client.ProbeDevice(c, target)
+	}
+	connectShort := func(addr string) error {
+		c, cancel := opCtx()
+		defer cancel()
+		_, err := client.Connect(c, addr)
+		return err
+	}
+	disconnectShort := func(addr string) {
+		c, cancel := opCtx()
+		defer cancel()
+		_, _ = client.Disconnect(c, addr)
 	}
 
-	services, err := client.DiscoverMDNS(ctx)
-	if err != nil {
+	if IsHostPortSerial(serial) {
+		// Force-close any half-open/black-hole TCP transport before reconnecting so
+		// `adb connect` does not no-op with "already connected".
+		disconnectShort(serial)
+		if connectShort(serial) == nil && probeShort(serial) == nil {
+			return serial
+		}
+		// Fall through to mDNS discovery in case Android rotated the wireless debugging port.
+	} else if probeShort(serial) == nil {
 		return serial
 	}
+
 	targetPrefix := strings.SplitN(serial, "._", 2)[0]
 	targetHW := extractMDNSSerial(serial)
 	if targetHW == "" {
 		targetHW = strings.TrimSpace(hwSerial)
 	}
-	var matchedAddr string
-	for _, svc := range services {
-		if svc.Role != "connect" || strings.TrimSpace(svc.Address) == "" {
-			continue
-		}
-		if targetPrefix != "" && svc.Name == targetPrefix {
-			matchedAddr = svc.Address
-			break
-		}
-		if targetHW != "" && strings.HasPrefix(svc.Name, "adb-"+targetHW+"-") {
-			matchedAddr = svc.Address
-		}
-	}
-	if matchedAddr != "" {
-		if _, connErr := client.Connect(ctx, matchedAddr); connErr == nil {
-			// Prefer the direct host:port transport over mDNS _adb-tls-connect._tcp.
-			if client.ProbeDevice(ctx, matchedAddr) == nil {
-				return matchedAddr
+
+	mdnsCtx, mdnsCancel := opCtx()
+	services, err := client.DiscoverMDNS(mdnsCtx)
+	mdnsCancel()
+	if err == nil {
+		var matchedAddr string
+		for _, svc := range services {
+			if svc.Role != "connect" || strings.TrimSpace(svc.Address) == "" {
+				continue
 			}
-			if client.ProbeDevice(ctx, serial) == nil {
-				return serial
+			if targetPrefix != "" && svc.Name == targetPrefix {
+				matchedAddr = svc.Address
+				break
+			}
+			if targetHW != "" && strings.HasPrefix(svc.Name, "adb-"+targetHW+"-") {
+				matchedAddr = svc.Address
 			}
 		}
+		if matchedAddr != "" {
+			if matchedAddr != serial {
+				disconnectShort(matchedAddr)
+			}
+			if connectShort(matchedAddr) == nil {
+				// Prefer the direct host:port transport over mDNS _adb-tls-connect._tcp.
+				if probeShort(matchedAddr) == nil {
+					return matchedAddr
+				}
+				if probeShort(serial) == nil {
+					return serial
+				}
+			}
+		}
 	}
+
+	// Final fallback: if an online mDNS transport for the same hardware serial is already
+	// attached in `adb devices`, switch to it so the backup can continue.
+	if targetHW != "" {
+		listCtx, listCancel := opCtx()
+		devs, listErr := client.ListDevices(listCtx)
+		listCancel()
+		if listErr == nil {
+			prefix := "adb-" + targetHW + "-"
+			for _, d := range devs {
+				if d.State != "device" || d.Serial == serial {
+					continue
+				}
+				if strings.HasPrefix(d.Serial, prefix) && strings.Contains(d.Serial, "._adb-tls-connect._tcp") {
+					if probeShort(d.Serial) == nil {
+						return d.Serial
+					}
+				}
+			}
+		}
+	}
+
 	return serial
 }
 

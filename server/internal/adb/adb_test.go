@@ -52,12 +52,13 @@ type mockRunner struct {
 	streamHook    func(ctx context.Context, serial, remotePath string, call int) (io.ReadCloser, func() ([]byte, error), error, bool)
 	pairOut       string
 	pairErr       error
-	connectOut    string
-	connectErr    error
-	connectCalls  []string
-	connectHook   func(addr string) (string, error)
-	disconnectOut string
-	mdnsOut       string
+	connectOut      string
+	connectErr      error
+	connectCalls    []string
+	connectHook     func(addr string) (string, error)
+	disconnectOut   string
+	disconnectCalls []string
+	mdnsOut         string
 	installOut    string
 }
 
@@ -80,6 +81,7 @@ func (m *mockRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, e
 		return []byte(m.connectOut), nil, m.connectErr
 	}
 	if len(args) >= 2 && args[0] == "disconnect" {
+		m.disconnectCalls = append(m.disconnectCalls, args[1])
 		return []byte(m.disconnectOut), nil, nil
 	}
 	if len(args) >= 2 && args[0] == "mdns" && args[1] == "services" {
@@ -2309,7 +2311,8 @@ func TestEnsureWirelessTransportReadyPrefersHostPort(t *testing.T) {
 		t.Fatalf("expected host:port 192.168.5.205:39393, got %q", got)
 	}
 
-	// 2. When host:port fails because Android rotated the port, fall through to DiscoverMDNS.
+	// 2. When host:port fails because Android rotated the port, disconnect stale socket
+	//    and fall through to DiscoverMDNS to switch to the new host:port.
 	m2 := &mockRunner{
 		mdnsOut:    "List of discovered mdns services\nadb-HW1-abc\t_adb-tls-connect._tcp.\t192.168.5.205:41111\n",
 		connectOut: "connected to 192.168.5.205:41111",
@@ -2323,5 +2326,26 @@ func TestEnsureWirelessTransportReadyPrefersHostPort(t *testing.T) {
 	got2 := ensureWirelessTransportReady(context.Background(), NewClientWithRunner(m2), "192.168.5.205:39393", "HW1")
 	if got2 != "192.168.5.205:41111" {
 		t.Fatalf("expected rotated port 192.168.5.205:41111, got %q", got2)
+	}
+	if len(m2.disconnectCalls) == 0 || m2.disconnectCalls[0] != "192.168.5.205:39393" {
+		t.Fatalf("expected stale host:port to be disconnected before reconnect, got %v", m2.disconnectCalls)
+	}
+
+	// 3. When host:port fails and DiscoverMDNS returns nothing, fall back to an online
+	//    mDNS transport for the same hardware serial already listed in `adb devices`.
+	m3 := &mockRunner{
+		devicesOut: "List of devices attached\nadb-HW1-xyz._adb-tls-connect._tcp\tdevice product:PGEM10 model:PGEM10\n",
+		mdnsOut:    "List of discovered mdns services\n",
+		connectErr: errors.New("connection refused"),
+		probeHook: func(_ int, serial string) error {
+			if serial == "192.168.5.205:39393" {
+				return errors.New("device offline")
+			}
+			return nil
+		},
+	}
+	got3 := ensureWirelessTransportReady(context.Background(), NewClientWithRunner(m3), "192.168.5.205:39393", "HW1")
+	if got3 != "adb-HW1-xyz._adb-tls-connect._tcp" {
+		t.Fatalf("expected fallback to online mDNS serial, got %q", got3)
 	}
 }
