@@ -36,6 +36,7 @@ Previously, the PC Web UI's "Capture homescreen layout" checkbox (`VaultStage.ts
 - `android/app/src/test/kotlin/com/droidshadow/companion/BackupModelsTest.kt`: Added serialization tests for `AdbPrefsResp`, `AdbPrefsPutReq`, and `TriggerPcAdbBackupReq.captureHomescreen`.
 - `android/app/src/test/kotlin/com/droidshadow/companion/data/AdbPrefsStoreTest.kt` (Created): Added timestamp LWW persistence unit tests.
 - `docs/ARCHITECTURE.md`, `docs/PROTOCOL.md`, `README.md`: Synced specifications for `/api/v1/adb/prefs`, `adb_prefs.json`, SSE `adb_prefs`, and the Companion UI toggle.
+- Version bump to `0.1.2 (003)` (`versionCode = 5`, `CFBundleVersion = 003`): Updated `android/app/build.gradle.kts`, `android/app/src/main/kotlin/com/droidshadow/companion/MainActivity.kt`, `server/internal/api/server.go`, `web/src/App.tsx`, and `scripts/build_macos_app.sh`.
 
 ## 5. Verification & Testing Results
 - `cd server && go test ./...`: PASS (all packages including new `TestHandleADBPrefsTwoWaySyncAndSSE` and `TestHandleADBBackupPrefsFallbackAndExplicitOverride`).
