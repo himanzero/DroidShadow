@@ -21,6 +21,7 @@ import (
 	"droidshadow/server/internal/adb"
 	"droidshadow/server/internal/api"
 	"droidshadow/server/internal/launcher"
+	"droidshadow/server/internal/mdns"
 	"droidshadow/server/internal/repo"
 	"droidshadow/server/internal/tlsauth"
 	"droidshadow/server/internal/webui"
@@ -420,6 +421,14 @@ func serveWithConfig(cfg serveConfig) error {
 	}
 	if boundTLS != "" && tlsMgr != nil {
 		fmt.Printf("DroidShadow LAN mTLS API listening on https://%s (ca_fp=%s)\n", boundTLS, tlsMgr.CAFingerprint()[:12])
+		if boundTLSPort > 0 {
+			mdnsAdv, mErr := mdns.Start(runCtx, boundTLSPort, tlsMgr.CAFingerprint())
+			if mErr != nil {
+				fmt.Fprintf(os.Stderr, "warning: mDNS advertisement disabled (%v)\n", mErr)
+			} else {
+				defer mdnsAdv.Shutdown()
+			}
+		}
 	}
 
 	if cfg.openBrowser && !cfg.noUI {

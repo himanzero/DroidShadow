@@ -33,6 +33,7 @@ import com.droidshadow.companion.model.StartSessionReq
 import com.droidshadow.companion.net.AdbDeviceIdentityResult
 import com.droidshadow.companion.net.DeviceIdentityStore
 import com.droidshadow.companion.net.DroidShadowClient
+import com.droidshadow.companion.net.LanDiscovery
 import com.droidshadow.companion.net.MTLSStore
 import com.droidshadow.companion.net.PendingHardwareIdentityConfirmation
 import com.droidshadow.companion.sms.DefaultSmsHelper
@@ -157,6 +158,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         refreshPermissionsAndCounts()
         refreshWritePermissions()
+        refreshBoundLanUrlIfNeeded()
     }
 
     private fun buildInitialState(): MainUiState {
@@ -235,6 +237,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         restoreOverrideToken = null
         prefs.edit().putString("server_url", url).apply()
         _uiState.update { it.copy(serverUrl = url) }
+    }
+
+    fun refreshBoundLanUrlIfNeeded() {
+        val currentUrl = _uiState.value.serverUrl
+        val mtls = mtlsStore.state()
+        if (!mtls.paired || mtls.caFingerprint.isBlank() || !LanDiscovery.isLanHttpsUrl(currentUrl)) {
+            return
+        }
+        val ctx = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            val discovered = LanDiscovery.discoverBoundServer(ctx, mtls.caFingerprint)
+            if (discovered != null && discovered != _uiState.value.serverUrl) {
+                applyDiscoveredLanUrl(discovered)
+            }
+        }
+    }
+
+    private fun applyDiscoveredLanUrl(discoveredUrl: String) {
+        val clean = discoveredUrl.trim().trimEnd('/')
+        if (clean.isEmpty()) return
+        prefs.edit().putString("server_url", clean).apply()
+        mtlsStore.updateServerUrl(clean)
+        _uiState.update { it.copy(serverUrl = clean, mtlsServerUrl = clean) }
+    }
+
+    private suspend fun <T> withLanAutoRediscovery(
+        baseUrl: String,
+        block: suspend (String) -> T,
+    ): T {
+        return try {
+            block(baseUrl)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val mtls = mtlsStore.state()
+            val canRediscover = mtls.paired &&
+                mtls.caFingerprint.isNotBlank() &&
+                LanDiscovery.isLanHttpsUrl(baseUrl) &&
+                LanDiscovery.isConnectionFailure(e)
+            if (!canRediscover) {
+                throw e
+            }
+            val discovered = LanDiscovery.discoverBoundServer(getApplication(), mtls.caFingerprint)
+            if (discovered == null || discovered == baseUrl) {
+                throw e
+            }
+            applyDiscoveredLanUrl(discovered)
+            block(discovered)
+        }
     }
 
     fun updateToken(token: String) {
@@ -614,19 +665,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             try {
-                val excludes = performExcludesSync(state.serverUrl, state.token)
                 val profile = ContentExtractor.buildDeviceProfile()
                 val devId = deviceIdentityStore.resolveEffectiveDeviceId(
                     manufacturer = profile.manufacturer,
                     model = profile.model,
                 )
-                var status = DroidShadowClient.triggerPcAdbBackup(
-                    baseUrl = state.serverUrl,
-                    token = state.token,
-                    deviceId = devId,
-                    mtlsStore = mtlsStore,
-                    excludes = excludes,
-                )
+                var status = withLanAutoRediscovery(state.serverUrl) { targetUrl ->
+                    val excludes = performExcludesSync(targetUrl, state.token)
+                    DroidShadowClient.triggerPcAdbBackup(
+                        baseUrl = targetUrl,
+                        token = state.token,
+                        deviceId = devId,
+                        mtlsStore = mtlsStore,
+                        excludes = excludes,
+                    )
+                }
                 var consecutiveErrors = 0
                 while (status.state == "running") {
                     if (consecutiveErrors == 0) {
@@ -635,11 +688,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         delay(PC_ADB_POLL_INTERVAL_MS)
                     }
                     try {
-                        status = DroidShadowClient.fetchPcAdbBackupStatus(
-                            baseUrl = state.serverUrl,
-                            token = state.token,
-                            mtlsStore = mtlsStore,
-                        )
+                        status = withLanAutoRediscovery(_uiState.value.serverUrl) { targetUrl ->
+                            DroidShadowClient.fetchPcAdbBackupStatus(
+                                baseUrl = targetUrl,
+                                token = state.token,
+                                mtlsStore = mtlsStore,
+                            )
+                        }
                         consecutiveErrors = 0
                     } catch (e: CancellationException) {
                         throw e
@@ -807,7 +862,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.update { it.copy(checkingHealth = true) }
             val banner = try {
-                val health: HealthResp = DroidShadowClient.checkHealth(url, token, mtlsStore)
+                val health: HealthResp = withLanAutoRediscovery(url) { targetUrl ->
+                    DroidShadowClient.checkHealth(targetUrl, token, mtlsStore)
+                }
                 if (health.vaultState == "unlocked" || health.vaultState.isEmpty()) {
                     ConnectionBanner.Unlocked(health.version, health.snapshots)
                 } else {
@@ -828,7 +885,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val ctx = getApplication<Application>()
         val state = _uiState.value
-        val effectiveBaseUrl = overrideBaseUrl?.trim()?.takeIf { it.isNotEmpty() } ?: state.serverUrl
+        var effectiveBaseUrl = overrideBaseUrl?.trim()?.takeIf { it.isNotEmpty() } ?: state.serverUrl
         val effectiveToken = overrideToken ?: state.token
         val selected = state.categories.filter { it.granted && it.enabled }
         val storageGranted = FileBackupUploader.hasStoragePermission(ctx)
@@ -861,17 +918,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     manufacturer = profile.manufacturer,
                     model = profile.model,
                 )
-                val session = DroidShadowClient.startSession(
-                    baseUrl = effectiveBaseUrl,
-                    token = effectiveToken,
-                    req = StartSessionReq(
-                        deviceId = devId,
-                        deviceModel = profile.marketName,
-                        androidVersion = profile.androidVersion,
-                        lastSnapshotId = "latest",
-                    ),
-                    mtlsStore = mtlsStore,
-                )
+                val (resolvedBaseUrl, session) = withLanAutoRediscovery(effectiveBaseUrl) { targetUrl ->
+                    targetUrl to DroidShadowClient.startSession(
+                        baseUrl = targetUrl,
+                        token = effectiveToken,
+                        req = StartSessionReq(
+                            deviceId = devId,
+                            deviceModel = profile.marketName,
+                            androidVersion = profile.androidVersion,
+                            lastSnapshotId = "latest",
+                        ),
+                        mtlsStore = mtlsStore,
+                    )
+                }
+                effectiveBaseUrl = resolvedBaseUrl
 
                 val profileBytes = json.encodeToString(DeviceProfile.serializer(), profile)
                     .toByteArray(StandardCharsets.UTF_8)
@@ -1105,7 +1165,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             try {
-                val all = DroidShadowClient.listSnapshots(effectiveBaseUrl, effectiveToken, mtlsStore)
+                val all = withLanAutoRediscovery(effectiveBaseUrl) { targetUrl ->
+                    DroidShadowClient.listSnapshots(targetUrl, effectiveToken, mtlsStore)
+                }
                 val personalKeys = DatasetKind.entries.map { it.apiKind }.toSet()
                 val personalSnaps = all.filter { snap ->
                     snap.structured.keys.any { it in personalKeys }

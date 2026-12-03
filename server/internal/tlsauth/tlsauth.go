@@ -204,9 +204,21 @@ func (m *Manager) loadOrInitCA() error {
 }
 
 func (m *Manager) loadOrInitServerCert() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.ensureServerCertLocked()
+}
+
+func (m *Manager) ensureServerCertLocked() error {
+	lanIPs := discoverLANIPv4s()
+	if m.serverCert.Leaf != nil &&
+		time.Now().Add(24*time.Hour).Before(m.serverCert.Leaf.NotAfter) &&
+		serverCertCoversIPs(m.serverCert.Leaf, lanIPs) {
+		return nil
+	}
+
 	srvCertPath := filepath.Join(m.dir, "server.crt")
 	srvKeyPath := filepath.Join(m.dir, "server.key")
-	lanIPs := discoverLANIPv4s()
 
 	certPEM, err1 := os.ReadFile(srvCertPath)
 	keyPEM, err2 := os.ReadFile(srvKeyPath)
@@ -339,16 +351,46 @@ func (m *Manager) caPoolLocked() *x509.CertPool {
 // TLSConfig returns a server tls.Config presenting the server+CA chain and verifying
 // client certificates when supplied (so /api/v1/pair/exchange can proceed unauthenticated
 // via pairing_token while other endpoints enforce IsCertAuthorized).
+// GetCertificate dynamically refreshes the server certificate SANs if the host's LAN IPs change.
 func (m *Manager) TLSConfig() *tls.Config {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
+	cert := m.serverCert
+	pool := m.caPoolLocked()
+	m.mu.RUnlock()
 
 	return &tls.Config{
 		MinVersion:   tls.VersionTLS12,
-		Certificates: []tls.Certificate{m.serverCert},
-		ClientAuth:   tls.VerifyClientCertIfGiven,
-		ClientCAs:    m.caPoolLocked(),
+		Certificates: []tls.Certificate{cert},
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			return m.currentServerCertificate()
+		},
+		ClientAuth: tls.VerifyClientCertIfGiven,
+		ClientCAs:  pool,
 	}
+}
+
+func (m *Manager) currentServerCertificate() (*tls.Certificate, error) {
+	lanIPs := discoverLANIPv4s()
+	m.mu.RLock()
+	cert := m.serverCert
+	leaf := cert.Leaf
+	m.mu.RUnlock()
+
+	if leaf != nil && time.Now().Add(24*time.Hour).Before(leaf.NotAfter) && serverCertCoversIPs(leaf, lanIPs) {
+		return &cert, nil
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.ensureServerCertLocked(); err != nil {
+		if m.serverCert.Leaf != nil {
+			fallback := m.serverCert
+			return &fallback, nil
+		}
+		return nil, err
+	}
+	refreshed := m.serverCert
+	return &refreshed, nil
 }
 
 // CAFingerprint returns the lowercase hex SHA-256 fingerprint of the local CA certificate.

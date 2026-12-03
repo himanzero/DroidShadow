@@ -100,6 +100,15 @@ class MTLSStore(context: Context) {
         }
     }
 
+    fun updateServerUrl(serverUrl: String) {
+        val clean = serverUrl.trim().trimEnd('/')
+        if (clean.isEmpty()) return
+        synchronized(configLock) {
+            if (!isPaired()) return
+            prefs.edit().putString("server_url", clean).apply()
+        }
+    }
+
     fun clear() {
         synchronized(configLock) {
             keyFile.delete()

@@ -389,7 +389,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if active == nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":         "ok",
-			"version":        "0.1.2 (001)",
+			"version":        "0.1.2 (002)",
 			"vault_state":    st.State,
 			"can_shutdown":   canShutdown,
 			"snapshots":      0,
@@ -408,7 +408,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":         "ok",
-		"version":        "0.1.2 (001)",
+		"version":        "0.1.2 (002)",
 		"vault_state":    st.State,
 		"can_shutdown":   canShutdown,
 		"repo_id":        active.RepoID(),

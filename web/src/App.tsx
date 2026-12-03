@@ -746,7 +746,7 @@ export const App: React.FC = () => {
         )}
 
         <footer className="ds-footer font-mono-num">
-          <span>{t('footer.version', { version: health?.version ?? '0.1.2 (001)' })}</span>
+          <span>{t('footer.version', { version: health?.version ?? '0.1.2 (002)' })}</span>
           <span>{t('footer.encryptionNote')}</span>
         </footer>
       </div>

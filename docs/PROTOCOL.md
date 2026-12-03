@@ -12,6 +12,7 @@
     - Web UI calls `POST /api/v1/pair/start` to issue a 5-minute single-use pairing token and render `droidshadow://pair?url=<https-url>&fp=<ca-sha256-hex>&token=<token>`.
     - The Companion app scans the QR code, pins the CA SHA-256 fingerprint during TLS handshake, generates an ECDSA P-256 keypair, and calls `POST /api/v1/pair/exchange` with its SPKI public key to obtain a signed X.509 client certificate + CA PEM.
     - Subsequent LAN requests over `--tls-addr` authenticate directly via the verified, non-revoked mTLS client certificate (`tlsauth.IsCertAuthorized`) without requiring `--token`.
+    - **mDNS Auto-Discovery (`_droidshadow._tcp.local.`)**: The server advertises its mTLS port with a `ca_fp=<ca-sha256-hex>` TXT record and dynamically refreshes server certificate SANs when host LAN IPs change; the paired Companion app uses Android `NsdManager` (`LanDiscovery`) to match `ca_fp` against its pinned CA fingerprint and automatically update its cached LAN `server_url` when the PC's DHCP IP changes.
 - **Bearer Token Auth**:
   - Over plaintext HTTP, when the server starts with `--token <secret>`, all `/api/v1/*` endpoints (except `GET /api/v1/health`) require `Authorization: Bearer <secret>`.
 
