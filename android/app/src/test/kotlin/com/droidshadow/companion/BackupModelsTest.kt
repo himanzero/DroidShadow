@@ -2,6 +2,8 @@ package com.droidshadow.companion
 
 import com.droidshadow.companion.model.AdbExcludesPutReq
 import com.droidshadow.companion.model.AdbExcludesResp
+import com.droidshadow.companion.model.AdbPrefsPutReq
+import com.droidshadow.companion.model.AdbPrefsResp
 import com.droidshadow.companion.model.CalendarEventRecord
 import com.droidshadow.companion.model.CallLogRecord
 import com.droidshadow.companion.model.ContactRecord
@@ -63,10 +65,30 @@ class BackupModelsTest {
 
         val trigRaw = json.encodeToString(
             TriggerPcAdbBackupReq.serializer(),
-            TriggerPcAdbBackupReq(includeCompanion = false, deviceId = "dev-1", excludes = listOf("*.tmp")),
+            TriggerPcAdbBackupReq(
+                includeCompanion = false,
+                deviceId = "dev-1",
+                excludes = listOf("*.tmp"),
+                captureHomescreen = true,
+            ),
         )
         assertTrue(trigRaw.contains("\"include_companion\":false"))
         assertTrue(trigRaw.contains("\"device_id\":\"dev-1\""))
         assertTrue(trigRaw.contains("\"excludes\":[\"*.tmp\"]"))
+        assertTrue(trigRaw.contains("\"capture_homescreen\":true"))
+
+        val prefsRespJson = """{"serial":"abc123","exists":true,"capture_homescreen":true,"updated_at":1795183200001}"""
+        val prefsResp = Json { ignoreUnknownKeys = true }.decodeFromString(AdbPrefsResp.serializer(), prefsRespJson)
+        assertEquals("abc123", prefsResp.serial)
+        assertTrue(prefsResp.exists)
+        assertTrue(prefsResp.captureHomescreen)
+        assertEquals(1795183200001L, prefsResp.updatedAt)
+
+        val prefsPutRaw = json.encodeToString(
+            AdbPrefsPutReq.serializer(),
+            AdbPrefsPutReq(captureHomescreen = false, updatedAt = 54321L),
+        )
+        assertTrue(prefsPutRaw.contains("\"capture_homescreen\":false"))
+        assertTrue(prefsPutRaw.contains("\"updated_at\":54321"))
     }
 }

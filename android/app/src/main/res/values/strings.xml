@@ -115,7 +115,10 @@
     <string name="mode_pc_adb_title">Trigger PC ADB Backup</string>
     <string name="mode_pc_adb_notice">Asks your PC server to pull full storage via USB or Wi-Fi ADB, including Android/data &amp; Android/obb. Requires a USB cable or Wireless Debugging enabled &amp; paired on this phone.</string>
     <string name="btn_trigger_pc_adb">Start PC ADB Backup</string>
+    <string name="capture_homescreen_label">Capture homescreen layout</string>
+    <string name="capture_homescreen_hint">Synced with PC; keeps screen unlocked, returns to home &amp; swipes pages to screenshot</string>
     <string name="pc_adb_starting">Requesting PC ADB backup…</string>
+    <string name="pc_adb_progress_homescreen">PC capturing homescreen layout (page %1$d)…</string>
     <string name="pc_adb_progress_scan">PC scanning device via ADB…</string>
     <string name="pc_adb_progress_pull">PC pulling files: %1$d / %2$d</string>
     <string name="pc_adb_progress_apps">PC exporting installed apps…</string>

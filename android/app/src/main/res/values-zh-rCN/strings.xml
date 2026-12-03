@@ -115,7 +115,10 @@
     <string name="mode_pc_adb_title">方式二：通知电脑端拉起 ADB 备份</string>
     <string name="mode_pc_adb_notice">通知电脑端通过 USB 或 Wi-Fi ADB 主动拉取全盘数据，可完整覆盖 Android/data 与 Android/obb。前提：手机已插数据线，或已开启「无线调试」并与电脑完成配对。</string>
     <string name="btn_trigger_pc_adb">通知电脑执行 ADB 备份</string>
+    <string name="capture_homescreen_label">同时截取桌面布局</string>
+    <string name="capture_homescreen_hint">与电脑端双向同步；需保持亮屏解锁，备份时将自动返回桌面逐页截图</string>
     <string name="pc_adb_starting">正在请求电脑端拉起 ADB 备份…</string>
+    <string name="pc_adb_progress_homescreen">电脑端正在截取桌面布局（第 %1$d 页）…</string>
     <string name="pc_adb_progress_scan">电脑端正在通过 ADB 扫描目录…</string>
     <string name="pc_adb_progress_pull">电脑端正在拉取文件：%1$d / %2$d</string>
     <string name="pc_adb_progress_apps">电脑端正在导出应用列表…</string>

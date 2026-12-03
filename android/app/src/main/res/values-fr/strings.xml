@@ -115,7 +115,10 @@
     <string name="mode_pc_adb_title">Mode 2 : Lancer une sauvegarde ADB PC</string>
     <string name="mode_pc_adb_notice">Demande au PC d\'extraire tout le stockage via USB ou Wi-Fi ADB, y compris Android/data et Android/obb. Requiert un câble USB ou le débogage sans fil appairé.</string>
     <string name="btn_trigger_pc_adb">Lancer la sauvegarde ADB PC</string>
+    <string name="capture_homescreen_label">Capturer la disposition de l\'accueil</string>
+    <string name="capture_homescreen_hint">Synchronisé avec le PC ; écran déverrouillé requis, revient à l\'accueil et capture chaque page</string>
     <string name="pc_adb_starting">Demande de sauvegarde ADB au PC…</string>
+    <string name="pc_adb_progress_homescreen">Capture de l\'écran d\'accueil par le PC (page %1$d)…</string>
     <string name="pc_adb_progress_scan">Le PC analyse l\'appareil via ADB…</string>
     <string name="pc_adb_progress_pull">Le PC transfère : %1$d / %2$d</string>
     <string name="pc_adb_progress_apps">Exportation des applications installées…</string>

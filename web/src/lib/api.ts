@@ -454,8 +454,8 @@ export async function startADBBackup(
   if (excludes !== undefined) {
     payload.excludes = excludes;
   }
-  if (captureHomescreen) {
-    payload.capture_homescreen = true;
+  if (captureHomescreen !== undefined) {
+    payload.capture_homescreen = captureHomescreen;
   }
   return requestJSON<ADBBackupState>('/api/v1/adb/backup', {
     method: 'POST',
@@ -525,6 +525,46 @@ export async function pushADBExcludes(
     body: JSON.stringify({
       serial: serial ?? '',
       excludes,
+      updated_at: updatedAt,
+    }),
+  });
+}
+
+export interface ADBPrefsResp {
+  serial: string;
+  exists: boolean;
+  capture_homescreen: boolean;
+  updated_at: number;
+}
+
+export interface ADBPrefsEvent {
+  exists: boolean;
+  capture_homescreen: boolean;
+  updated_at: number;
+}
+
+export async function fetchADBPrefs(serial?: string): Promise<ADBPrefsResp> {
+  const query = serial ? `?serial=${encodeURIComponent(serial)}` : '';
+  return requestJSON<ADBPrefsResp>(`/api/v1/adb/prefs${query}`);
+}
+
+export async function pushADBPrefs(
+  serial: string | undefined,
+  captureHomescreen: boolean,
+  updatedAt: number,
+): Promise<{
+  ok: boolean;
+  serial: string;
+  pushed_to_device?: boolean;
+  capture_homescreen: boolean;
+  updated_at: number;
+}> {
+  return requestJSON('/api/v1/adb/prefs', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      serial: serial ?? '',
+      capture_homescreen: captureHomescreen,
       updated_at: updatedAt,
     }),
   });
@@ -907,6 +947,7 @@ export interface SSEHandlers {
   onRestoreState?: (state: RestoreJobState) => void;
   onDrillState?: (state: DrillJobState) => void;
   onADBDevices?: (devices: ADBDevicesResponse) => void;
+  onADBPrefs?: (prefs: ADBPrefsEvent) => void;
   onSnapshotCommitted?: (snapshot: Snapshot) => void;
   onWirelessSync?: (state: WirelessSyncState) => void;
   onUnauthorized?: () => void;
@@ -932,6 +973,8 @@ export function subscribeEvents(handlers: SSEHandlers): () => void {
         handlers.onDrillState?.(parsed as DrillJobState);
       } else if (eventName === 'adb_devices') {
         handlers.onADBDevices?.(parsed as ADBDevicesResponse);
+      } else if (eventName === 'adb_prefs') {
+        handlers.onADBPrefs?.(parsed as ADBPrefsEvent);
       } else if (eventName === 'snapshot_committed') {
         handlers.onSnapshotCommitted?.(parsed as Snapshot);
       } else if (eventName === 'wireless_sync') {

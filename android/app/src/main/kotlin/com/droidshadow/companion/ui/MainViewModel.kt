@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.droidshadow.companion.R
+import com.droidshadow.companion.data.AdbPrefsStore
 import com.droidshadow.companion.data.ContentExtractor
 import com.droidshadow.companion.data.ContentRestorer
 import com.droidshadow.companion.data.FileBackupScanner
@@ -90,6 +91,7 @@ data class MainUiState(
     val storagePermissionGranted: Boolean = false,
     val selectedBackupDirs: Set<String> = FileBackupScanner.DEFAULT_DIRECTORIES.toSet(),
     val excludePatterns: List<String> = ExcludesStore.DEFAULT_EXCLUDES,
+    val captureHomescreen: Boolean = false,
     val syncing: Boolean = false,
     val progressText: String = "",
     val syncResult: SyncResult = SyncResult.None,
@@ -159,6 +161,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshPermissionsAndCounts()
         refreshWritePermissions()
         refreshBoundLanUrlIfNeeded()
+        viewModelScope.launch {
+            AdbPrefsStore.updates.collect { updated ->
+                if (updated != null) {
+                    _uiState.update { it.copy(captureHomescreen = updated.capture_homescreen) }
+                }
+            }
+        }
     }
 
     private fun buildInitialState(): MainUiState {
@@ -205,6 +214,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             storagePermissionGranted = FileBackupUploader.hasStoragePermission(ctx),
             selectedBackupDirs = FileBackupUploader.getSelectedDirs(prefs),
             excludePatterns = ExcludesStore.load(ctx).excludes,
+            captureHomescreen = AdbPrefsStore.load(ctx).capture_homescreen,
             mtlsPaired = mtls.paired,
             mtlsDeviceId = mtls.deviceId,
             mtlsCaFingerprint = mtls.caFingerprint,
@@ -650,6 +660,70 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         persistAndPushExcludes(emptyList())
     }
 
+    fun syncAdbPrefsWithServer() {
+        val state = _uiState.value
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                withLanAutoRediscovery(state.serverUrl) { targetUrl ->
+                    performAdbPrefsSync(targetUrl, state.token)
+                }
+            }
+        }
+    }
+
+    private fun performAdbPrefsSync(baseUrl: String, token: String): Boolean {
+        val ctx = getApplication<Application>()
+        val local = AdbPrefsStore.load(ctx)
+        val localExists = AdbPrefsStore.configFile(ctx)?.isFile == true
+        val remote = runCatching {
+            DroidShadowClient.fetchAdbPrefs(baseUrl, token, mtlsStore)
+        }.getOrNull() ?: return local.capture_homescreen
+
+        if (local.updated_at > 0L && (!remote.exists || local.updated_at > remote.updatedAt)) {
+            runCatching {
+                DroidShadowClient.pushAdbPrefs(
+                    baseUrl = baseUrl,
+                    token = token,
+                    captureHomescreen = local.capture_homescreen,
+                    updatedAt = local.updated_at,
+                    mtlsStore = mtlsStore,
+                )
+            }
+            _uiState.update { it.copy(captureHomescreen = local.capture_homescreen) }
+            return local.capture_homescreen
+        }
+
+        if (remote.exists && (remote.updatedAt > local.updated_at || !localExists)) {
+            AdbPrefsStore.save(ctx, remote.captureHomescreen, remote.updatedAt)
+            _uiState.update { it.copy(captureHomescreen = remote.captureHomescreen) }
+            return remote.captureHomescreen
+        }
+
+        _uiState.update { it.copy(captureHomescreen = local.capture_homescreen) }
+        return local.capture_homescreen
+    }
+
+    fun setCaptureHomescreen(enabled: Boolean) {
+        val ctx = getApplication<Application>()
+        val updatedAt = System.currentTimeMillis()
+        AdbPrefsStore.save(ctx, enabled, updatedAt)
+        _uiState.update { it.copy(captureHomescreen = enabled) }
+        val state = _uiState.value
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                withLanAutoRediscovery(state.serverUrl) { targetUrl ->
+                    DroidShadowClient.pushAdbPrefs(
+                        baseUrl = targetUrl,
+                        token = state.token,
+                        captureHomescreen = enabled,
+                        updatedAt = updatedAt,
+                        mtlsStore = mtlsStore,
+                    )
+                }
+            }
+        }
+    }
+
     fun triggerPcAdbBackup(onSuccessHaptic: () -> Unit = {}) {
         val state = _uiState.value
         if (state.pcAdbRunning) return
@@ -672,12 +746,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 var status = withLanAutoRediscovery(state.serverUrl) { targetUrl ->
                     val excludes = performExcludesSync(targetUrl, state.token)
+                    val captureHomescreen = performAdbPrefsSync(targetUrl, state.token)
                     DroidShadowClient.triggerPcAdbBackup(
                         baseUrl = targetUrl,
                         token = state.token,
                         deviceId = devId,
                         mtlsStore = mtlsStore,
                         excludes = excludes,
+                        captureHomescreen = captureHomescreen,
                     )
                 }
                 var consecutiveErrors = 0
@@ -756,6 +832,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun formatPcAdbProgress(ctx: Context, status: com.droidshadow.companion.model.PcAdbBackupStatusResp): String =
         when {
+            status.phase == "homescreen" ->
+                ctx.getString(R.string.pc_adb_progress_homescreen, maxOf(1, status.current))
             status.phase == "pull" && status.total > 0 ->
                 ctx.getString(R.string.pc_adb_progress_pull, status.current, status.total)
             status.phase == "apps" ->

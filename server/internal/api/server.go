@@ -125,6 +125,7 @@ type Server struct {
 	wifiInfo       map[string]adb.DeviceInfo
 
 	excludesMu sync.Mutex
+	prefsMu    sync.Mutex
 
 	mdnsReachable      func(addr string) bool
 	mdnsSystemProbe    func(ctx context.Context) bool
@@ -262,6 +263,8 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 	mux.HandleFunc("GET /api/v1/adb/backup/status", s.handleADBBackupStatus)
 	mux.HandleFunc("GET /api/v1/adb/excludes", s.handleADBExcludesGet)
 	mux.HandleFunc("PUT /api/v1/adb/excludes", s.handleADBExcludesPut)
+	mux.HandleFunc("GET /api/v1/adb/prefs", s.handleADBPrefsGet)
+	mux.HandleFunc("PUT /api/v1/adb/prefs", s.handleADBPrefsPut)
 	mux.HandleFunc("POST /api/v1/pair/start", s.handlePairStart)
 	mux.HandleFunc("POST /api/v1/pair/exchange", s.handlePairExchange)
 	mux.HandleFunc("GET /api/v1/pair/devices", s.handlePairDevices)

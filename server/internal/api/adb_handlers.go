@@ -53,13 +53,13 @@ type ADBBackupState struct {
 }
 
 type adbBackupStartReq struct {
-	Serial           string    `json:"serial"`
-	DeviceID         string    `json:"device_id"`
-	RemoteRoot       string    `json:"remote_root"`
+	Serial            string    `json:"serial"`
+	DeviceID          string    `json:"device_id"`
+	RemoteRoot        string    `json:"remote_root"`
 	IncludeApps       *bool     `json:"include_apps"`
 	AllApps           bool      `json:"all_apps"`
 	IncludeCompanion  *bool     `json:"include_companion"`
-	CaptureHomescreen bool      `json:"capture_homescreen"`
+	CaptureHomescreen *bool     `json:"capture_homescreen"`
 	ReversePort       int       `json:"reverse_port"`
 	Excludes          *[]string `json:"excludes,omitempty"`
 }
@@ -440,6 +440,22 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 			resCancel()
 		}
 
+		var resolvedDevSerial string
+		resolveDeviceOnce := func() string {
+			if resolvedDevSerial != "" {
+				return resolvedDevSerial
+			}
+			resCtx, resCancel := context.WithTimeout(ctx, 8*time.Second)
+			defer resCancel()
+			dev, devErr := client.ResolveDevice(resCtx, targetSerial)
+			if devErr != nil {
+				log.Printf("adb backup: device resolve for config sync failed: %v", devErr)
+				return ""
+			}
+			resolvedDevSerial = dev.Serial
+			return resolvedDevSerial
+		}
+
 		effectiveExcludes := excludes
 		if req.Excludes == nil {
 			if srvCfg, exists, srvErr := s.readServerExcludes(); srvErr != nil {
@@ -448,13 +464,32 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 				effectiveExcludes = srvCfg.Excludes
 			}
 
-			exCtx, exCancel := context.WithTimeout(ctx, 8*time.Second)
-			if dev, devErr := client.ResolveDevice(exCtx, targetSerial); devErr != nil {
-				log.Printf("adb backup: device resolve for excludes sync failed: %v (keeping server/default excludes)", devErr)
-			} else if synced, ok := s.syncExcludesBetweenServerAndDevice(exCtx, client, dev.Serial); ok {
-				effectiveExcludes = synced.Excludes
+			if devSerial := resolveDeviceOnce(); devSerial != "" {
+				exCtx, exCancel := context.WithTimeout(ctx, 8*time.Second)
+				if synced, ok := s.syncExcludesBetweenServerAndDevice(exCtx, client, devSerial); ok {
+					effectiveExcludes = synced.Excludes
+				}
+				exCancel()
 			}
-			exCancel()
+		}
+
+		effectiveCaptureHomescreen := false
+		if req.CaptureHomescreen != nil {
+			effectiveCaptureHomescreen = *req.CaptureHomescreen
+		} else {
+			if srvPrefs, exists, srvErr := s.readServerPrefs(); srvErr != nil {
+				log.Printf("adb backup: failed to read server prefs: %v", srvErr)
+			} else if exists {
+				effectiveCaptureHomescreen = srvPrefs.CaptureHomescreen
+			}
+
+			if devSerial := resolveDeviceOnce(); devSerial != "" {
+				prefsCtx, prefsCancel := context.WithTimeout(ctx, 8*time.Second)
+				if synced, ok := s.syncPrefsBetweenServerAndDevice(prefsCtx, client, devSerial); ok {
+					effectiveCaptureHomescreen = synced.CaptureHomescreen
+				}
+				prefsCancel()
+			}
 		}
 
 		res, runErr := adb.BackupDevice(ctx, client, activeRepo, adb.BackupOptions{
@@ -465,7 +500,7 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 			Concurrency:       0,
 			IncludeApps:       includeApps,
 			IncludeSystemApps: req.AllApps,
-			CaptureHomescreen: req.CaptureHomescreen,
+			CaptureHomescreen: effectiveCaptureHomescreen,
 			SkipErrors:        true,
 			Progress: func(ev adb.ProgressEvent) {
 				s.adbMu.Lock()
@@ -1548,5 +1583,186 @@ func (s *Server) handleADBExcludesPut(w http.ResponseWriter, r *http.Request) {
 		"pushed_to_device": pushedToDevice,
 		"excludes":         cleaned,
 		"updated_at":       updatedAt,
+	})
+}
+
+func (s *Server) serverPrefsPath() string {
+	dir := strings.TrimSpace(s.dataDir)
+	if dir == "" {
+		dir = defaultDataDir()
+	}
+	return filepath.Join(dir, "adb_prefs.json")
+}
+
+func (s *Server) readServerPrefs() (adb.CompanionPrefsConfig, bool, error) {
+	s.prefsMu.Lock()
+	defer s.prefsMu.Unlock()
+
+	raw, err := os.ReadFile(s.serverPrefsPath())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return adb.CompanionPrefsConfig{}, false, nil
+		}
+		return adb.CompanionPrefsConfig{}, false, err
+	}
+	var cfg adb.CompanionPrefsConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return adb.CompanionPrefsConfig{}, false, err
+	}
+	return cfg, true, nil
+}
+
+func (s *Server) writeServerPrefs(cfg adb.CompanionPrefsConfig) error {
+	if cfg.UpdatedAt <= 0 {
+		cfg.UpdatedAt = time.Now().UnixMilli()
+	}
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+
+	s.prefsMu.Lock()
+	target := s.serverPrefsPath()
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		s.prefsMu.Unlock()
+		return err
+	}
+	tmp := target + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		s.prefsMu.Unlock()
+		return err
+	}
+	err = os.Rename(tmp, target)
+	s.prefsMu.Unlock()
+	if err != nil {
+		return err
+	}
+	s.publishEvent("adb_prefs", map[string]any{
+		"exists":             true,
+		"capture_homescreen": cfg.CaptureHomescreen,
+		"updated_at":         cfg.UpdatedAt,
+	})
+	return nil
+}
+
+// syncPrefsBetweenServerAndDevice compares timestamps between data/adb_prefs.json and the
+// phone's adb_prefs.json, syncing the newer preferences to the older side before returning them.
+func (s *Server) syncPrefsBetweenServerAndDevice(ctx context.Context, client *adb.Client, serial string) (adb.CompanionPrefsConfig, bool) {
+	srvCfg, srvExists, _ := s.readServerPrefs()
+	devCfg, devExists, devErr := client.ReadCompanionPrefs(ctx, serial)
+	if devErr != nil {
+		log.Printf("adb: failed to read companion prefs from %s: %v", serial, devErr)
+	}
+
+	if devErr == nil && devExists && (!srvExists || devCfg.UpdatedAt > srvCfg.UpdatedAt) {
+		_ = s.writeServerPrefs(devCfg)
+		return devCfg, true
+	}
+	if srvExists {
+		if devErr == nil && (!devExists || srvCfg.UpdatedAt > devCfg.UpdatedAt) {
+			_ = client.PushCompanionPrefs(ctx, serial, srvCfg)
+		}
+		return srvCfg, true
+	}
+	return adb.CompanionPrefsConfig{}, false
+}
+
+func (s *Server) handleADBPrefsGet(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+
+	serial := strings.TrimSpace(r.URL.Query().Get("serial"))
+	if client, err := s.resolveADBClient(); err == nil {
+		targetSerial := serial
+		if targetSerial == "" {
+			targetSerial = s.resolveAutoBackupSerial(ctx, client)
+		}
+		if targetSerial != "" {
+			if dev, devErr := client.ResolveDevice(ctx, targetSerial); devErr == nil {
+				if synced, ok := s.syncPrefsBetweenServerAndDevice(ctx, client, dev.Serial); ok {
+					writeJSON(w, http.StatusOK, map[string]any{
+						"serial":             dev.Serial,
+						"exists":             true,
+						"capture_homescreen": synced.CaptureHomescreen,
+						"updated_at":         synced.UpdatedAt,
+					})
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{
+					"serial":             dev.Serial,
+					"exists":             false,
+					"capture_homescreen": false,
+					"updated_at":         0,
+				})
+				return
+			}
+		}
+	}
+
+	srvCfg, srvExists, err := s.readServerPrefs()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"serial":             "",
+		"exists":             srvExists,
+		"capture_homescreen": srvCfg.CaptureHomescreen,
+		"updated_at":         srvCfg.UpdatedAt,
+	})
+}
+
+type adbPrefsPutReq struct {
+	Serial            string `json:"serial"`
+	CaptureHomescreen bool   `json:"capture_homescreen"`
+	UpdatedAt         int64  `json:"updated_at"`
+}
+
+func (s *Server) handleADBPrefsPut(w http.ResponseWriter, r *http.Request) {
+	var req adbPrefsPutReq
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	updatedAt := req.UpdatedAt
+	if updatedAt <= 0 {
+		updatedAt = time.Now().UnixMilli()
+	}
+
+	cfg := adb.CompanionPrefsConfig{
+		CaptureHomescreen: req.CaptureHomescreen,
+		UpdatedAt:         updatedAt,
+	}
+	if err := s.writeServerPrefs(cfg); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	pushedSerial := ""
+	pushedToDevice := false
+	if client, err := s.resolveADBClient(); err == nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		defer cancel()
+		targetSerial := strings.TrimSpace(req.Serial)
+		if targetSerial == "" {
+			targetSerial = s.resolveAutoBackupSerial(ctx, client)
+		}
+		if targetSerial != "" {
+			if dev, devErr := client.ResolveDevice(ctx, targetSerial); devErr == nil {
+				if pushErr := client.PushCompanionPrefs(ctx, dev.Serial, cfg); pushErr == nil {
+					pushedSerial = dev.Serial
+					pushedToDevice = true
+				}
+			}
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":                 true,
+		"serial":             pushedSerial,
+		"pushed_to_device":   pushedToDevice,
+		"capture_homescreen": cfg.CaptureHomescreen,
+		"updated_at":         cfg.UpdatedAt,
 	})
 }

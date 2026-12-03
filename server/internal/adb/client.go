@@ -1534,6 +1534,64 @@ func (c *Client) PushCompanionExcludes(ctx context.Context, serial string, cfg C
 	return nil
 }
 
+const companionPrefsRemotePath = "/sdcard/Android/data/com.droidshadow.companion/files/adb_prefs.json"
+
+// CompanionPrefsConfig represents unified ADB backup preferences persisted on both server and Companion app.
+type CompanionPrefsConfig struct {
+	CaptureHomescreen bool  `json:"capture_homescreen"`
+	UpdatedAt         int64 `json:"updated_at"`
+}
+
+// ReadCompanionPrefs reads adb_prefs.json from the Companion app's external files directory.
+// Returns (cfg, false, nil) if the file does not exist yet on the device.
+func (c *Client) ReadCompanionPrefs(ctx context.Context, serial string) (CompanionPrefsConfig, bool, error) {
+	cleanSerial := strings.TrimSpace(serial)
+	if cleanSerial == "" || strings.HasPrefix(cleanSerial, "-") {
+		return CompanionPrefsConfig{}, false, errors.New("invalid device serial")
+	}
+	cmd := fmt.Sprintf("cat -- %s", ShellQuote(companionPrefsRemotePath))
+	stdout, stderr, err := c.runner.Run(ctx, "-s", cleanSerial, "shell", cmd)
+	combined := combineADBOutput(stdout, stderr)
+	if err != nil {
+		lower := strings.ToLower(combined)
+		if strings.Contains(lower, "no such file") || strings.Contains(lower, "permission denied") {
+			return CompanionPrefsConfig{}, false, nil
+		}
+		return CompanionPrefsConfig{}, false, fmt.Errorf("adb read companion prefs: %s (%w)", combined, err)
+	}
+	trimmed := bytes.TrimSpace(stdout)
+	if len(trimmed) == 0 {
+		return CompanionPrefsConfig{}, false, nil
+	}
+	var cfg CompanionPrefsConfig
+	if err := json.Unmarshal(trimmed, &cfg); err != nil {
+		return CompanionPrefsConfig{}, false, fmt.Errorf("decode companion prefs: %w", err)
+	}
+	return cfg, true, nil
+}
+
+// PushCompanionPrefs broadcasts unified ADB backup preferences to AdbPrefsSyncReceiver on the device.
+func (c *Client) PushCompanionPrefs(ctx context.Context, serial string, cfg CompanionPrefsConfig) error {
+	cleanSerial := strings.TrimSpace(serial)
+	if cleanSerial == "" || strings.HasPrefix(cleanSerial, "-") {
+		return errors.New("invalid device serial")
+	}
+	cmd := fmt.Sprintf(
+		"am broadcast -n com.droidshadow.companion/.AdbPrefsSyncReceiver -a com.droidshadow.companion.ACTION_SYNC_ADB_PREFS --ez capture_homescreen %t --el updated_at %d",
+		cfg.CaptureHomescreen,
+		cfg.UpdatedAt,
+	)
+	stdout, stderr, err := c.runner.Run(ctx, "-s", cleanSerial, "shell", cmd)
+	combined := combineADBOutput(stdout, stderr)
+	if err != nil {
+		if combined != "" {
+			return fmt.Errorf("adb push companion prefs: %s (%w)", combined, err)
+		}
+		return fmt.Errorf("adb push companion prefs: %w", err)
+	}
+	return nil
+}
+
 func isSafeIdentifier(s string) bool {
 	if s == "" || s == "." || s == ".." {
 		return false

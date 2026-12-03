@@ -319,6 +319,15 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 			_, _ = fmt.Fprintf(w, "event: wireless_sync\ndata: %s\n\n", raw)
 		}
 	}
+	if srvPrefs, exists, err := s.readServerPrefs(); err == nil && exists {
+		if raw, err := json.Marshal(map[string]any{
+			"exists":             true,
+			"capture_homescreen": srvPrefs.CaptureHomescreen,
+			"updated_at":         srvPrefs.UpdatedAt,
+		}); err == nil {
+			_, _ = fmt.Fprintf(w, "event: adb_prefs\ndata: %s\n\n", raw)
+		}
+	}
 	flusher.Flush()
 
 	keepalive := time.NewTicker(20 * time.Second)

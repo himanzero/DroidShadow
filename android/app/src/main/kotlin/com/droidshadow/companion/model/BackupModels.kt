@@ -241,10 +241,28 @@ data class AdbExcludesPutReq(
 )
 
 @Serializable
+data class AdbPrefsResp(
+    val serial: String = "",
+    val exists: Boolean = false,
+    @SerialName("capture_homescreen") val captureHomescreen: Boolean = false,
+    @SerialName("updated_at") val updatedAt: Long = 0L,
+    val ok: Boolean = false,
+    @SerialName("pushed_to_device") val pushedToDevice: Boolean = false,
+)
+
+@Serializable
+data class AdbPrefsPutReq(
+    val serial: String = "",
+    @SerialName("capture_homescreen") val captureHomescreen: Boolean,
+    @SerialName("updated_at") val updatedAt: Long = 0L,
+)
+
+@Serializable
 data class TriggerPcAdbBackupReq(
     @SerialName("include_companion") val includeCompanion: Boolean = false,
     @SerialName("device_id") val deviceId: String = "",
     val excludes: List<String>? = null,
+    @SerialName("capture_homescreen") val captureHomescreen: Boolean? = null,
 )
 
 @Serializable

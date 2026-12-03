@@ -3,6 +3,8 @@ package com.droidshadow.companion.net
 import com.droidshadow.companion.model.AdbDeviceIdentityResp
 import com.droidshadow.companion.model.AdbExcludesPutReq
 import com.droidshadow.companion.model.AdbExcludesResp
+import com.droidshadow.companion.model.AdbPrefsPutReq
+import com.droidshadow.companion.model.AdbPrefsResp
 import com.droidshadow.companion.model.ChunkPutResp
 import com.droidshadow.companion.model.ChunksExistsReq
 import com.droidshadow.companion.model.ChunksExistsResp
@@ -275,6 +277,51 @@ object DroidShadowClient {
         return json.decodeFromString(AdbExcludesResp.serializer(), raw)
     }
 
+    fun fetchAdbPrefs(
+        baseUrl: String,
+        token: String,
+        mtlsStore: MTLSStore? = null,
+    ): AdbPrefsResp {
+        val mtls = mtlsConfigIfNeeded(baseUrl, mtlsStore)
+        val raw = request(
+            method = "GET",
+            url = "${normalizeBase(baseUrl)}/api/v1/adb/prefs",
+            token = token,
+            bodyBytes = null,
+            contentType = null,
+            sslSocketFactory = mtls?.sslSocketFactory,
+            hostnameVerifier = mtls?.hostnameVerifier,
+        )
+        return json.decodeFromString(AdbPrefsResp.serializer(), raw)
+    }
+
+    fun pushAdbPrefs(
+        baseUrl: String,
+        token: String,
+        captureHomescreen: Boolean,
+        updatedAt: Long,
+        mtlsStore: MTLSStore? = null,
+    ): AdbPrefsResp {
+        val mtls = mtlsConfigIfNeeded(baseUrl, mtlsStore)
+        val payload = json.encodeToString(
+            AdbPrefsPutReq.serializer(),
+            AdbPrefsPutReq(
+                captureHomescreen = captureHomescreen,
+                updatedAt = updatedAt,
+            ),
+        )
+        val raw = request(
+            method = "PUT",
+            url = "${normalizeBase(baseUrl)}/api/v1/adb/prefs",
+            token = token,
+            bodyBytes = payload.toByteArray(StandardCharsets.UTF_8),
+            contentType = "application/json",
+            sslSocketFactory = mtls?.sslSocketFactory,
+            hostnameVerifier = mtls?.hostnameVerifier,
+        )
+        return json.decodeFromString(AdbPrefsResp.serializer(), raw)
+    }
+
     fun fetchAdbDeviceIdentity(
         baseUrl: String,
         token: String,
@@ -328,6 +375,7 @@ object DroidShadowClient {
         deviceId: String,
         mtlsStore: MTLSStore? = null,
         excludes: List<String>? = null,
+        captureHomescreen: Boolean? = null,
     ): PcAdbBackupStatusResp {
         val mtls = mtlsConfigIfNeeded(baseUrl, mtlsStore)
         val payload = json.encodeToString(
@@ -336,6 +384,7 @@ object DroidShadowClient {
                 includeCompanion = false,
                 deviceId = deviceId.trim(),
                 excludes = excludes,
+                captureHomescreen = captureHomescreen,
             ),
         )
         val body = payload.toByteArray(StandardCharsets.UTF_8)

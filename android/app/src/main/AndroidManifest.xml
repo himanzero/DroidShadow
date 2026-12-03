@@ -70,6 +70,14 @@
         </receiver>
 
         <receiver
+            android:name=".AdbPrefsSyncReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.droidshadow.companion.ACTION_SYNC_ADB_PREFS" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
             android:name=".sms.SmsDeliverReceiver"
             android:exported="true"
             android:permission="android.permission.BROADCAST_SMS">

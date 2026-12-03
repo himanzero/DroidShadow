@@ -4,6 +4,7 @@ import type {
   ADBBackupState,
   ADBDevicesResponse,
   ADBDeviceView,
+  ADBPrefsEvent,
   PairedDevicesResponse,
   Snapshot,
   WirelessSyncState,
@@ -11,10 +12,12 @@ import type {
 import {
   cancelADBBackup,
   fetchADBExcludes,
+  fetchADBPrefs,
   fetchADBScreenState,
   fetchPairedDevices,
   installCompanionAPK,
   pushADBExcludes,
+  pushADBPrefs,
 } from '../lib/api';
 import { formatBytes, formatRelativeTime } from '../lib/format';
 import { EditorialCard } from './EditorialCard';
@@ -26,12 +29,56 @@ import { SetupGuideModal, type GuideTab } from './SetupGuideModal';
 import { WarningsModal } from './WarningsModal';
 
 const ADB_EXCLUDES_STORAGE_KEY = 'droidshadow.adb.excludes.v1';
+const ADB_PREFS_STORAGE_KEY = 'droidshadow.adb.prefs.v1';
+const LEGACY_CAPTURE_HOMESCREEN_KEY = 'droidshadow.captureHomescreen';
 const FALLBACK_DEFAULT_EXCLUDES = ['.thumbnails', 'DCIM/.thumbnails', '*.tmp', '.[Cc]ache', '[Cc]ache'];
 
 interface ExcludesStorageState {
   items: string[];
   updatedAt: number;
   customized: boolean;
+}
+
+interface AdbPrefsStorageState {
+  captureHomescreen: boolean;
+  updatedAt: number;
+  customized: boolean;
+}
+
+function loadSavedPrefs(): AdbPrefsStorageState {
+  try {
+    const raw = window.localStorage.getItem(ADB_PREFS_STORAGE_KEY);
+    if (raw !== null) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && typeof parsed.captureHomescreen === 'boolean') {
+        return {
+          captureHomescreen: parsed.captureHomescreen,
+          updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
+          customized: Boolean(parsed.customized),
+        };
+      }
+    }
+    const legacy = window.localStorage.getItem(LEGACY_CAPTURE_HOMESCREEN_KEY);
+    if (legacy === '1' || legacy === '0') {
+      return {
+        captureHomescreen: legacy === '1',
+        updatedAt: 1,
+        customized: true,
+      };
+    }
+  } catch {
+    // Ignore storage read errors and fall back to defaults.
+  }
+  return { captureHomescreen: false, updatedAt: 0, customized: false };
+}
+
+function savePrefsToStorage(state: AdbPrefsStorageState): void {
+  try {
+    window.localStorage.setItem(ADB_PREFS_STORAGE_KEY, JSON.stringify(state));
+    window.localStorage.setItem(LEGACY_CAPTURE_HOMESCREEN_KEY, state.captureHomescreen ? '1' : '0');
+  } catch {
+    // Ignore storage quota errors.
+  }
 }
 
 function loadSavedExcludes(defaults: string[]): ExcludesStorageState {
@@ -83,6 +130,7 @@ interface VaultStageProps {
   latestSnapshot: Snapshot | null;
   adbDevices: ADBDevicesResponse | null;
   adbBackup: ADBBackupState;
+  adbPrefs?: ADBPrefsEvent | null;
   wirelessSync?: WirelessSyncState | null;
   onStartBackup: (serial?: string, excludes?: string[], captureHomescreen?: boolean) => void;
   onRefreshDevices?: () => void;
@@ -92,6 +140,7 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   latestSnapshot,
   adbDevices,
   adbBackup,
+  adbPrefs,
   wirelessSync,
   onStartBackup,
   onRefreshDevices,
@@ -127,21 +176,22 @@ export const VaultStage: React.FC<VaultStageProps> = ({
       dlg.close();
     }
   }, [lockPrompt]);
-  const [captureHomescreen, setCaptureHomescreen] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('droidshadow.captureHomescreen') === '1';
-    } catch {
-      return false;
-    }
-  });
-  const toggleCaptureHomescreen = (checked: boolean) => {
-    setCaptureHomescreen(checked);
-    try {
-      localStorage.setItem('droidshadow.captureHomescreen', checked ? '1' : '0');
-    } catch {
-      // Ignore storage errors.
-    }
-  };
+  const [prefsState, setPrefsState] = useState<AdbPrefsStorageState>(() => loadSavedPrefs());
+  const captureHomescreen = prefsState.captureHomescreen;
+  const toggleCaptureHomescreen = useCallback((checked: boolean) => {
+    const updatedAt = Date.now();
+    const nextState: AdbPrefsStorageState = {
+      captureHomescreen: checked,
+      updatedAt,
+      customized: true,
+    };
+    setPrefsState(nextState);
+    savePrefsToStorage(nextState);
+    const activeSerial = readySerialRef.current ?? '';
+    void pushADBPrefs(activeSerial, checked, updatedAt).catch(() => {
+      // Non-blocking: local preference will re-sync on next device connect or backup.
+    });
+  }, []);
   const [installingApk, setInstallingApk] = useState(false);
   const [pairedInfo, setPairedInfo] = useState<PairedDevicesResponse | null>(null);
   const [dismissedSyncKey, setDismissedSyncKey] = useState<string | null>(null);
@@ -309,6 +359,58 @@ export const VaultStage: React.FC<VaultStageProps> = ({
     [serverDefaultExcludes],
   );
 
+  const syncPrefsWithDevice = useCallback(async (serial: string): Promise<boolean> => {
+    const latestLocal = loadSavedPrefs();
+    try {
+      const remote = await fetchADBPrefs(serial);
+      if (
+        remote.exists &&
+        (remote.updated_at >= latestLocal.updatedAt || !latestLocal.customized)
+      ) {
+        const synced: AdbPrefsStorageState = {
+          captureHomescreen: Boolean(remote.capture_homescreen),
+          updatedAt: remote.updated_at,
+          customized: true,
+        };
+        setPrefsState(synced);
+        savePrefsToStorage(synced);
+        return synced.captureHomescreen;
+      }
+      if (
+        latestLocal.customized &&
+        (!remote.exists || latestLocal.updatedAt > remote.updated_at)
+      ) {
+        const pushTs = latestLocal.updatedAt > 1 ? latestLocal.updatedAt : Date.now();
+        if (pushTs !== latestLocal.updatedAt) {
+          const stamped: AdbPrefsStorageState = { ...latestLocal, updatedAt: pushTs };
+          setPrefsState(stamped);
+          savePrefsToStorage(stamped);
+        }
+        await pushADBPrefs(serial, latestLocal.captureHomescreen, pushTs);
+        return latestLocal.captureHomescreen;
+      }
+    } catch {
+      // Non-blocking: keep local preference on transient error.
+    }
+    return latestLocal.captureHomescreen;
+  }, []);
+
+  useEffect(() => {
+    if (!adbPrefs || !adbPrefs.exists) {
+      return;
+    }
+    const latestLocal = loadSavedPrefs();
+    if (adbPrefs.updated_at >= latestLocal.updatedAt || !latestLocal.customized) {
+      const synced: AdbPrefsStorageState = {
+        captureHomescreen: Boolean(adbPrefs.capture_homescreen),
+        updatedAt: adbPrefs.updated_at,
+        customized: true,
+      };
+      setPrefsState(synced);
+      savePrefsToStorage(synced);
+    }
+  }, [adbPrefs]);
+
   useEffect(() => {
     if (wirelessSync?.state !== 'committed') {
       return;
@@ -351,6 +453,7 @@ export const VaultStage: React.FC<VaultStageProps> = ({
       if (lastSyncedSerialRef.current !== '__server__') {
         lastSyncedSerialRef.current = '__server__';
         void syncExcludesWithDevice('');
+        void syncPrefsWithDevice('');
       }
       return;
     }
@@ -359,7 +462,8 @@ export const VaultStage: React.FC<VaultStageProps> = ({
     }
     lastSyncedSerialRef.current = serial;
     void syncExcludesWithDevice(serial);
-  }, [readyDevice?.serial, syncExcludesWithDevice]);
+    void syncPrefsWithDevice(serial);
+  }, [readyDevice?.serial, syncExcludesWithDevice, syncPrefsWithDevice]);
 
   const triggerEmblemBounce = useCallback(() => {
     setSparkling(true);
@@ -786,20 +890,23 @@ export const VaultStage: React.FC<VaultStageProps> = ({
               onClick={() => {
                 if (!readyDevice || startingBackup) return;
                 setStartingBackup(true);
-                void syncExcludesWithDevice(readyDevice.serial)
-                  .then(async (latest) => {
-                    if (captureHomescreen) {
+                void Promise.all([
+                  syncExcludesWithDevice(readyDevice.serial),
+                  syncPrefsWithDevice(readyDevice.serial),
+                ])
+                  .then(async ([latestExcludes, latestCaptureHomescreen]) => {
+                    if (latestCaptureHomescreen) {
                       try {
                         const screen = await fetchADBScreenState(readyDevice.serial);
                         if (!screen.unlocked) {
-                          setLockPrompt({ serial: readyDevice.serial, excludes: latest });
+                          setLockPrompt({ serial: readyDevice.serial, excludes: latestExcludes });
                           return;
                         }
                       } catch {
                         // Fall through to backup if screen-state check fails.
                       }
                     }
-                    onStartBackup(readyDevice.serial, latest, captureHomescreen);
+                    onStartBackup(readyDevice.serial, latestExcludes, latestCaptureHomescreen);
                   })
                   .finally(() => setStartingBackup(false));
               }}

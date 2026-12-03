@@ -47,6 +47,7 @@ import {
   subscribeEvents,
   type ADBBackupState,
   type ADBDevicesResponse,
+  type ADBPrefsEvent,
   type DrillJobState,
   type HealthResponse,
   type RestoreJobState,
@@ -95,6 +96,7 @@ export const App: React.FC = () => {
   const [selectedSnapshotId, setSelectedSnapshotId] = useState<string | null>(null);
   const [snapshotDetail, setSnapshotDetail] = useState<Snapshot | null>(null);
   const [adbDevices, setAdbDevices] = useState<ADBDevicesResponse | null>(null);
+  const [adbPrefs, setAdbPrefs] = useState<ADBPrefsEvent | null>(null);
   const [adbBackup, setAdbBackup] = useState<ADBBackupState>(INITIAL_ADB_STATE);
   const [restoreState, setRestoreState] = useState<RestoreJobState>(INITIAL_RESTORE_STATE);
   const [drillState, setDrillState] = useState<DrillJobState>(INITIAL_DRILL_STATE);
@@ -194,6 +196,9 @@ export const App: React.FC = () => {
       },
       onADBDevices: (devs) => {
         setAdbDevices(devs);
+      },
+      onADBPrefs: (prefs) => {
+        setAdbPrefs(prefs);
       },
       onSnapshotCommitted: (snap) => {
         void refreshAll().then(() => {
@@ -581,6 +586,7 @@ export const App: React.FC = () => {
                 latestSnapshot={snapshots[0] ?? null}
                 adbDevices={adbDevices}
                 adbBackup={adbBackup}
+                adbPrefs={adbPrefs}
                 wirelessSync={wirelessSync}
                 onStartBackup={handleStartBackup}
                 onRefreshDevices={() => {

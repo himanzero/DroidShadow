@@ -115,7 +115,10 @@
     <string name="mode_pc_adb_title">方法 2: PC 側 ADB バックアップを起動</string>
     <string name="mode_pc_adb_notice">USB または Wi-Fi ADB 経由で PC から Android/data・Android/obb を含む全ストレージを取得します。USB 接続またはワイヤレスデバッグの有効化・ペアリングが必要です。</string>
     <string name="btn_trigger_pc_adb">PC ADB バックアップを開始</string>
+    <string name="capture_homescreen_label">ホーム画面のレイアウトも保存</string>
+    <string name="capture_homescreen_hint">PC 側と双方向同期；画面ロック解除が必要で、自動でホーム画面に戻り全ページを撮影します</string>
     <string name="pc_adb_starting">PC 側 ADB バックアップを要求中…</string>
+    <string name="pc_adb_progress_homescreen">PC がホーム画面を撮影中（%1$d ページ目）…</string>
     <string name="pc_adb_progress_scan">PC が ADB で端末をスキャン中…</string>
     <string name="pc_adb_progress_pull">PC がファイルを転送中: %1$d / %2$d</string>
     <string name="pc_adb_progress_apps">PC がアプリ一覧をエクスポート中…</string>

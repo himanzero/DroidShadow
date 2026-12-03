@@ -115,7 +115,10 @@
     <string name="mode_pc_adb_title">Modo 2: Iniciar respaldo ADB en PC</string>
     <string name="mode_pc_adb_notice">Solicita al PC extraer todo el almacenamiento por USB o Wi-Fi ADB, incluidos Android/data y Android/obb. Requiere cable USB o depuración inalámbrica emparejada.</string>
     <string name="btn_trigger_pc_adb">Iniciar respaldo ADB en PC</string>
+    <string name="capture_homescreen_label">Capturar diseño de pantalla de inicio</string>
+    <string name="capture_homescreen_hint">Sincronizado con el PC; requiere pantalla desbloqueada, vuelve al inicio y captura cada página</string>
     <string name="pc_adb_starting">Solicitando respaldo ADB al PC…</string>
+    <string name="pc_adb_progress_homescreen">El PC está capturando la pantalla de inicio (página %1$d)…</string>
     <string name="pc_adb_progress_scan">El PC está escaneando vía ADB…</string>
     <string name="pc_adb_progress_pull">El PC transfiriendo archivos: %1$d / %2$d</string>
     <string name="pc_adb_progress_apps">El PC exportando apps instaladas…</string>
