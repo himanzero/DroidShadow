@@ -6,8 +6,11 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/pem"
 	"io"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestManagerLifecyclePairingRevocationAndMTLS(t *testing.T) {
@@ -163,5 +167,84 @@ func TestManagerLifecyclePairingRevocationAndMTLS(t *testing.T) {
 	_ = resp2.Body.Close()
 	if resp2.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected 401 after revocation, got %d", resp2.StatusCode)
+	}
+}
+
+func TestTLSConfigRefreshesStaleCertWithoutSNI(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tls")
+	mgr, err := NewManager(dir)
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+
+	// Replace the cached and on-disk server cert with a stale cert that only covers 192.0.2.99
+	// (missing 127.0.0.1 and current LAN IPs) to simulate a host IP change after startup.
+	staleKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey failed: %v", err)
+	}
+	now := time.Now().UTC()
+	staleTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(9999),
+		Subject:      pkix.Name{CommonName: "Stale Server"},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses:  []net.IP{net.ParseIP("192.0.2.99")},
+	}
+	staleDER, err := x509.CreateCertificate(rand.Reader, staleTmpl, mgr.caCert, &staleKey.PublicKey, mgr.caKey)
+	if err != nil {
+		t.Fatalf("CreateCertificate failed: %v", err)
+	}
+	staleLeaf, err := x509.ParseCertificate(staleDER)
+	if err != nil {
+		t.Fatalf("ParseCertificate failed: %v", err)
+	}
+	staleCertPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: staleDER})
+	staleKeyDER, err := x509.MarshalECPrivateKey(staleKey)
+	if err != nil {
+		t.Fatalf("MarshalECPrivateKey failed: %v", err)
+	}
+	staleKeyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: staleKeyDER})
+	if err := os.WriteFile(filepath.Join(dir, "server.crt"), staleCertPEM, 0o600); err != nil {
+		t.Fatalf("WriteFile server.crt failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "server.key"), staleKeyPEM, 0o600); err != nil {
+		t.Fatalf("WriteFile server.key failed: %v", err)
+	}
+
+	mgr.mu.Lock()
+	mgr.serverCert = tls.Certificate{
+		Certificate: [][]byte{staleDER, mgr.caCert.Raw},
+		PrivateKey:  staleKey,
+		Leaf:        staleLeaf,
+	}
+	mgr.mu.Unlock()
+
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "refreshed-ok")
+	}))
+	srv.TLS = mgr.TLSConfig()
+	srv.StartTLS()
+	defer srv.Close()
+
+	caPool := x509.NewCertPool()
+	caPool.AddCert(mgr.caCert)
+	client := &http.Client{
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{RootCAs: caPool},
+		},
+	}
+
+	// httptest.Server.URL uses 127.0.0.1 (IP literal -> empty SNI ServerName).
+	resp, err := client.Get(srv.URL)
+	if err != nil {
+		t.Fatalf("GET without SNI failed after stale cert: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || strings.TrimSpace(string(body)) != "refreshed-ok" {
+		t.Fatalf("expected 200 refreshed-ok, got %d (%q)", resp.StatusCode, string(body))
 	}
 }

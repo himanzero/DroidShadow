@@ -351,14 +351,15 @@ func (m *Manager) caPoolLocked() *x509.CertPool {
 // TLSConfig returns a server tls.Config presenting the server+CA chain and verifying
 // client certificates when supplied (so /api/v1/pair/exchange can proceed unauthenticated
 // via pairing_token while other endpoints enforce IsCertAuthorized).
-// GetCertificate dynamically refreshes the server certificate SANs if the host's LAN IPs change.
+// GetConfigForClient dynamically refreshes the server certificate SANs even when clients
+// connect by IP literal without SNI (where crypto/tls skips GetCertificate if Certificates is non-empty).
 func (m *Manager) TLSConfig() *tls.Config {
 	m.mu.RLock()
 	cert := m.serverCert
 	pool := m.caPoolLocked()
 	m.mu.RUnlock()
 
-	return &tls.Config{
+	baseCfg := &tls.Config{
 		MinVersion:   tls.VersionTLS12,
 		Certificates: []tls.Certificate{cert},
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
@@ -367,6 +368,20 @@ func (m *Manager) TLSConfig() *tls.Config {
 		ClientAuth: tls.VerifyClientCertIfGiven,
 		ClientCAs:  pool,
 	}
+	baseCfg.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		fresh, err := m.currentServerCertificate()
+		if err != nil {
+			return nil, err
+		}
+		if fresh.Leaf != nil && cert.Leaf != nil && fresh.Leaf == cert.Leaf {
+			return nil, nil
+		}
+		cfg := baseCfg.Clone()
+		cfg.GetConfigForClient = nil
+		cfg.Certificates = []tls.Certificate{*fresh}
+		return cfg, nil
+	}
+	return baseCfg
 }
 
 func (m *Manager) currentServerCertificate() (*tls.Certificate, error) {
