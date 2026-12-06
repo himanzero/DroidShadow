@@ -68,7 +68,26 @@ func (s *Server) resolveADBClient() (*adb.Client, error) {
 	if s.adbClient != nil {
 		return s.adbClient, nil
 	}
-	return adb.NewClient("")
+	s.resolvedADBMu.Lock()
+	defer s.resolvedADBMu.Unlock()
+	if s.resolvedADBClient != nil {
+		return s.resolvedADBClient, nil
+	}
+	client, err := adb.NewClient("")
+	if err != nil {
+		return nil, err
+	}
+	s.resolvedADBClient = client
+	return client, nil
+}
+
+func (s *Server) currentADBClient() *adb.Client {
+	if s.adbClient != nil {
+		return s.adbClient
+	}
+	s.resolvedADBMu.Lock()
+	defer s.resolvedADBMu.Unlock()
+	return s.resolvedADBClient
 }
 
 func applyDeviceInfo(view *ADBDeviceView, info adb.DeviceInfo) {

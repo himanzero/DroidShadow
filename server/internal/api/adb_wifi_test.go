@@ -446,3 +446,22 @@ func TestHandleADBRestartServer(t *testing.T) {
 		t.Fatalf("expected no extra kill/start during active backup, got kill=%d start=%d", runner.killCount, runner.startCount)
 	}
 }
+
+type ownedServerMockRunner struct {
+	mockADBRunner
+	killOwnedCalls int
+}
+
+func (r *ownedServerMockRunner) KillOwnedServer(_ context.Context) (bool, error) {
+	r.killOwnedCalls++
+	return true, nil
+}
+
+func TestServerCloseKillsOwnedADBServer(t *testing.T) {
+	runner := &ownedServerMockRunner{}
+	srv := NewServerWithOptions(nil, "", WithADBClient(adb.NewClientWithRunner(runner)))
+	srv.Close()
+	if runner.killOwnedCalls != 1 {
+		t.Fatalf("expected Server.Close to invoke KillOwnedServer once, got %d", runner.killOwnedCalls)
+	}
+}

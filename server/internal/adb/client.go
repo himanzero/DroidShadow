@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"droidshadow/server/internal/repo"
@@ -36,12 +37,20 @@ type Runner interface {
 }
 
 // ExecRunner invokes the local adb binary via os/exec.
+// It also tracks whether the local adb daemon was already listening before
+// this runner first invoked adb, so owned daemons can be cleaned up on exit.
 type ExecRunner struct {
 	ADBPath string
+
+	probeOnce         sync.Once
+	serverPreexisting bool
+	serverUsed        atomic.Bool
+	probeFn           func(addr string) bool
 }
 
 // Run executes adb with args and captures stdout and stderr.
 func (e *ExecRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, error) {
+	e.noteBeforeExec(args)
 	cmd := exec.CommandContext(ctx, e.ADBPath, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -52,6 +61,7 @@ func (e *ExecRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, e
 
 // Stream starts adb with args and returns its stdout pipe alongside a wait/stderr finalizer.
 func (e *ExecRunner) Stream(ctx context.Context, args ...string) (io.ReadCloser, func() ([]byte, error), error) {
+	e.noteBeforeExec(args)
 	cmd := exec.CommandContext(ctx, e.ADBPath, args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -67,6 +77,67 @@ func (e *ExecRunner) Stream(ctx context.Context, args ...string) (io.ReadCloser,
 		return stderr.Bytes(), err
 	}
 	return stdout, wait, nil
+}
+
+func (e *ExecRunner) isPortListening(addr string) bool {
+	if e.probeFn != nil {
+		return e.probeFn(addr)
+	}
+	conn, err := net.DialTimeout("tcp", addr, 150*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
+func adbServerAddress() string {
+	port := "5037"
+	if raw := strings.TrimSpace(os.Getenv("ANDROID_ADB_SERVER_PORT")); raw != "" {
+		if p, err := strconv.Atoi(raw); err == nil && p >= 1 && p <= 65535 {
+			port = strconv.Itoa(p)
+		}
+	}
+	return net.JoinHostPort("127.0.0.1", port)
+}
+
+func isServerCommand(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "version", "help", "kill-server":
+		return false
+	default:
+		return true
+	}
+}
+
+func (e *ExecRunner) noteBeforeExec(args []string) {
+	if !isServerCommand(args) {
+		return
+	}
+	e.probeOnce.Do(func() {
+		e.serverPreexisting = e.isPortListening(adbServerAddress())
+	})
+	e.serverUsed.Store(true)
+}
+
+// KillOwnedServer stops the local adb daemon (`adb kill-server`) only if this
+// runner invoked a server-using adb command and no adb daemon was already
+// listening when it first did so.
+func (e *ExecRunner) KillOwnedServer(ctx context.Context) (bool, error) {
+	if !e.serverUsed.Load() || e.serverPreexisting {
+		return false, nil
+	}
+	if !e.isPortListening(adbServerAddress()) {
+		return false, nil
+	}
+	_, stderr, err := e.Run(ctx, "kill-server")
+	if err != nil {
+		return false, fmt.Errorf("adb kill-server: %w (stderr: %s)", err, strings.TrimSpace(string(stderr)))
+	}
+	return true, nil
 }
 
 // Device represents an entry reported by `adb devices -l`.
@@ -1168,6 +1239,25 @@ func (c *Client) DiscoverMDNS(ctx context.Context) ([]MDNSService, error) {
 		})
 	}
 	return services, nil
+}
+
+// OwnedServerKiller is an optional interface implemented by runners that track
+// whether they launched the local adb daemon and can clean it up on exit.
+type OwnedServerKiller interface {
+	KillOwnedServer(ctx context.Context) (bool, error)
+}
+
+// KillOwnedServer stops the local adb daemon if this client's runner launched it
+// (i.e. no adb server was listening prior to this client's first server command).
+func (c *Client) KillOwnedServer(ctx context.Context) (bool, error) {
+	if c == nil || c.runner == nil {
+		return false, nil
+	}
+	killer, ok := c.runner.(OwnedServerKiller)
+	if !ok {
+		return false, nil
+	}
+	return killer.KillOwnedServer(ctx)
 }
 
 // RestartServer restarts the local adb daemon (`adb kill-server` followed by `adb start-server`).

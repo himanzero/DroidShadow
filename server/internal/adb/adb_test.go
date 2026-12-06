@@ -2349,3 +2349,107 @@ func TestEnsureWirelessTransportReadyPrefersHostPort(t *testing.T) {
 		t.Fatalf("expected fallback to online mDNS serial, got %q", got3)
 	}
 }
+
+func writeFakeADBScript(t *testing.T, logPath string) string {
+	t.Helper()
+	binPath := filepath.Join(t.TempDir(), "adb")
+	script := fmt.Sprintf("#!/bin/sh\necho \"$*\" >> %q\nexit 0\n", logPath)
+	if err := os.WriteFile(binPath, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake adb: %v", err)
+	}
+	return binPath
+}
+
+func TestExecRunnerKillOwnedServer(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Pre-existing server: must NOT kill-server on exit.
+	log1 := filepath.Join(t.TempDir(), "adb1.log")
+	r1 := &ExecRunner{
+		ADBPath: writeFakeADBScript(t, log1),
+		probeFn: func(string) bool { return true },
+	}
+	c1 := NewClientWithRunner(r1)
+	if _, _, err := r1.Run(ctx, "devices"); err != nil {
+		t.Fatalf("r1.Run devices: %v", err)
+	}
+	killed, err := c1.KillOwnedServer(ctx)
+	if err != nil {
+		t.Fatalf("c1.KillOwnedServer: %v", err)
+	}
+	if killed {
+		t.Fatalf("expected pre-existing adb server not to be killed")
+	}
+	out1, _ := os.ReadFile(log1)
+	if strings.Contains(string(out1), "kill-server") {
+		t.Fatalf("unexpected kill-server invocation for pre-existing server: %s", string(out1))
+	}
+
+	// 2. Non-server command only (`version`): must NOT kill-server.
+	log2 := filepath.Join(t.TempDir(), "adb2.log")
+	r2 := &ExecRunner{
+		ADBPath: writeFakeADBScript(t, log2),
+		probeFn: func(string) bool { return false },
+	}
+	c2 := NewClientWithRunner(r2)
+	if _, _, err := r2.Run(ctx, "version"); err != nil {
+		t.Fatalf("r2.Run version: %v", err)
+	}
+	killed, err = c2.KillOwnedServer(ctx)
+	if err != nil || killed {
+		t.Fatalf("expected no kill after version-only command, got killed=%v err=%v", killed, err)
+	}
+
+	// 3. Owned server launched during run: must invoke kill-server once.
+	log3 := filepath.Join(t.TempDir(), "adb3.log")
+	listening := false
+	r3 := &ExecRunner{
+		ADBPath: writeFakeADBScript(t, log3),
+		probeFn: func(string) bool { return listening },
+	}
+	c3 := NewClientWithRunner(r3)
+	if _, _, err := r3.Run(ctx, "devices"); err != nil {
+		t.Fatalf("r3.Run devices: %v", err)
+	}
+	listening = true // simulate adb daemon started by `adb devices`
+	killed, err = c3.KillOwnedServer(ctx)
+	if err != nil {
+		t.Fatalf("c3.KillOwnedServer: %v", err)
+	}
+	if !killed {
+		t.Fatalf("expected owned adb server to be killed")
+	}
+	out3, _ := os.ReadFile(log3)
+	if !strings.Contains(string(out3), "kill-server") {
+		t.Fatalf("expected kill-server in log, got: %s", string(out3))
+	}
+
+	// 4. Owned server already stopped externally before exit: skip kill-server.
+	log4 := filepath.Join(t.TempDir(), "adb4.log")
+	r4 := &ExecRunner{
+		ADBPath: writeFakeADBScript(t, log4),
+		probeFn: func(string) bool { return false },
+	}
+	c4 := NewClientWithRunner(r4)
+	if _, _, err := r4.Run(ctx, "devices"); err != nil {
+		t.Fatalf("r4.Run devices: %v", err)
+	}
+	killed, err = c4.KillOwnedServer(ctx)
+	if err != nil || killed {
+		t.Fatalf("expected skip when port no longer listening, got killed=%v err=%v", killed, err)
+	}
+	out4, _ := os.ReadFile(log4)
+	if strings.Contains(string(out4), "kill-server") {
+		t.Fatalf("unexpected kill-server when port not listening: %s", string(out4))
+	}
+
+	// 5. ANDROID_ADB_SERVER_PORT resolution.
+	t.Setenv("ANDROID_ADB_SERVER_PORT", "5039")
+	if got := adbServerAddress(); got != "127.0.0.1:5039" {
+		t.Fatalf("expected 127.0.0.1:5039, got %q", got)
+	}
+	t.Setenv("ANDROID_ADB_SERVER_PORT", "invalid")
+	if got := adbServerAddress(); got != "127.0.0.1:5037" {
+		t.Fatalf("expected fallback 127.0.0.1:5037, got %q", got)
+	}
+}

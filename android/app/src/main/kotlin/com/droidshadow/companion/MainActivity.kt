@@ -1694,7 +1694,7 @@ private fun HeroCard() {
                 val versionLabel = remember(context) {
                     val vName = runCatching {
                         context.packageManager.getPackageInfo(context.packageName, 0).versionName
-                    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.1.2 (004)"
+                    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.1.2 (005)"
                     "v$vName"
                 }
                 Text(

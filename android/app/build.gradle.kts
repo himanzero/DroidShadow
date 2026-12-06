@@ -11,8 +11,8 @@ android {
     applicationId = "com.droidshadow.companion"
     minSdk = 24
     targetSdk = 35
-    versionCode = 6
-    versionName = "0.1.2 (004)"
+    versionCode = 7
+    versionName = "0.1.2 (005)"
   }
 
   base.archivesName = "DroidShadow-v0.1.0"

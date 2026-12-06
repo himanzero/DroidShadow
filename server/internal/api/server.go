@@ -90,8 +90,10 @@ type Server struct {
 	tlsAuth *tlsauth.Manager
 	tlsPort int
 
-	adbClient *adb.Client
-	adbMu     sync.Mutex
+	adbClient         *adb.Client
+	resolvedADBMu     sync.Mutex
+	resolvedADBClient *adb.Client
+	adbMu             sync.Mutex
 	adbState  ADBBackupState
 	adbCancel context.CancelFunc
 	adbWG     sync.WaitGroup
@@ -318,6 +320,12 @@ func (s *Server) Close() {
 	}
 	s.drillWG.Wait()
 
+	if adbClient := s.currentADBClient(); adbClient != nil {
+		killCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, _ = adbClient.KillOwnedServer(killCtx)
+		cancel()
+	}
+
 	if s.vault != nil {
 		_ = s.vault.Close()
 	}
@@ -392,7 +400,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if active == nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":         "ok",
-			"version":        "0.1.2 (004)",
+			"version":        "0.1.2 (005)",
 			"vault_state":    st.State,
 			"can_shutdown":   canShutdown,
 			"snapshots":      0,
@@ -411,7 +419,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":         "ok",
-		"version":        "0.1.2 (004)",
+		"version":        "0.1.2 (005)",
 		"vault_state":    st.State,
 		"can_shutdown":   canShutdown,
 		"repo_id":        active.RepoID(),
