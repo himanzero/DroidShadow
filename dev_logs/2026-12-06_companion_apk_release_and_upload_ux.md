@@ -7,7 +7,8 @@
 Previously, GitHub Actions (`release.yml`) built Linux, Windows, and macOS archives with bundled `adb`, but did not build or bundle the Android Companion APK. Additionally, `findCompanionAPK` hardcoded `DroidShadow-v0.1.0-debug.apk`, and clicking "Install Phone App" in the Web UI on source checkouts without a local Gradle build immediately surfaced a developer-centric error (`build android/ first with ./gradlew assembleDebug`).
 
 ## 2. Technical Decisions Made
-- **Environment-Driven Release Signing (`android/app/build.gradle.kts`)**:
+- **Environment-Driven Release Signing & Dynamic APK Naming (`android/app/build.gradle.kts`)**:
+  - Replaced the hardcoded `DroidShadow-v0.1.0` archive name with a dynamic version tag derived from `defaultConfig.versionName` (emitting `DroidShadow-v0.1.2-005-release.apk` / `DroidShadow-v0.1.2-005-debug.apk`).
   - Added a `release` `signingConfig` reading `DROIDSHADOW_KEYSTORE_PATH`, `DROIDSHADOW_KEYSTORE_PASSWORD`, `DROIDSHADOW_KEY_ALIAS`, and `DROIDSHADOW_KEY_PASSWORD`. When absent, local builds remain unaffected.
 - **GitHub Actions Android Job & Bundling (`.github/workflows/release.yml`, `scripts/build_macos_app.sh`)**:
   - Added `build-android` (`ubuntu-latest`, JDK 17): decodes `ANDROID_KEYSTORE_BASE64` and builds signed `assembleRelease` when all 4 signing secrets are configured, or falls back to `assembleDebug` otherwise.
@@ -35,3 +36,4 @@ Previously, GitHub Actions (`release.yml`) built Linux, Windows, and macOS archi
   - `ok droidshadow/server/internal/adb (8.865s)`
   - `ok droidshadow/server/internal/api (4.547s)`
   - `ok droidshadow/server/internal/webui (1.931s)`
+- `cd android && ./gradlew assembleDebug`: Passed (`BUILD SUCCESSFUL in 14s`), emitting `android/app/build/outputs/apk/debug/DroidShadow-v0.1.2-005-debug.apk`.

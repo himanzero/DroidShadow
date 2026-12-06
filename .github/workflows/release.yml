@@ -35,11 +35,11 @@ jobs:
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${RUNNER_TEMP}/release.jks"
             export DROIDSHADOW_KEYSTORE_PATH="${RUNNER_TEMP}/release.jks"
             ./gradlew testDebugUnitTest assembleRelease
-            cp app/build/outputs/apk/release/DroidShadow-v0.1.0-release.apk ../dist/android/DroidShadow-v0.1.0-release.apk
+            find app/build/outputs/apk/release -maxdepth 1 -type f -name 'DroidShadow-*.apk' ! -name '*-unsigned.apk' -exec cp {} ../dist/android/ \;
           else
             echo "No Android signing secrets configured: falling back to debug APK"
             ./gradlew testDebugUnitTest assembleDebug
-            cp app/build/outputs/apk/debug/DroidShadow-v0.1.0-debug.apk ../dist/android/DroidShadow-v0.1.0-debug.apk
+            cp app/build/outputs/apk/debug/DroidShadow-*.apk ../dist/android/
           fi
 
       - uses: actions/upload-artifact@v7
@@ -197,13 +197,19 @@ jobs:
 
       - name: Stage companion APK for macOS bundle
         run: |
-          if [ -f /tmp/android-apk/DroidShadow-v0.1.0-release.apk ]; then
-            mkdir -p android/app/build/outputs/apk/release
-            cp /tmp/android-apk/DroidShadow-v0.1.0-release.apk android/app/build/outputs/apk/release/
-          elif [ -f /tmp/android-apk/DroidShadow-v0.1.0-debug.apk ]; then
-            mkdir -p android/app/build/outputs/apk/debug
-            cp /tmp/android-apk/DroidShadow-v0.1.0-debug.apk android/app/build/outputs/apk/debug/
-          fi
+          for f in /tmp/android-apk/DroidShadow-*.apk; do
+            [ -f "$f" ] || continue
+            case "$f" in
+              *-release.apk)
+                mkdir -p android/app/build/outputs/apk/release
+                cp "$f" android/app/build/outputs/apk/release/
+                ;;
+              *)
+                mkdir -p android/app/build/outputs/apk/debug
+                cp "$f" android/app/build/outputs/apk/debug/
+                ;;
+            esac
+          done
 
       - name: Build DroidShadow.app with bundled ADB
         run: ./scripts/build_macos_app.sh --skip-web --adb /tmp/pt/platform-tools/adb

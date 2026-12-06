@@ -15,7 +15,11 @@ android {
     versionName = "0.1.2 (005)"
   }
 
-  base.archivesName = "DroidShadow-v0.1.0"
+  val apkVersionTag = (defaultConfig.versionName ?: "0.1.2")
+    .replace(" (", "-")
+    .replace(")", "")
+    .replace(" ", "-")
+  base.archivesName = "DroidShadow-v$apkVersionTag"
 
   signingConfigs {
     create("release") {

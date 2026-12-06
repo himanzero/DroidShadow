@@ -90,13 +90,13 @@ cat > "$OUT_APP/Contents/Info.plist" <<'EOF'
 </plist>
 EOF
 
-APK_RELEASE="$ROOT_DIR/android/app/build/outputs/apk/release/DroidShadow-v0.1.0-release.apk"
-APK_DEBUG="$ROOT_DIR/android/app/build/outputs/apk/debug/DroidShadow-v0.1.0-debug.apk"
-if [[ -f "$APK_RELEASE" ]]; then
-  cp "$APK_RELEASE" "$OUT_APP/Contents/Resources/DroidShadow-v0.1.0-release.apk"
+APK_RELEASE="$(find "$ROOT_DIR/android/app/build/outputs/apk/release" -maxdepth 1 -type f -name 'DroidShadow-*.apk' ! -name '*-unsigned.apk' 2>/dev/null | head -n 1 || true)"
+APK_DEBUG="$(find "$ROOT_DIR/android/app/build/outputs/apk/debug" -maxdepth 1 -type f -name 'DroidShadow-*.apk' 2>/dev/null | head -n 1 || true)"
+if [[ -n "$APK_RELEASE" && -f "$APK_RELEASE" ]]; then
+  cp "$APK_RELEASE" "$OUT_APP/Contents/Resources/$(basename "$APK_RELEASE")"
   echo "Bundled signed release companion APK into $OUT_APP/Contents/Resources"
-elif [[ -f "$APK_DEBUG" ]]; then
-  cp "$APK_DEBUG" "$OUT_APP/Contents/Resources/DroidShadow-v0.1.0-debug.apk"
+elif [[ -n "$APK_DEBUG" && -f "$APK_DEBUG" ]]; then
+  cp "$APK_DEBUG" "$OUT_APP/Contents/Resources/$(basename "$APK_DEBUG")"
   echo "Bundled debug companion APK into $OUT_APP/Contents/Resources"
 fi
 
