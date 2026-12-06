@@ -1,28 +1,35 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DedupVictoryCard } from './components/DedupVictoryCard';
-import { DiagnosticsPanel } from './components/DiagnosticsPanel';
+import { DevicesPanel } from './components/DevicesPanel';
 import { EditorialCard } from './components/EditorialCard';
+import { ExcludesModal } from './components/ExcludesModal';
 import { FileExplorer } from './components/FileExplorer';
 import {
-  CpuIcon,
+  ChevronRightIcon,
   GridIcon,
+  HomeIcon,
   LayersIcon,
   LockIcon,
-  MoonIcon,
   PowerIcon,
   RefreshIcon,
+  SettingsIcon,
+  ShieldOrbitEmblem,
   ShieldVaultIcon,
   SmartphoneIcon,
-  SunIcon,
   UsersIcon,
 } from './components/Icons';
 import { LiquidDot } from './components/LiquidDot';
+import { OnboardingGuide } from './components/OnboardingGuide';
 import { RestoreModal } from './components/RestoreModal';
+import { SettingsPanel } from './components/SettingsPanel';
+import { SetupGuideModal, type GuideMode } from './components/SetupGuideModal';
 import { SnapshotTimeline } from './components/SnapshotTimeline';
 import { StructuredViewer } from './components/StructuredViewer';
+import { ThemePicker } from './components/ThemePicker';
 import { TokenModal } from './components/TokenModal';
 import { VaultGate } from './components/VaultGate';
 import { VaultStage } from './components/VaultStage';
+import { WarningsModal } from './components/WarningsModal';
 import { LOCALE_OPTIONS, type Locale, useI18n } from './i18n';
 import {
   APIError,
@@ -31,6 +38,7 @@ import {
   deleteSnapshot,
   fetchADBBackupStatus,
   fetchADBDevices,
+  fetchADBScreenState,
   fetchDrillStatus,
   fetchHealth,
   fetchRestoreStatus,
@@ -59,10 +67,12 @@ import {
   type WirelessSyncState,
   UnauthorizedError,
 } from './lib/api';
-import { shortHash } from './lib/format';
+import { formatBytes, formatDateTime, shortHash } from './lib/format';
 import { getInitialTheme, toggleThemeWithIris, type Theme } from './lib/theme';
+import { useDeviceSyncState } from './lib/useDeviceSyncState';
 
-type WorkspaceTab = 'files' | 'personal' | 'apps' | 'device' | 'diagnostics';
+type NavSection = 'overview' | 'explore' | 'devices' | 'settings';
+type ExploreTab = 'files' | 'personal' | 'apps' | 'device';
 
 const INITIAL_ADB_STATE: ADBBackupState = {
   state: 'idle',
@@ -102,7 +112,8 @@ export const App: React.FC = () => {
   const [drillState, setDrillState] = useState<DrillJobState>(INITIAL_DRILL_STATE);
   const [wirelessSync, setWirelessSync] = useState<WirelessSyncState | null>(null);
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('files');
+  const [navSection, setNavSection] = useState<NavSection>('overview');
+  const [activeTab, setActiveTab] = useState<ExploreTab>('files');
   const [authNeeded, setAuthNeeded] = useState(false);
   const [authInvalid, setAuthInvalid] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -113,8 +124,14 @@ export const App: React.FC = () => {
   const [serverStopped, setServerStopped] = useState(false);
   const [timelineDrillOpen, setTimelineDrillOpen] = useState(false);
 
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideInitialMode, setGuideInitialMode] = useState<GuideMode>('choose');
+  const [excludesOpen, setExcludesOpen] = useState(false);
+  const [warningsOpen, setWarningsOpen] = useState(false);
+
   const tabPanelRef = useRef<HTMLDivElement>(null);
   const quitDialogRef = useRef<HTMLDialogElement>(null);
+  const lockDialogRef = useRef<HTMLDialogElement>(null);
 
   const handleUnauthorized = useCallback(() => {
     setAuthNeeded(true);
@@ -173,6 +190,16 @@ export const App: React.FC = () => {
     } finally {
       setLoading(false);
     }
+  }, []);
+
+  const refreshDevicesOnly = useCallback(() => {
+    fetchADBDevices()
+      .then((devs) => setAdbDevices(devs))
+      .catch((err: unknown) => {
+        if (err instanceof UnauthorizedError) {
+          setAuthNeeded(true);
+        }
+      });
   }, []);
 
   useEffect(() => {
@@ -257,6 +284,33 @@ export const App: React.FC = () => {
     },
     [],
   );
+
+  const isUnlocked = vaultStatus?.state === 'unlocked';
+
+  const deviceSync = useDeviceSyncState({
+    isUnlocked,
+    adbDevices,
+    adbPrefs,
+    latestSnapshotId: snapshots[0]?.id ?? null,
+    guideOpen,
+    onStartBackup: handleStartBackup,
+  });
+
+  // Sync native top-layer <dialog> for phone screen-unlock prompt when capturing homescreen.
+  useEffect(() => {
+    const dlg = lockDialogRef.current;
+    if (!dlg) return;
+    if (deviceSync.lockPrompt) {
+      if (!dlg.open) dlg.showModal();
+    } else if (dlg.open) {
+      dlg.close();
+    }
+  }, [deviceSync.lockPrompt]);
+
+  const openConnectWizard = useCallback((mode: GuideMode = 'choose') => {
+    setGuideInitialMode(mode);
+    setGuideOpen(true);
+  }, []);
 
   const handleStartRestore = useCallback(
     async (snapshotId: string, req: StartRestoreReq) => {
@@ -348,10 +402,12 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  const handleThemeToggle = useCallback(
-    (e: React.MouseEvent<HTMLButtonElement>) => {
-      const nextTheme: Theme = theme === 'alabaster' ? 'obsidian' : 'alabaster';
-      toggleThemeWithIris(nextTheme, e.clientX, e.clientY, setTheme);
+  const handleSelectTheme = useCallback(
+    (nextTheme: Theme, clientX: number, clientY: number) => {
+      if (nextTheme === theme) {
+        return;
+      }
+      toggleThemeWithIris(nextTheme, clientX, clientY, setTheme);
     },
     [theme],
   );
@@ -398,7 +454,7 @@ export const App: React.FC = () => {
     [refreshAll],
   );
 
-  const switchTab = useCallback((next: WorkspaceTab) => {
+  const switchTab = useCallback((next: ExploreTab) => {
     setActiveTab(next);
     window.requestAnimationFrame(() => {
       tabPanelRef.current?.focus({ preventScroll: true });
@@ -410,13 +466,10 @@ export const App: React.FC = () => {
     [snapshots, selectedSnapshotId],
   );
 
-  const isUnlocked = vaultStatus?.state === 'unlocked';
-
-  // Lazily load the selected snapshot's full file list only when the Files tab is active,
-  // since GET /api/v1/snapshots returns lightweight metadata summaries without `files`.
+  // Lazily load the selected snapshot's full file list only when Time Machine -> Files is active.
   const activeSnapshotId = selectedSnapshot?.id ?? null;
   useEffect(() => {
-    if (!isUnlocked || !activeSnapshotId || activeTab !== 'files') {
+    if (!isUnlocked || !activeSnapshotId || navSection !== 'explore' || activeTab !== 'files') {
       return;
     }
     if (snapshotDetail?.id === activeSnapshotId && Array.isArray(snapshotDetail.files)) {
@@ -437,7 +490,7 @@ export const App: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [isUnlocked, activeSnapshotId, activeTab, snapshotDetail]);
+  }, [isUnlocked, activeSnapshotId, navSection, activeTab, snapshotDetail]);
 
   const selectedSnapshotForFiles = useMemo(() => {
     if (!selectedSnapshot) {
@@ -449,14 +502,28 @@ export const App: React.FC = () => {
     return selectedSnapshot;
   }, [selectedSnapshot, snapshotDetail]);
 
+  const jobsRunning =
+    adbBackup.state === 'running' ||
+    restoreState.state === 'running' ||
+    drillState.state === 'running';
+  const hasConnectedOrPaired =
+    Boolean(deviceSync.readyDevice) ||
+    Boolean(deviceSync.pairedInfo && deviceSync.pairedInfo.devices.length > 0);
+  const recentSnapshots = snapshots.slice(0, 3);
+
   return (
     <>
       <div className="ds-backdrop" aria-hidden="true" />
       <div className="ds-shell">
         <header className="ds-header">
           <div className="ds-brand">
-            <h1 className="ds-wordmark font-serif-display">{t('app.name')}</h1>
-            <span className="ds-tagline">{t('app.tagline')}</span>
+            <span className="ds-brand-mark" aria-hidden="true">
+              <ShieldOrbitEmblem size={28} />
+            </span>
+            <div className="ds-brand-copy">
+              <h1 className="ds-wordmark font-serif-display">{t('app.name')}</h1>
+              <span className="ds-tagline">{t('app.tagline')}</span>
+            </div>
           </div>
 
           <div className="ds-header-actions">
@@ -470,29 +537,14 @@ export const App: React.FC = () => {
               </span>
             )}
 
-            {!serverStopped && isUnlocked && (
-              <button
-                type="button"
-                className="editorial-btn"
-                disabled={adbBackup.state === 'running' || restoreState.state === 'running' || drillState.state === 'running'}
-                onClick={() => void handleLockVault()}
-              >
-                <LockIcon size={14} />
-                <span>{t('header.lockVault')}</span>
-              </button>
-            )}
+            <ThemePicker theme={theme} onSelectTheme={handleSelectTheme} variant="header" />
 
             <select
-              className="editorial-btn"
+              className="editorial-btn ds-lang-select"
               value={locale}
               onChange={(e) => setLocale(e.target.value as Locale)}
               title={t('header.switchLang')}
               aria-label={t('header.switchLang')}
-              style={{
-                paddingInline: 10,
-                fontSize: 12,
-                cursor: 'pointer',
-              }}
             >
               {LOCALE_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -500,51 +552,6 @@ export const App: React.FC = () => {
                 </option>
               ))}
             </select>
-
-            <button
-              type="button"
-              className="editorial-btn editorial-btn-icon"
-              onClick={handleThemeToggle}
-              title={
-                theme === 'alabaster'
-                  ? t('header.switchToObsidian')
-                  : t('header.switchToAlabaster')
-              }
-              aria-label={
-                theme === 'alabaster'
-                  ? t('header.switchToObsidian')
-                  : t('header.switchToAlabaster')
-              }
-            >
-              {theme === 'alabaster' ? <MoonIcon size={15} /> : <SunIcon size={15} />}
-            </button>
-
-            {!serverStopped && (
-              <button
-                type="button"
-                className="editorial-btn"
-                disabled={loading}
-                onClick={() => void refreshAll()}
-              >
-                <RefreshIcon size={14} />
-                <span>{t('header.refresh')}</span>
-              </button>
-            )}
-
-            {!serverStopped && health?.can_shutdown && (
-              <button
-                type="button"
-                className="editorial-btn"
-                disabled={adbBackup.state === 'running' || restoreState.state === 'running' || drillState.state === 'running'}
-                onClick={() => {
-                  setQuitError(null);
-                  setQuitDialogOpen(true);
-                }}
-              >
-                <PowerIcon size={14} />
-                <span>{t('header.quitServer')}</span>
-              </button>
-            )}
           </div>
         </header>
 
@@ -580,182 +587,422 @@ export const App: React.FC = () => {
             />
           </main>
         ) : (
-          <main style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <div className="hero-grid">
-              <VaultStage
-                latestSnapshot={snapshots[0] ?? null}
-                adbDevices={adbDevices}
-                adbBackup={adbBackup}
-                adbPrefs={adbPrefs}
-                wirelessSync={wirelessSync}
-                onStartBackup={handleStartBackup}
-                onRefreshDevices={() => {
-                  fetchADBDevices()
-                    .then((devs) => setAdbDevices(devs))
-                    .catch((err: unknown) => {
-                      if (err instanceof UnauthorizedError) {
-                        setAuthNeeded(true);
-                      }
-                    });
-                }}
-              />
-              <DedupVictoryCard snapshot={selectedSnapshot} health={health} />
-            </div>
-
-            <SnapshotTimeline
-              snapshots={snapshots}
-              selectedId={selectedSnapshot?.id ?? null}
-              onSelect={setSelectedSnapshotId}
-              onDrillSnapshot={(snap) => {
-                setSelectedSnapshotId(snap.id);
-                setTimelineDrillOpen(true);
-              }}
-              drillRunning={drillState.state === 'running'}
-              disabled={adbBackup.state === 'running'}
-              onDelete={(id) => {
-                void deleteSnapshot(id)
-                  .then(() => refreshAll())
-                  .catch((err: unknown) => {
-                    if (err instanceof UnauthorizedError) {
-                      setAuthNeeded(true);
+          <div className="ds-workspace-layout">
+            <aside className="ds-sidebar" aria-label={t('nav.ariaLabel')}>
+              <div className="ds-nav-group">
+                <div className="ds-nav-heading">{t('nav.groupWorkspace')}</div>
+                <button
+                  type="button"
+                  className="ds-nav-item"
+                  aria-current={navSection === 'overview' ? 'page' : undefined}
+                  onClick={() => setNavSection('overview')}
+                >
+                  <span className="ds-nav-item-left">
+                    <HomeIcon size={15} />
+                    <span>{t('nav.overview')}</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="ds-nav-item"
+                  aria-current={navSection === 'explore' ? 'page' : undefined}
+                  onClick={() => setNavSection('explore')}
+                >
+                  <span className="ds-nav-item-left">
+                    <LayersIcon size={15} />
+                    <span>{t('nav.explore')}</span>
+                  </span>
+                  {snapshots.length > 0 && (
+                    <span className="tag-chip font-mono-num" style={{ fontSize: 10.5, padding: '1px 7px' }}>
+                      {snapshots.length}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="ds-nav-item"
+                  aria-current={navSection === 'devices' ? 'page' : undefined}
+                  onClick={() => setNavSection('devices')}
+                >
+                  <span className="ds-nav-item-left">
+                    <SmartphoneIcon size={15} />
+                    <span>{t('nav.devices')}</span>
+                  </span>
+                  <LiquidDot
+                    tone={
+                      adbBackup.state === 'running' || wirelessSync?.state === 'syncing'
+                        ? 'active'
+                        : deviceSync.unauthDevice
+                          ? 'warning'
+                          : hasConnectedOrPaired
+                            ? 'protected'
+                            : 'idle'
                     }
-                  });
-              }}
-            />
-
-            <EditorialCard stagger={3} tilt={false}>
-              <div className="tabs-bar" role="tablist" aria-label={t('app.name')}>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'files'}
-                  className="tab-btn"
-                  onClick={() => switchTab('files')}
-                >
-                  <LayersIcon size={14} />
-                  <span>{t('tabs.files')}</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'personal'}
-                  className="tab-btn"
-                  onClick={() => switchTab('personal')}
-                >
-                  <UsersIcon size={14} />
-                  <span>{t('tabs.personal')}</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'apps'}
-                  className="tab-btn"
-                  onClick={() => switchTab('apps')}
-                >
-                  <GridIcon size={14} />
-                  <span>{t('tabs.apps')}</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'device'}
-                  className="tab-btn"
-                  onClick={() => switchTab('device')}
-                >
-                  <SmartphoneIcon size={14} />
-                  <span>{t('tabs.device')}</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'diagnostics'}
-                  className="tab-btn"
-                  onClick={() => switchTab('diagnostics')}
-                >
-                  <CpuIcon size={14} />
-                  <span>{t('tabs.diagnostics')}</span>
+                    pulse={Boolean(deviceSync.unauthDevice) || adbBackup.state === 'running'}
+                  />
                 </button>
               </div>
 
-              <div
-                ref={tabPanelRef}
-                role="tabpanel"
-                tabIndex={-1}
-                style={{ marginTop: 16, outline: 'none' }}
-              >
-                {activeTab === 'files' && (
-                  <FileExplorer
-                    snapshot={selectedSnapshotForFiles}
-                    adbDevices={adbDevices}
-                    restoreState={restoreState}
-                    drillState={drillState}
-                    onStartRestore={handleStartRestore}
-                    onCancelRestore={handleCancelRestore}
-                    onStartDryRun={handleStartDryRun}
-                    onCancelDrill={handleCancelDrill}
-                    onUnauthorized={handleUnauthorized}
-                  />
+              <div className="ds-nav-divider" />
+
+              <div className="ds-nav-group">
+                <div className="ds-nav-heading">{t('nav.groupPreferences')}</div>
+                <button
+                  type="button"
+                  className="ds-nav-item"
+                  aria-current={navSection === 'settings' ? 'page' : undefined}
+                  onClick={() => setNavSection('settings')}
+                >
+                  <span className="ds-nav-item-left">
+                    <SettingsIcon size={15} />
+                    <span>{t('nav.settings')}</span>
+                  </span>
+                </button>
+              </div>
+
+              <div className="ds-sidebar-footer">
+                <button
+                  type="button"
+                  className="editorial-btn"
+                  style={{ width: '100%', justifyContent: 'flex-start' }}
+                  disabled={loading}
+                  onClick={() => void refreshAll()}
+                >
+                  <RefreshIcon size={14} />
+                  <span>{t('header.refresh')}</span>
+                </button>
+                <button
+                  type="button"
+                  className="editorial-btn"
+                  style={{ width: '100%', justifyContent: 'flex-start' }}
+                  disabled={jobsRunning}
+                  onClick={() => void handleLockVault()}
+                >
+                  <LockIcon size={14} />
+                  <span>{t('header.lockVault')}</span>
+                </button>
+                {health?.can_shutdown && (
+                  <button
+                    type="button"
+                    className="editorial-btn"
+                    style={{ width: '100%', justifyContent: 'flex-start' }}
+                    disabled={jobsRunning}
+                    onClick={() => {
+                      setQuitError(null);
+                      setQuitDialogOpen(true);
+                    }}
+                  >
+                    <PowerIcon size={14} />
+                    <span>{t('header.quitServer')}</span>
+                  </button>
                 )}
-                {activeTab === 'personal' && (
-                  <StructuredViewer
-                    snapshot={selectedSnapshot}
-                    adbDevices={adbDevices}
-                    mode="personal"
-                    drillState={drillState}
-                    onStartDryRun={handleStartDryRun}
-                    onCancelDrill={handleCancelDrill}
-                    onUnauthorized={handleUnauthorized}
+              </div>
+            </aside>
+
+            <main className="ds-main-stage">
+              {navSection === 'overview' && (
+                <>
+                  <OnboardingGuide
+                    hasConnectedDevice={hasConnectedOrPaired}
+                    hasSnapshots={snapshots.length > 0}
+                    onOpenConnectWizard={() => openConnectWizard('choose')}
+                    canStartBackup={Boolean(deviceSync.readyDevice) && adbBackup.state !== 'running'}
+                    onStartBackup={deviceSync.triggerBackupWithPrecheck}
                   />
-                )}
-                {activeTab === 'apps' && (
-                  <StructuredViewer
-                    snapshot={selectedSnapshot}
+
+                  <div className="hero-grid">
+                    <VaultStage
+                      latestSnapshot={snapshots[0] ?? null}
+                      adbDevices={adbDevices}
+                      readyDevice={deviceSync.readyDevice}
+                      unauthDevice={deviceSync.unauthDevice}
+                      readyIsWifi={deviceSync.readyIsWifi}
+                      unauthIsWifi={deviceSync.unauthIsWifi}
+                      pairedInfo={deviceSync.pairedInfo}
+                      adbBackup={adbBackup}
+                      wirelessSync={wirelessSync}
+                      captureHomescreen={deviceSync.captureHomescreen}
+                      onToggleCaptureHomescreen={deviceSync.toggleCaptureHomescreen}
+                      startingBackup={deviceSync.startingBackup}
+                      onTriggerBackup={deviceSync.triggerBackupWithPrecheck}
+                      onOpenConnectWizard={openConnectWizard}
+                      onOpenWarnings={() => setWarningsOpen(true)}
+                    />
+                    <DedupVictoryCard snapshot={selectedSnapshot} health={health} />
+                  </div>
+
+                  <EditorialCard stagger={2} tilt={false}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 12,
+                        marginBottom: 12,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <div>
+                        <span className="kicker">{t('timeline.kicker')}</span>
+                        <h3 className="font-serif-display" style={{ margin: '3px 0 0', fontSize: 18 }}>
+                          {t('overview.recentTitle')}
+                        </h3>
+                      </div>
+                      <button
+                        type="button"
+                        className="editorial-btn"
+                        style={{ padding: '5px 12px', fontSize: 12 }}
+                        onClick={() => setNavSection('explore')}
+                      >
+                        <span>{t('overview.viewAllSnapshots')}</span>
+                        <ChevronRightIcon size={13} />
+                      </button>
+                    </div>
+
+                    {recentSnapshots.length === 0 ? (
+                      <p className="vault-subtitle" style={{ fontSize: 13 }}>
+                        {t('timeline.empty')}
+                      </p>
+                    ) : (
+                      <div className="recent-snaps-grid">
+                        {recentSnapshots.map((snap, idx) => (
+                          <button
+                            key={snap.id}
+                            type="button"
+                            className="recent-snap-card"
+                            onClick={() => {
+                              setSelectedSnapshotId(snap.id);
+                              setNavSection('explore');
+                            }}
+                          >
+                            <div className="recent-snap-top">
+                              <span className="tag-chip recent-snap-device">
+                                {snap.device_model?.trim() || snap.device_id || t('timeline.unknownDevice')}
+                              </span>
+                              {idx === 0 && !snap.incomplete && (
+                                <span className="tag-chip tag-chip-accent">{t('timeline.latestBadge')}</span>
+                              )}
+                            </div>
+                            <div className="recent-snap-date">
+                              {formatDateTime(snap.created_at, locale)}
+                            </div>
+                            <div className="recent-snap-meta font-mono-num">
+                              {t('timeline.filesCount', { count: snap.stats.total_files })} ·{' '}
+                              {formatBytes(snap.stats.total_bytes)}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </EditorialCard>
+                </>
+              )}
+
+              {navSection === 'explore' && (
+                <>
+                  <SnapshotTimeline
                     snapshots={snapshots}
-                    adbDevices={adbDevices}
-                    mode="apps"
-                    onUnauthorized={handleUnauthorized}
-                  />
-                )}
-                {activeTab === 'device' && (
-                  <StructuredViewer
-                    snapshot={selectedSnapshot}
-                    adbDevices={adbDevices}
-                    mode="device"
-                    onUnauthorized={handleUnauthorized}
-                  />
-                )}
-                {activeTab === 'diagnostics' && (
-                  <DiagnosticsPanel
-                    health={health}
-                    adbDevices={adbDevices}
-                    snapshot={selectedSnapshot}
-                    drillState={drillState}
-                    backupRunning={adbBackup.state === 'running' || restoreState.state === 'running'}
-                    onGCComplete={() => void refreshAll()}
-                    onRefreshADB={() => {
-                      fetchADBDevices()
-                        .then((devs) => setAdbDevices(devs))
+                    selectedId={selectedSnapshot?.id ?? null}
+                    onSelect={setSelectedSnapshotId}
+                    onDrillSnapshot={(snap) => {
+                      setSelectedSnapshotId(snap.id);
+                      setTimelineDrillOpen(true);
+                    }}
+                    drillRunning={drillState.state === 'running'}
+                    disabled={adbBackup.state === 'running'}
+                    onDelete={(id) => {
+                      void deleteSnapshot(id)
+                        .then(() => refreshAll())
                         .catch((err: unknown) => {
                           if (err instanceof UnauthorizedError) {
                             setAuthNeeded(true);
                           }
                         });
                     }}
-                    onStartVaultVerify={handleStartVaultVerify}
-                    onCancelDrill={handleCancelDrill}
-                    onUnauthorized={handleUnauthorized}
                   />
-                )}
-              </div>
-            </EditorialCard>
-          </main>
+
+                  <EditorialCard stagger={3} tilt={false}>
+                    <div className="tabs-bar" role="tablist" aria-label={t('nav.explore')}>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === 'files'}
+                        className="tab-btn"
+                        onClick={() => switchTab('files')}
+                      >
+                        <LayersIcon size={14} />
+                        <span>{t('tabs.files')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === 'personal'}
+                        className="tab-btn"
+                        onClick={() => switchTab('personal')}
+                      >
+                        <UsersIcon size={14} />
+                        <span>{t('tabs.personal')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === 'apps'}
+                        className="tab-btn"
+                        onClick={() => switchTab('apps')}
+                      >
+                        <GridIcon size={14} />
+                        <span>{t('tabs.apps')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === 'device'}
+                        className="tab-btn"
+                        onClick={() => switchTab('device')}
+                      >
+                        <SmartphoneIcon size={14} />
+                        <span>{t('tabs.device')}</span>
+                      </button>
+                    </div>
+
+                    <div
+                      ref={tabPanelRef}
+                      role="tabpanel"
+                      tabIndex={-1}
+                      style={{ marginTop: 16, outline: 'none' }}
+                    >
+                      {activeTab === 'files' && (
+                        <FileExplorer
+                          snapshot={selectedSnapshotForFiles}
+                          adbDevices={adbDevices}
+                          restoreState={restoreState}
+                          drillState={drillState}
+                          onStartRestore={handleStartRestore}
+                          onCancelRestore={handleCancelRestore}
+                          onStartDryRun={handleStartDryRun}
+                          onCancelDrill={handleCancelDrill}
+                          onUnauthorized={handleUnauthorized}
+                        />
+                      )}
+                      {activeTab === 'personal' && (
+                        <StructuredViewer
+                          snapshot={selectedSnapshot}
+                          adbDevices={adbDevices}
+                          mode="personal"
+                          drillState={drillState}
+                          onStartDryRun={handleStartDryRun}
+                          onCancelDrill={handleCancelDrill}
+                          onUnauthorized={handleUnauthorized}
+                        />
+                      )}
+                      {activeTab === 'apps' && (
+                        <StructuredViewer
+                          snapshot={selectedSnapshot}
+                          snapshots={snapshots}
+                          adbDevices={adbDevices}
+                          mode="apps"
+                          onUnauthorized={handleUnauthorized}
+                        />
+                      )}
+                      {activeTab === 'device' && (
+                        <StructuredViewer
+                          snapshot={selectedSnapshot}
+                          adbDevices={adbDevices}
+                          mode="device"
+                          onUnauthorized={handleUnauthorized}
+                        />
+                      )}
+                    </div>
+                  </EditorialCard>
+                </>
+              )}
+
+              {navSection === 'devices' && (
+                <DevicesPanel
+                  adbDevices={adbDevices}
+                  readyDevice={deviceSync.readyDevice}
+                  pairedInfo={deviceSync.pairedInfo}
+                  wirelessSync={wirelessSync}
+                  backupRunning={adbBackup.state === 'running'}
+                  installingApk={deviceSync.installingApk}
+                  companionApkMissing={deviceSync.companionApkMissing}
+                  apkGuideOpen={deviceSync.apkGuideOpen}
+                  apkBanner={deviceSync.apkBanner}
+                  onInstallCompanion={deviceSync.handleInstallCompanion}
+                  onRefreshDevices={refreshDevicesOnly}
+                  onRefreshPaired={deviceSync.refreshPairedInfo}
+                  onOpenConnectWizard={openConnectWizard}
+                />
+              )}
+
+              {navSection === 'settings' && (
+                <SettingsPanel
+                  theme={theme}
+                  onSelectTheme={handleSelectTheme}
+                  captureHomescreen={deviceSync.captureHomescreen}
+                  onToggleCaptureHomescreen={deviceSync.toggleCaptureHomescreen}
+                  excludes={deviceSync.excludes}
+                  excludesSyncError={deviceSync.excludesSyncError}
+                  onOpenExcludesModal={() => setExcludesOpen(true)}
+                  health={health}
+                  adbDevices={adbDevices}
+                  snapshot={selectedSnapshot}
+                  drillState={drillState}
+                  backupRunning={adbBackup.state === 'running' || restoreState.state === 'running'}
+                  jobsRunning={jobsRunning}
+                  onLockVault={() => void handleLockVault()}
+                  onRequestQuit={() => {
+                    setQuitError(null);
+                    setQuitDialogOpen(true);
+                  }}
+                  onGCComplete={() => void refreshAll()}
+                  onRefreshADB={refreshDevicesOnly}
+                  onStartVaultVerify={handleStartVaultVerify}
+                  onCancelDrill={handleCancelDrill}
+                  onUnauthorized={handleUnauthorized}
+                />
+              )}
+            </main>
+          </div>
         )}
 
         <footer className="ds-footer font-mono-num">
-          <span>{t('footer.version', { version: health?.version ?? '0.1.2 (005)' })}</span>
+          <span>{t('footer.version', { version: health?.version ?? '0.2.0 (001)' })}</span>
           <span>{t('footer.encryptionNote')}</span>
         </footer>
       </div>
+
+      <SetupGuideModal
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        adbAvailable={Boolean(adbDevices?.available)}
+        hasReadyDevice={Boolean(deviceSync.readyDevice)}
+        hasUnauthDevice={Boolean(deviceSync.unauthDevice)}
+        readyDevice={deviceSync.readyDevice}
+        connectedWifiDevices={deviceSync.connectedWifiDevices}
+        initialMode={guideInitialMode}
+        companionApkMissing={deviceSync.companionApkMissing}
+        installingApk={deviceSync.installingApk}
+        apkBanner={deviceSync.apkBanner}
+        onInstallCompanion={deviceSync.handleInstallCompanion}
+        onDeviceConnected={refreshDevicesOnly}
+        onStartBackup={deviceSync.triggerBackupWithPrecheck}
+      />
+
+      <ExcludesModal
+        open={excludesOpen}
+        excludes={deviceSync.excludes}
+        defaultExcludes={deviceSync.serverDefaultExcludes}
+        onChange={deviceSync.handleExcludesChange}
+        onClose={() => setExcludesOpen(false)}
+      />
+
+      <WarningsModal
+        open={warningsOpen}
+        warnings={adbBackup.warnings ?? []}
+        snapshotId={adbBackup.snapshot?.id ?? snapshots[0]?.id ?? null}
+        onClose={() => setWarningsOpen(false)}
+      />
 
       <RestoreModal
         open={timelineDrillOpen}
@@ -773,6 +1020,81 @@ export const App: React.FC = () => {
         onCancelDrill={handleCancelDrill}
         onUnauthorized={handleUnauthorized}
       />
+
+      <dialog
+        ref={lockDialogRef}
+        className="preview-dialog"
+        onClose={() => deviceSync.setLockPrompt(null)}
+      >
+        {deviceSync.lockPrompt && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 440 }}>
+            <h3 className="font-serif-display" style={{ margin: 0, fontSize: 18 }}>
+              {t('stage.lockPromptTitle')}
+            </h3>
+            <p className="vault-subtitle" style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>
+              {t('stage.lockPromptDesc')}
+            </p>
+            {deviceSync.lockPrompt.stillLocked && (
+              <div className="alert-banner alert-err" style={{ margin: 0 }}>
+                <span>{t('stage.lockPromptStillLocked')}</span>
+              </div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+              <button
+                type="button"
+                className="editorial-btn"
+                disabled={deviceSync.lockPrompt.checking}
+                onClick={() => deviceSync.setLockPrompt(null)}
+              >
+                {t('stage.lockPromptCancel')}
+              </button>
+              <button
+                type="button"
+                className="editorial-btn"
+                disabled={deviceSync.lockPrompt.checking}
+                onClick={() => {
+                  const prompt = deviceSync.lockPrompt;
+                  if (!prompt) return;
+                  deviceSync.setLockPrompt(null);
+                  void handleStartBackup(prompt.serial, prompt.excludes, false);
+                }}
+              >
+                {t('stage.lockPromptSkip')}
+              </button>
+              <button
+                type="button"
+                className="editorial-btn editorial-btn-primary"
+                disabled={deviceSync.lockPrompt.checking}
+                onClick={() => {
+                  const prompt = deviceSync.lockPrompt;
+                  if (!prompt) return;
+                  const { serial, excludes } = prompt;
+                  deviceSync.setLockPrompt((p) => (p ? { ...p, checking: true, stillLocked: false } : null));
+                  void fetchADBScreenState(serial)
+                    .then((screen) => {
+                      if (screen.unlocked) {
+                        deviceSync.setLockPrompt(null);
+                        void handleStartBackup(serial, excludes, true);
+                      } else {
+                        deviceSync.setLockPrompt((p) =>
+                          p ? { ...p, checking: false, stillLocked: true } : null,
+                        );
+                      }
+                    })
+                    .catch(() => {
+                      deviceSync.setLockPrompt(null);
+                      void handleStartBackup(serial, excludes, true);
+                    });
+                }}
+              >
+                {deviceSync.lockPrompt.checking
+                  ? t('stage.lockPromptChecking')
+                  : t('stage.lockPromptRetry')}
+              </button>
+            </div>
+          </div>
+        )}
+      </dialog>
 
       <dialog
         ref={quitDialogRef}

@@ -1,17 +1,121 @@
-export type Theme = 'alabaster' | 'obsidian';
+import type { TranslationKey } from '../i18n';
+
+export type Theme =
+  | 'alabaster'
+  | 'bauhaus'
+  | 'monet'
+  | 'mint'
+  | 'peach'
+  | 'obsidian'
+  | 'nordic'
+  | 'aurora'
+  | 'sakura'
+  | 'mocha';
+
+export interface ThemeOption {
+  id: Theme;
+  mode: 'light' | 'dark';
+  labelKey: TranslationKey;
+  descKey: TranslationKey;
+  swatches: readonly [string, string, string];
+}
+
+export const THEME_OPTIONS: ReadonlyArray<ThemeOption> = [
+  // 5 Light Artistic Palettes
+  {
+    id: 'alabaster',
+    mode: 'light',
+    labelKey: 'theme.alabaster.name',
+    descKey: 'theme.alabaster.desc',
+    swatches: ['#f6f4fb', '#2b44c4', '#ff7847'],
+  },
+  {
+    id: 'bauhaus',
+    mode: 'light',
+    labelKey: 'theme.bauhaus.name',
+    descKey: 'theme.bauhaus.desc',
+    swatches: ['#f8f5ef', '#1d4ed8', '#dc2626'],
+  },
+  {
+    id: 'monet',
+    mode: 'light',
+    labelKey: 'theme.monet.name',
+    descKey: 'theme.monet.desc',
+    swatches: ['#f2f7f6', '#5b6ee1', '#e07a9a'],
+  },
+  {
+    id: 'mint',
+    mode: 'light',
+    labelKey: 'theme.mint.name',
+    descKey: 'theme.mint.desc',
+    swatches: ['#f2faf5', '#0f766e', '#84cc16'],
+  },
+  {
+    id: 'peach',
+    mode: 'light',
+    labelKey: 'theme.peach.name',
+    descKey: 'theme.peach.desc',
+    swatches: ['#fdf6f0', '#ea580c', '#e11d74'],
+  },
+  // 5 Dark Artistic Palettes
+  {
+    id: 'obsidian',
+    mode: 'dark',
+    labelKey: 'theme.obsidian.name',
+    descKey: 'theme.obsidian.desc',
+    swatches: ['#0f1124', '#3b5bdb', '#ff7e47'],
+  },
+  {
+    id: 'nordic',
+    mode: 'dark',
+    labelKey: 'theme.nordic.name',
+    descKey: 'theme.nordic.desc',
+    swatches: ['#0c131d', '#38bdf8', '#2dd4bf'],
+  },
+  {
+    id: 'aurora',
+    mode: 'dark',
+    labelKey: 'theme.aurora.name',
+    descKey: 'theme.aurora.desc',
+    swatches: ['#07131a', '#06b6d4', '#10b981'],
+  },
+  {
+    id: 'sakura',
+    mode: 'dark',
+    labelKey: 'theme.sakura.name',
+    descKey: 'theme.sakura.desc',
+    swatches: ['#160e1c', '#f43f5e', '#fb923c'],
+  },
+  {
+    id: 'mocha',
+    mode: 'dark',
+    labelKey: 'theme.mocha.name',
+    descKey: 'theme.mocha.desc',
+    swatches: ['#15120f', '#d97706', '#f59e0b'],
+  },
+];
 
 const THEME_STORAGE_KEY = 'droidshadow.theme';
+const VALID_THEME_SET = new Set<string>(THEME_OPTIONS.map((t) => t.id));
+
+export function isValidTheme(value: unknown): value is Theme {
+  return typeof value === 'string' && VALID_THEME_SET.has(value);
+}
+
+export function getThemeOption(theme: Theme): ThemeOption {
+  return THEME_OPTIONS.find((opt) => opt.id === theme) ?? THEME_OPTIONS[0];
+}
 
 export function getInitialTheme(): Theme {
   if (typeof document !== 'undefined') {
     const attr = document.documentElement.dataset.theme;
-    if (attr === 'alabaster' || attr === 'obsidian') {
+    if (isValidTheme(attr)) {
       return attr;
     }
   }
   try {
     const saved = localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'alabaster' || saved === 'obsidian') {
+    if (isValidTheme(saved)) {
       return saved;
     }
     if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
@@ -38,7 +142,7 @@ interface ViewTransitionLike {
 }
 
 /**
- * Transitions between Warm Alabaster and Obsidian Velvet using a 420ms Circular Iris
+ * Transitions between any two palettes using a 420ms Circular Iris
  * clip-path expansion originating at the pointer click coordinates.
  */
 export function toggleThemeWithIris(

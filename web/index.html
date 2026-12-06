@@ -13,8 +13,20 @@
       (function () {
         try {
           var saved = localStorage.getItem('droidshadow.theme');
+          var validThemes = {
+            alabaster: 1,
+            bauhaus: 1,
+            monet: 1,
+            mint: 1,
+            peach: 1,
+            obsidian: 1,
+            nordic: 1,
+            aurora: 1,
+            sakura: 1,
+            mocha: 1,
+          };
           var theme =
-            saved === 'obsidian' || saved === 'alabaster'
+            saved && validThemes[saved]
               ? saved
               : window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
               ? 'obsidian'

@@ -95,7 +95,7 @@ Once you install the **DroidShadow** app on your phone (via **Install Phone App*
 
 ## Web UI Preview
 
-8 built-in languages (`English`, `简体中文`, `繁體中文`, `日本語`, `한국어`, `Français`, `Español`) with **Prism Pearl** (light) and **Prism Twilight** (dark) themes:
+8 built-in languages (`English`, `简体中文`, `繁體中文`, `日本語`, `한국어`, `Français`, `Español`) with **10 curated artistic light & dark color palettes** (**Prism Pearl**, **Bauhaus Gallery**, **Monet Waterlily**, **Kyoto Matcha**, **Terracotta Sun**, **Prism Twilight**, **Nordic Fjord**, **Tokyo Cyber**, **Velvet Rose**, **Espresso Gold**):
 
 | Prism Twilight (Dark) | Prism Pearl (Light) |
 | :---: | :---: |

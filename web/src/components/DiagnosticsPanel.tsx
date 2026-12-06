@@ -24,6 +24,8 @@ interface DiagnosticsPanelProps {
   snapshot: Snapshot | null;
   drillState: DrillJobState;
   backupRunning?: boolean;
+  section?: 'all' | 'maintenance' | 'advanced';
+  embedded?: boolean;
   onGCComplete?: () => void;
   onRefreshADB?: () => void;
   onStartVaultVerify: (req?: StartVaultVerifyReq) => Promise<void>;
@@ -37,6 +39,8 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
   snapshot,
   drillState,
   backupRunning = false,
+  section = 'all',
+  embedded = false,
   onGCComplete,
   onRefreshADB,
   onStartVaultVerify,
@@ -104,9 +108,15 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
     }
   };
 
+  const showAdvanced = section === 'all' || section === 'advanced';
+  const showMaintenance = section === 'all' || section === 'maintenance';
+  const cardClass = embedded ? 'settings-subcard' : '';
+
   return (
-    <div className="diag-grid">
-      <EditorialCard stagger={0} tilt={false}>
+    <div className={embedded ? 'diag-grid diag-grid-embedded' : 'diag-grid'}>
+      {showAdvanced && (
+        <>
+          <EditorialCard stagger={0} tilt={false} className={cardClass}>
         <div className="kicker">{t('diag.vaultTitle')}</div>
         <div className="kv-list">
           <div className="kv-row">
@@ -128,7 +138,7 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
         </div>
       </EditorialCard>
 
-      <EditorialCard stagger={1} tilt={false}>
+          <EditorialCard stagger={1} tilt={false} className={cardClass}>
         <div className="kicker">{t('diag.chunkerTitle')}</div>
         <div className="kv-list">
           <div className="kv-row">
@@ -156,7 +166,7 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
         </div>
       </EditorialCard>
 
-      <EditorialCard stagger={2} tilt={false}>
+          <EditorialCard stagger={2} tilt={false} className={cardClass}>
         <div
           style={{
             display: 'flex',
@@ -252,7 +262,7 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
       </EditorialCard>
 
       {snapshot && (
-        <EditorialCard stagger={3} tilt={false}>
+        <EditorialCard stagger={3} tilt={false} className={cardClass}>
           <div className="kicker">{t('diag.snapshotTitle')}</div>
           <div className="kv-list">
             <div className="kv-row">
@@ -272,10 +282,14 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
               <span className="font-mono-num">{formatBytes(snapshot.stats.stored_bytes)}</span>
             </div>
           </div>
-        </EditorialCard>
+          </EditorialCard>
+          )}
+        </>
       )}
 
-      <EditorialCard stagger={4} tilt={false}>
+      {showMaintenance && (
+        <>
+          <EditorialCard stagger={4} tilt={false} className={`${cardClass} diag-maint-card`.trim()}>
         <div className="kicker">{t('diag.gcTitle')}</div>
         <div className="kv-list">
           <div className="kv-row">
@@ -293,10 +307,11 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
               <option value={10}>{t('diag.gcKeepN', { n: 10 })}</option>
             </select>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 'auto', paddingTop: 10 }}>
             <button
               type="button"
               className="editorial-btn editorial-btn-primary"
+              style={{ height: 34, padding: '0 16px', fontSize: 12.5 }}
               disabled={runningGC || backupRunning || isDrillRunning}
               onClick={() => void handleRunGC()}
             >
@@ -323,7 +338,7 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
         </div>
       </EditorialCard>
 
-      <EditorialCard stagger={5} tilt={false} className="diag-verify-card">
+      <EditorialCard stagger={5} tilt={false} className={`${cardClass} diag-maint-card ${embedded ? '' : 'diag-verify-card'}`.trim()}>
         <div className="kicker">{t('diag.verifyTitle')}</div>
         <div className="kv-list">
           <div className="kv-row">
@@ -343,13 +358,14 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
               )}
             </select>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginTop: 6, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 11.5, color: 'var(--fg-subtle)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginTop: 'auto', paddingTop: 10, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 11.5, color: 'var(--fg-subtle)', flex: '1 1 160px' }}>
               {t('diag.verifyHint')}
             </span>
             <button
               type="button"
               className="editorial-btn editorial-btn-primary"
+              style={{ height: 34, padding: '0 16px', fontSize: 12.5 }}
               disabled={startingVerify || isDrillRunning || backupRunning || runningGC}
               onClick={() => void handleRunVerify()}
             >
@@ -373,8 +389,10 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
               />
             </div>
           )}
-        </div>
-      </EditorialCard>
+          </div>
+        </EditorialCard>
+        </>
+      )}
     </div>
   );
 };
