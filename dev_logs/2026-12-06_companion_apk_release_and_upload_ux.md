@@ -24,6 +24,7 @@ Previously, GitHub Actions (`release.yml`) built Linux, Windows, and macOS archi
 ## 3. Files Created or Modified
 - `android/app/build.gradle.kts`
 - `.github/workflows/release.yml`
+- `scripts/build_android_apk.sh`: Added helper script supporting `--init-keystore`, `--debug`, `--release` (defaulting to `$HOME/keys/droidshadow-release.jks` and alias `droidshadow`, with interactive password prompt), `--test`, and `--install`.
 - `scripts/build_macos_app.sh`
 - `server/internal/api/adb_handlers.go`, `server/internal/api/adb_wifi_test.go`
 - `web/src/lib/api.ts`, `web/src/components/VaultStage.tsx`, `web/src/i18n/{en,zh-Hans,zh-HK,zh-TW,ja,ko,fr,es}.json`, `server/internal/webui/dist/`

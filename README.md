@@ -208,15 +208,42 @@ Because non-root `adb shell` cannot read system-protected Contacts, SMS, Call Lo
 Release archives on GitHub Releases bundle the prebuilt Companion APK (alongside `adb`) so the Web UI **Install Phone App** button works out of the box. When running directly from source without building `android/`, the Web UI lets you upload a downloaded `.apk` file to install onto your phone via ADB, or you can build from source:
 
 ```bash
-# 1. Build the debug APK (requires JDK 17+ and Android SDK Platform 36)
-#    On Windows PowerShell, use: .\gradlew.bat assembleDebug
+# Option A: Build using the helper script (requires JDK 17+ and Android SDK Platform 36)
+./scripts/build_android_apk.sh --debug             # Build debug APK
+./scripts/build_android_apk.sh --debug --install   # Build and install via adb
+
+# Option B: Build manually with Gradle
+#   On Windows PowerShell, use: .\gradlew.bat assembleDebug
 cd android
 ./gradlew assembleDebug
 
-# 2. Install onto your connected phone and forward port 8765 over USB
+# Install manually onto your connected phone and forward port 8765 over USB
 adb install -r app/build/outputs/apk/debug/DroidShadow-v*-debug.apk
 adb reverse tcp:8765 tcp:8765
 ```
+
+### Building a Signed Release APK Locally
+
+1. Generate a signing keystore once (stored **outside** the repository at `~/keys/droidshadow-release.jks` by default — back it up safely):
+
+```bash
+./scripts/build_android_apk.sh --init-keystore
+```
+
+2. Build a signed release APK (prompts securely for your keystore password if omitted):
+
+```bash
+./scripts/build_android_apk.sh --release
+
+# Or pass custom keystore/alias or Gradle environment variables directly:
+export DROIDSHADOW_KEYSTORE_PATH="$HOME/keys/droidshadow-release.jks"
+export DROIDSHADOW_KEYSTORE_PASSWORD="your-keystore-password"
+export DROIDSHADOW_KEY_ALIAS="droidshadow"
+export DROIDSHADOW_KEY_PASSWORD="your-key-password"
+cd android && ./gradlew assembleRelease
+```
+
+The signed APK is written to `android/app/build/outputs/apk/release/DroidShadow-v*-release.apk`.
 
 > **CI Release Signing Note**: GitHub Actions (`.github/workflows/release.yml`) automatically builds a signed release APK when `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` repository secrets are configured, and falls back to `assembleDebug` otherwise.
 
