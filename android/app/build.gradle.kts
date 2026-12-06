@@ -17,8 +17,24 @@ android {
 
   base.archivesName = "DroidShadow-v0.1.0"
 
+  signingConfigs {
+    create("release") {
+      val ksPath = System.getenv("DROIDSHADOW_KEYSTORE_PATH")
+      if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+        storeFile = file(ksPath)
+        storePassword = System.getenv("DROIDSHADOW_KEYSTORE_PASSWORD") ?: ""
+        keyAlias = System.getenv("DROIDSHADOW_KEY_ALIAS") ?: ""
+        keyPassword = System.getenv("DROIDSHADOW_KEY_PASSWORD") ?: ""
+      }
+    }
+  }
+
   buildTypes {
     release {
+      val ksFile = signingConfigs.getByName("release").storeFile
+      if (ksFile != null && ksFile.exists()) {
+        signingConfig = signingConfigs.getByName("release")
+      }
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }

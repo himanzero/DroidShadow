@@ -111,6 +111,8 @@ export interface ADBDevicesResponse {
   adb_path?: string;
   devices: ADBDeviceView[];
   default_excludes?: string[];
+  companion_apk_available?: boolean;
+  companion_apk_name?: string;
 }
 
 export interface ADBRetryState {
@@ -427,7 +429,21 @@ export interface ADBInstallCompanionResponse {
   output?: string;
 }
 
-export async function installCompanionAPK(serial?: string): Promise<ADBInstallCompanionResponse> {
+export async function installCompanionAPK(
+  serial?: string,
+  file?: File,
+): Promise<ADBInstallCompanionResponse> {
+  if (file) {
+    const form = new FormData();
+    form.append('apk', file);
+    if (serial) {
+      form.append('serial', serial);
+    }
+    return requestJSON<ADBInstallCompanionResponse>('/api/v1/adb/install-companion', {
+      method: 'POST',
+      body: form,
+    });
+  }
   return requestJSON<ADBInstallCompanionResponse>('/api/v1/adb/install-companion', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

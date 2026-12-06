@@ -199,6 +199,8 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   const [lastProgressAt, setLastProgressAt] = useState<number>(() => Date.now());
   const [reconnectedNotice, setReconnectedNotice] = useState(false);
   const wasRetryingRef = useRef(false);
+  const apkFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [apkGuideOpen, setApkGuideOpen] = useState(false);
   const [apkBanner, setApkBanner] = useState<{
     ok: boolean;
     key: TranslationKey;
@@ -483,34 +485,51 @@ export const VaultStage: React.FC<VaultStageProps> = ({
     openGuideModal('coloros');
   }, [triggerEmblemBounce, openGuideModal]);
 
-  const handleInstallCompanion = useCallback(async () => {
-    if (!readyDevice) {
-      return;
+  const companionApkMissing = adbDevices?.companion_apk_available === false;
+
+  useEffect(() => {
+    if (!companionApkMissing) {
+      setApkGuideOpen(false);
     }
-    setInstallingApk(true);
-    setApkBanner(null);
-    try {
-      const resp = await installCompanionAPK(readyDevice.serial);
-      setApkBanner({
-        ok: true,
-        key: resp.reverse_ok ? 'stage.installCompanionSuccess' : 'stage.installCompanionSuccessNoRev',
-        vars: {
-          serial: resp.serial,
-          port: resp.reversed_port,
-        },
-      });
-    } catch (err) {
-      setApkBanner({
-        ok: false,
-        key: 'stage.installCompanionFailed',
-        vars: {
-          error: err instanceof Error ? err.message : String(err),
-        },
-      });
-    } finally {
-      setInstallingApk(false);
-    }
-  }, [readyDevice]);
+  }, [companionApkMissing]);
+
+  const handleInstallCompanion = useCallback(
+    async (file?: File) => {
+      if (!readyDevice) {
+        return;
+      }
+      if (!file && companionApkMissing) {
+        setApkBanner(null);
+        setApkGuideOpen((prev) => !prev);
+        return;
+      }
+      setInstallingApk(true);
+      setApkBanner(null);
+      try {
+        const resp = await installCompanionAPK(readyDevice.serial, file);
+        setApkGuideOpen(false);
+        setApkBanner({
+          ok: true,
+          key: resp.reverse_ok ? 'stage.installCompanionSuccess' : 'stage.installCompanionSuccessNoRev',
+          vars: {
+            serial: resp.serial,
+            port: resp.reversed_port,
+          },
+        });
+      } catch (err) {
+        setApkBanner({
+          ok: false,
+          key: 'stage.installCompanionFailed',
+          vars: {
+            error: err instanceof Error ? err.message : String(err),
+          },
+        });
+      } finally {
+        setInstallingApk(false);
+      }
+    },
+    [readyDevice, companionApkMissing],
+  );
 
   let dotTone: DotTone = 'idle';
   let statusBadge = t('stage.stateEmpty');
@@ -836,6 +855,70 @@ export const VaultStage: React.FC<VaultStageProps> = ({
             <span>{t(apkBanner.key, apkBanner.vars)}</span>
           </div>
         )}
+
+        {apkGuideOpen && companionApkMissing && readyDevice && (
+          <div
+            className="alert-banner alert-warn"
+            style={{
+              marginTop: 12,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'stretch',
+              gap: 10,
+            }}
+          >
+            <div style={{ fontWeight: 600 }}>{t('stage.installCompanionMissingTitle')}</div>
+            <div style={{ fontSize: 12.5, color: 'var(--fg-muted)', lineHeight: 1.5 }}>
+              {t('stage.installCompanionMissingDesc')}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="editorial-btn editorial-btn-primary"
+                disabled={isRunning || installingApk}
+                onClick={() => apkFileInputRef.current?.click()}
+              >
+                <SmartphoneIcon size={14} />
+                <span>
+                  {installingApk
+                    ? t('stage.installingCompanionBtn')
+                    : t('stage.installCompanionUploadBtn')}
+                </span>
+              </button>
+              <a
+                className="editorial-btn"
+                href="https://github.com/himanzero/DroidShadow/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ textDecoration: 'none' }}
+              >
+                <span>{t('stage.installCompanionDownloadBtn')}</span>
+              </a>
+            </div>
+            <details style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>
+              <summary style={{ cursor: 'pointer', userSelect: 'none' }}>
+                {t('stage.installCompanionDevSummary')}
+              </summary>
+              <div style={{ marginTop: 6, lineHeight: 1.5 }}>
+                {t('stage.installCompanionDevHint')}
+              </div>
+            </details>
+          </div>
+        )}
+
+        <input
+          ref={apkFileInputRef}
+          type="file"
+          accept=".apk"
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) {
+              void handleInstallCompanion(file);
+            }
+          }}
+        />
 
         {excludesSyncError && (
           <div className="alert-banner alert-err" style={{ marginTop: 12 }}>

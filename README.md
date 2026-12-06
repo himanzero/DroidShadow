@@ -205,8 +205,11 @@ Because non-root `adb shell` cannot read system-protected Contacts, SMS, Call Lo
 
 ![DroidShadow Android Companion App](docs/assets/android-companion.png)
 
+Release archives on GitHub Releases bundle the prebuilt Companion APK (alongside `adb`) so the Web UI **Install Phone App** button works out of the box. When running directly from source without building `android/`, the Web UI lets you upload a downloaded `.apk` file to install onto your phone via ADB, or you can build from source:
+
 ```bash
 # 1. Build the debug APK (requires JDK 17+ and Android SDK Platform 36)
+#    On Windows PowerShell, use: .\gradlew.bat assembleDebug
 cd android
 ./gradlew assembleDebug
 
@@ -214,6 +217,8 @@ cd android
 adb install -r app/build/outputs/apk/debug/DroidShadow-v0.1.0-debug.apk
 adb reverse tcp:8765 tcp:8765
 ```
+
+> **CI Release Signing Note**: GitHub Actions (`.github/workflows/release.yml`) automatically builds a signed release APK when `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` repository secrets are configured, and falls back to `assembleDebug` otherwise.
 
 Open **DroidShadow** on your phone, tap **Grant Permissions**, **Test Connection**, and **Sync Selected to Vault** (unlock the vault on your PC first).
 

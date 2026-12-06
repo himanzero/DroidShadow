@@ -90,10 +90,14 @@ cat > "$OUT_APP/Contents/Info.plist" <<'EOF'
 </plist>
 EOF
 
-APK_SRC="$ROOT_DIR/android/app/build/outputs/apk/debug/DroidShadow-v0.1.0-debug.apk"
-if [[ -f "$APK_SRC" ]]; then
-  cp "$APK_SRC" "$OUT_APP/Contents/Resources/DroidShadow-v0.1.0-debug.apk"
-  echo "Bundled companion APK into $OUT_APP/Contents/Resources"
+APK_RELEASE="$ROOT_DIR/android/app/build/outputs/apk/release/DroidShadow-v0.1.0-release.apk"
+APK_DEBUG="$ROOT_DIR/android/app/build/outputs/apk/debug/DroidShadow-v0.1.0-debug.apk"
+if [[ -f "$APK_RELEASE" ]]; then
+  cp "$APK_RELEASE" "$OUT_APP/Contents/Resources/DroidShadow-v0.1.0-release.apk"
+  echo "Bundled signed release companion APK into $OUT_APP/Contents/Resources"
+elif [[ -f "$APK_DEBUG" ]]; then
+  cp "$APK_DEBUG" "$OUT_APP/Contents/Resources/DroidShadow-v0.1.0-debug.apk"
+  echo "Bundled debug companion APK into $OUT_APP/Contents/Resources"
 fi
 
 if [[ -n "$ADB_BIN" ]]; then

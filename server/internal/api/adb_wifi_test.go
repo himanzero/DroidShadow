@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -463,5 +464,77 @@ func TestServerCloseKillsOwnedADBServer(t *testing.T) {
 	srv.Close()
 	if runner.killOwnedCalls != 1 {
 		t.Fatalf("expected Server.Close to invoke KillOwnedServer once, got %d", runner.killOwnedCalls)
+	}
+}
+
+func TestFindBestAPKInDirPriority(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{
+		"other.apk",
+		"DroidShadow-v0.1.0-release-unsigned.apk",
+		"DroidShadow-v0.1.0-debug.apk",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("apk"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	got := findBestAPKInDir(dir)
+	if filepath.Base(got) != "DroidShadow-v0.1.0-debug.apk" {
+		t.Fatalf("expected debug APK when only unsigned release exists, got %q", got)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "DroidShadow-v0.1.0-release.apk"), []byte("apk"), 0o644); err != nil {
+		t.Fatalf("write signed release apk: %v", err)
+	}
+	got2 := findBestAPKInDir(dir)
+	if filepath.Base(got2) != "DroidShadow-v0.1.0-release.apk" {
+		t.Fatalf("expected signed release APK to take priority over debug, got %q", got2)
+	}
+}
+
+func TestHandleADBInstallCompanionMultipartUpload(t *testing.T) {
+	runner := &stubWiFiRunner{
+		devicesOut: "List of devices attached\nUSB123\tdevice product:x6 model:PGEM10\n",
+		installOut: "Performing Streamed Install\nSuccess",
+	}
+	srv := NewServerWithOptions(nil, "", WithADBClient(adb.NewClientWithRunner(runner)))
+	defer srv.Close()
+
+	// 1. Valid .apk upload installs via temp file and returns 200.
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	_ = mw.WriteField("serial", "USB123")
+	part, err := mw.CreateFormFile("apk", "DroidShadow-v0.1.0-release.apk")
+	if err != nil {
+		t.Fatalf("CreateFormFile: %v", err)
+	}
+	if _, err := part.Write([]byte("fake-apk-bytes")); err != nil {
+		t.Fatalf("write apk bytes: %v", err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("mw.Close: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/adb/install-companion", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on multipart .apk install, got %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	// 2. Non-.apk upload is rejected with 400.
+	var badBody bytes.Buffer
+	mwBad := multipart.NewWriter(&badBody)
+	badPart, _ := mwBad.CreateFormFile("apk", "malware.txt")
+	_, _ = badPart.Write([]byte("hello"))
+	_ = mwBad.Close()
+
+	reqBad := httptest.NewRequest(http.MethodPost, "/api/v1/adb/install-companion", &badBody)
+	reqBad.Header.Set("Content-Type", mwBad.FormDataContentType())
+	recBad := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recBad, reqBad)
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on non-.apk upload, got %d (%s)", recBad.Code, recBad.Body.String())
 	}
 }

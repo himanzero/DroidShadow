@@ -10,7 +10,45 @@ permissions:
   contents: write
 
 jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Build Android Companion APK (signed release when secrets set, else debug)
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          DROIDSHADOW_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          DROIDSHADOW_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          DROIDSHADOW_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p ../dist/android
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$DROIDSHADOW_KEYSTORE_PASSWORD" ] && [ -n "$DROIDSHADOW_KEY_ALIAS" ] && [ -n "$DROIDSHADOW_KEY_PASSWORD" ]; then
+            echo "Signing secrets detected: building signed release APK"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${RUNNER_TEMP}/release.jks"
+            export DROIDSHADOW_KEYSTORE_PATH="${RUNNER_TEMP}/release.jks"
+            ./gradlew testDebugUnitTest assembleRelease
+            cp app/build/outputs/apk/release/DroidShadow-v0.1.0-release.apk ../dist/android/DroidShadow-v0.1.0-release.apk
+          else
+            echo "No Android signing secrets configured: falling back to debug APK"
+            ./gradlew testDebugUnitTest assembleDebug
+            cp app/build/outputs/apk/debug/DroidShadow-v0.1.0-debug.apk ../dist/android/DroidShadow-v0.1.0-debug.apk
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-android
+          path: dist/android/*.apk
+
   build-linux:
+    needs: [build-android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -46,6 +84,11 @@ jobs:
             cp /tmp/pt/platform-tools/NOTICE.txt dist/linux/ADB_NOTICE.txt
           fi
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-android
+          path: dist/linux
+
       - name: Package Linux archive
         run: |
           VERSION="${GITHUB_REF_NAME:-dev}"
@@ -60,6 +103,7 @@ jobs:
           path: release/*.tar.gz
 
   build-windows:
+    needs: [build-android]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -97,6 +141,11 @@ jobs:
             Copy-Item "$env:TEMP\pt\platform-tools\NOTICE.txt" "dist\windows\ADB_NOTICE.txt"
           }
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-android
+          path: dist/windows
+
       - name: Package Windows archive
         shell: pwsh
         run: |
@@ -113,6 +162,7 @@ jobs:
           path: release/*.zip
 
   build-macos:
+    needs: [build-android]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -140,6 +190,21 @@ jobs:
           unzip -q /tmp/platform-tools.zip -d /tmp/pt
           chmod +x /tmp/pt/platform-tools/adb
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-android
+          path: /tmp/android-apk
+
+      - name: Stage companion APK for macOS bundle
+        run: |
+          if [ -f /tmp/android-apk/DroidShadow-v0.1.0-release.apk ]; then
+            mkdir -p android/app/build/outputs/apk/release
+            cp /tmp/android-apk/DroidShadow-v0.1.0-release.apk android/app/build/outputs/apk/release/
+          elif [ -f /tmp/android-apk/DroidShadow-v0.1.0-debug.apk ]; then
+            mkdir -p android/app/build/outputs/apk/debug
+            cp /tmp/android-apk/DroidShadow-v0.1.0-debug.apk android/app/build/outputs/apk/debug/
+          fi
+
       - name: Build DroidShadow.app with bundled ADB
         run: ./scripts/build_macos_app.sh --skip-web --adb /tmp/pt/platform-tools/adb
 
@@ -161,7 +226,7 @@ jobs:
           path: release/*.zip
 
   publish-release:
-    needs: [build-linux, build-windows, build-macos]
+    needs: [build-linux, build-windows, build-macos, build-android]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:

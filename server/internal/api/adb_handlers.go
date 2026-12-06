@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -105,28 +107,39 @@ func (s *Server) currentADBDevicesPayload(ctx context.Context) map[string]any {
 }
 
 func (s *Server) buildADBDevicesPayload(ctx context.Context, probeWifi bool) map[string]any {
+	apkPath, apkErr := findCompanionAPK("")
+	apkAvailable := apkErr == nil && apkPath != ""
+	apkName := ""
+	if apkAvailable {
+		apkName = filepath.Base(apkPath)
+	}
+
 	client, err := s.resolveADBClient()
 	if err != nil {
 		return map[string]any{
-			"available":        false,
-			"error":            err.Error(),
-			"host_os":          runtime.GOOS,
-			"host_arch":        runtime.GOARCH,
-			"devices":          []ADBDeviceView{},
-			"default_excludes": adb.DefaultExcludes(),
+			"available":               false,
+			"error":                   err.Error(),
+			"host_os":                 runtime.GOOS,
+			"host_arch":               runtime.GOARCH,
+			"devices":                 []ADBDeviceView{},
+			"default_excludes":        adb.DefaultExcludes(),
+			"companion_apk_available": apkAvailable,
+			"companion_apk_name":      apkName,
 		}
 	}
 
 	rawDevices, err := client.ListDevices(ctx)
 	if err != nil {
 		return map[string]any{
-			"available":        true,
-			"host_os":          runtime.GOOS,
-			"host_arch":        runtime.GOARCH,
-			"adb_path":         client.BinaryPath(),
-			"error":            err.Error(),
-			"devices":          []ADBDeviceView{},
-			"default_excludes": adb.DefaultExcludes(),
+			"available":               true,
+			"host_os":                 runtime.GOOS,
+			"host_arch":               runtime.GOARCH,
+			"adb_path":                client.BinaryPath(),
+			"error":                   err.Error(),
+			"devices":                 []ADBDeviceView{},
+			"default_excludes":        adb.DefaultExcludes(),
+			"companion_apk_available": apkAvailable,
+			"companion_apk_name":      apkName,
 		}
 	}
 
@@ -214,12 +227,14 @@ func (s *Server) buildADBDevicesPayload(ctx context.Context, probeWifi bool) map
 	}
 
 	return map[string]any{
-		"available":        true,
-		"host_os":          runtime.GOOS,
-		"host_arch":        runtime.GOARCH,
-		"adb_path":         client.BinaryPath(),
-		"devices":          views,
-		"default_excludes": adb.DefaultExcludes(),
+		"available":               true,
+		"host_os":                 runtime.GOOS,
+		"host_arch":               runtime.GOARCH,
+		"adb_path":                client.BinaryPath(),
+		"devices":                 views,
+		"default_excludes":        adb.DefaultExcludes(),
+		"companion_apk_available": apkAvailable,
+		"companion_apk_name":      apkName,
 	}
 }
 
@@ -1075,7 +1090,62 @@ func (s *Server) handleADBInstallCompanion(w http.ResponseWriter, r *http.Reques
 	}
 
 	var req adbInstallCompanionReq
-	if r.Body != nil {
+	var uploadedTempPath string
+	defer func() {
+		if uploadedTempPath != "" {
+			_ = os.Remove(uploadedTempPath)
+		}
+	}()
+
+	contentType := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+	if strings.HasPrefix(contentType, "multipart/form-data") {
+		const maxUploadBytes = 128 << 20
+		r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
+		if err := r.ParseMultipartForm(32 << 20); err != nil {
+			writeCodeError(w, http.StatusBadRequest, fmt.Sprintf("invalid APK upload payload: %v", err), "invalid_upload")
+			return
+		}
+		if r.MultipartForm != nil {
+			defer func() { _ = r.MultipartForm.RemoveAll() }()
+		}
+		req.Serial = r.FormValue("serial")
+		if rawPort := strings.TrimSpace(r.FormValue("reverse_port")); rawPort != "" {
+			if p, pErr := strconv.Atoi(rawPort); pErr == nil {
+				req.ReversePort = p
+			}
+		}
+
+		file, header, fErr := r.FormFile("apk")
+		if fErr != nil {
+			file, header, fErr = r.FormFile("file")
+		}
+		if fErr != nil {
+			writeCodeError(w, http.StatusBadRequest, "missing uploaded APK file (field 'apk')", "missing_apk_file")
+			return
+		}
+		defer file.Close()
+
+		if header != nil && !strings.HasSuffix(strings.ToLower(strings.TrimSpace(header.Filename)), ".apk") {
+			writeCodeError(w, http.StatusBadRequest, "uploaded file must have a .apk extension", "invalid_apk_extension")
+			return
+		}
+
+		tmpFile, tErr := os.CreateTemp("", "droidshadow-companion-*.apk")
+		if tErr != nil {
+			writeError(w, http.StatusInternalServerError, fmt.Sprintf("allocate temp APK file: %v", tErr))
+			return
+		}
+		uploadedTempPath = tmpFile.Name()
+		if _, copyErr := io.Copy(tmpFile, file); copyErr != nil {
+			_ = tmpFile.Close()
+			writeError(w, http.StatusInternalServerError, fmt.Sprintf("save uploaded APK: %v", copyErr))
+			return
+		}
+		if closeErr := tmpFile.Close(); closeErr != nil {
+			writeError(w, http.StatusInternalServerError, fmt.Sprintf("flush uploaded APK: %v", closeErr))
+			return
+		}
+	} else if r.Body != nil {
 		if err := decodeOptionalJSONBody(w, r, &req); err != nil {
 			writeDecodeError(w, err)
 			return
@@ -1091,10 +1161,14 @@ func (s *Server) handleADBInstallCompanion(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	apkPath, err := findCompanionAPK(req.APKPath)
-	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
-		return
+	apkPath := uploadedTempPath
+	if apkPath == "" {
+		var findErr error
+		apkPath, findErr = findCompanionAPK(req.APKPath)
+		if findErr != nil {
+			writeCodeError(w, http.StatusNotFound, findErr.Error(), "companion_apk_missing")
+			return
+		}
 	}
 
 	out, err := client.InstallAPK(ctx, dev.Serial, apkPath)
@@ -1360,26 +1434,65 @@ func findCompanionAPK(override string) (string, error) {
 		return "", errors.New("specified companion APK file was not found")
 	}
 
-	const apkName = "DroidShadow-v0.1.0-debug.apk"
-	candidates := []string{
-		filepath.Join("android", "app", "build", "outputs", "apk", "debug", apkName),
-		filepath.Join("..", "android", "app", "build", "outputs", "apk", "debug", apkName),
+	searchDirs := []string{
+		filepath.Join("android", "app", "build", "outputs", "apk", "release"),
+		filepath.Join("..", "android", "app", "build", "outputs", "apk", "release"),
+		filepath.Join("android", "app", "build", "outputs", "apk", "debug"),
+		filepath.Join("..", "android", "app", "build", "outputs", "apk", "debug"),
 	}
 	if exe, err := os.Executable(); err == nil {
 		exeDir := filepath.Dir(exe)
-		candidates = append(candidates,
-			filepath.Join(exeDir, apkName),
-			filepath.Join(exeDir, "..", "Resources", apkName),
-			filepath.Join(exeDir, "..", "..", "android", "app", "build", "outputs", "apk", "debug", apkName),
+		searchDirs = append(searchDirs,
+			exeDir,
+			filepath.Join(exeDir, "..", "Resources"),
+			filepath.Join(exeDir, "..", "..", "android", "app", "build", "outputs", "apk", "release"),
+			filepath.Join(exeDir, "..", "..", "android", "app", "build", "outputs", "apk", "debug"),
 		)
 	}
 
-	for _, cand := range candidates {
-		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
-			return cand, nil
+	for _, dir := range searchDirs {
+		if found := findBestAPKInDir(dir); found != "" {
+			return found, nil
 		}
 	}
-	return "", errors.New("companion APK not found; build android/ first with ./gradlew assembleDebug")
+	return "", errors.New("companion APK not found locally; download the APK from GitHub Releases or select a local .apk file to install")
+}
+
+func findBestAPKInDir(dir string) string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	var releaseCandidates []string
+	var otherCandidates []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		lower := strings.ToLower(name)
+		if !strings.HasPrefix(lower, "droidshadow") || !strings.HasSuffix(lower, ".apk") {
+			continue
+		}
+		if strings.HasSuffix(lower, "-unsigned.apk") {
+			continue
+		}
+		fullPath := filepath.Join(dir, name)
+		if strings.Contains(lower, "release") {
+			releaseCandidates = append(releaseCandidates, fullPath)
+		} else {
+			otherCandidates = append(otherCandidates, fullPath)
+		}
+	}
+	if len(releaseCandidates) > 0 {
+		sort.Strings(releaseCandidates)
+		return releaseCandidates[0]
+	}
+	if len(otherCandidates) > 0 {
+		sort.Strings(otherCandidates)
+		return otherCandidates[0]
+	}
+	return ""
 }
 
 func sanitizeExcludePatterns(raw []string) ([]string, error) {
