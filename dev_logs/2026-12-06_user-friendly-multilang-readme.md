@@ -14,6 +14,7 @@ Per explicit user request, the README was restructured into a user-first "invert
 ## Technical Decisions Made
 - Placed all four language files in the repository root (`README.md`, `README.zh-CN.md`, `README.ja.md`, `README.fr.md`) with a unified top language-switcher bar so all relative links (`docs/assets/*`, `docs/ARCHITECTURE.md`, `docs/PROTOCOL.md`, `LICENSE`) remain identical across translations.
 - Moved CLI usage, source build steps, and repository/architecture details into collapsible `<details>` sections at the bottom so power users and developers still have full access without overwhelming first-time users.
+- Removed the CLI-only `backup-dir` mention from the PC-only Web UI overview across all 4 READMEs (2026-12-08) to avoid confusing end users, keeping `backup-dir` documented inside the collapsible CLI section.
 - Added explicit release package contents tables aligned with `.github/workflows/release.yml` and a 3-way comparison table for backup modes.
 
 ## Files Created or Modified

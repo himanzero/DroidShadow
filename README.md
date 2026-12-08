@@ -66,7 +66,7 @@ You can use DroidShadow **without installing anything on your phone**. Simply co
 - **What you can also do on PC**:
   - Browse snapshot timelines, preview photos/videos/audio/PDFs/text directly in the browser, download individual files or streaming `.zip` archives.
   - Restore files back to your phone (including a **Safe Sandbox** mode that restores into `/sdcard/DroidShadow_TestRestore/` so nothing existing is overwritten).
-  - Verify backup integrity in memory without writing temporary files, or back up local PC folders into the same encrypted vault.
+  - Verify backup integrity in memory without writing temporary files.
 - **Limitation of PC-only mode**: Because Android blocks non-root `adb` from reading private system databases, **PC-only mode cannot back up Contacts, SMS, Call Logs, or Calendar**.
 
 ### 2. Installing the Android Companion App: 3 Backup Modes Compared

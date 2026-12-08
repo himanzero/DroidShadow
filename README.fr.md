@@ -66,7 +66,7 @@ Vous pouvez utiliser DroidShadow **sans rien installer sur votre téléphone**. 
 - **Ce que vous pouvez aussi faire sur PC** :
   - Parcourir la chronologie des instantanés, prévisualiser photos/vidéos/audio/PDF/texte dans le navigateur, ou télécharger des fichiers / archives `.zip`.
   - Restaurer vers le téléphone (y compris en mode **Bac à sable sécurisé** dans `/sdcard/DroidShadow_TestRestore/` sans rien écraser).
-  - Vérifier l'intégrité du coffre en mémoire sans écrire de fichiers temporaires, ou sauvegarder des dossiers locaux du PC dans le même coffre chiffré.
+  - Vérifier l'intégrité du coffre en mémoire sans écrire de fichiers temporaires.
 - **Limite du mode PC seul** : Android empêchant `adb` (sans root) de lire les bases privées du système, **le mode PC seul ne peut pas sauvegarder les Contacts, SMS, Journaux d'appels ni l'Agenda**.
 
 ### 2. Avec l'application Android : les 3 modes de sauvegarde comparés
