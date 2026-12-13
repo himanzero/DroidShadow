@@ -195,18 +195,23 @@ Windows PowerShell の場合は `./droidshadow` を `.\droidshadow.exe` に、�
 DroidShadow/
 ├── android/               # Android コンパニオンアプリ (Kotlin + Jetpack Compose)
 ├── docs/
-│   ├── ARCHITECTURE.md    # FastCDC + BLAKE3 + Zstd + Argon2id + AES-256-GCM 設計書
-│   └── PROTOCOL.md        # HTTP v1 端末-PC 間同期プロトコル仕様
-├── key_decisions/         # アーキテクチャ決定記録 (ADR)
-├── dev_logs/              # マイルストーン開発・検証ログ
-├── macos/                 # ネイティブ macOS メニューバーホスト (Swift / AppKit)
-├── scripts/               # パッケージングスクリプト (macOS .app / Android APK)
-├── server/                # Go サーバー (FastCDC リポジトリ、ADB 転送、HTTP API、内蔵 Web UI)
-└── web/                   # React 19 + TypeScript + Vite Web UI
+│   ├── ARCHITECTURE.md         # システム構成マップとモジュール責務
+│   ├── SECURITY_BOUNDARIES.md  # 信頼境界・暗号・権限・復旧ドリル規約
+│   ├── PROTOCOL.md             # HTTP/mTLS v1 同期プロトコル仕様
+│   └── VERIFICATION.md         # テスト・多言語整合・復旧ドリル基準
+├── key_decisions/              # モジュール別 ADR（key_decisions/INDEX.md 参照）
+├── dev_logs/                   # 時系列のマイルストーン開発ログ
+├── macos/                      # ネイティブ macOS メニューバーホスト (Swift / AppKit)
+├── scripts/                    # パッケージングスクリプト (macOS .app / Android APK)
+├── server/                     # Go サーバー (FastCDC リポジトリ、ADB 転送、HTTP API、内蔵 Web UI)
+└── web/                        # React 19 + TypeScript + Vite Web UI
 ```
 
-- [アーキテクチャ・ストレージ設計 (英語)](docs/ARCHITECTURE.md)
+- [システム構成マップ (英語)](docs/ARCHITECTURE.md)
+- [セキュリティ・リスク境界 (英語)](docs/SECURITY_BOUNDARIES.md)
 - [HTTP v1 同期プロトコル仕様 (英語)](docs/PROTOCOL.md)
+- [検証・ドリル一覧 (英語)](docs/VERIFICATION.md)
+- [アーキテクチャ決定記録一覧 ADR (英語)](key_decisions/INDEX.md)
 
 </details>
 

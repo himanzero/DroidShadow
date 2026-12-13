@@ -195,18 +195,23 @@ On Windows PowerShell, replace `./droidshadow` with `.\droidshadow.exe` and use 
 DroidShadow/
 ├── android/               # Android Companion App (Kotlin + Jetpack Compose)
 ├── docs/
-│   ├── ARCHITECTURE.md    # FastCDC + BLAKE3 + Zstd + Argon2id + AES-256-GCM design
-│   └── PROTOCOL.md        # HTTP v1 device-to-PC synchronization protocol
-├── key_decisions/         # Architecture Decision Records (ADRs)
-├── dev_logs/              # Milestone development and verification logs
-├── macos/                 # Native macOS menu bar host (Swift / AppKit)
-├── scripts/               # Packaging scripts (macOS .app & Android APK)
-├── server/                # Go server (FastCDC repo, ADB transport, HTTP API, embedded Web UI)
-└── web/                   # React 19 + TypeScript + Vite Web UI
+│   ├── ARCHITECTURE.md         # System map & module responsibilities
+│   ├── SECURITY_BOUNDARIES.md  # Trust zones, crypto, privilege & recovery invariants
+│   ├── PROTOCOL.md             # HTTP/mTLS v1 synchronization protocol
+│   └── VERIFICATION.md         # Test, i18n parity & restore-drill gates
+├── key_decisions/              # Module-scoped ADRs (see key_decisions/INDEX.md)
+├── dev_logs/                   # Chronological milestone & verification logs
+├── macos/                      # Native macOS menu bar host (Swift / AppKit)
+├── scripts/                    # Packaging scripts (macOS .app & Android APK)
+├── server/                     # Go server (FastCDC repo, ADB transport, HTTP API, embedded Web UI)
+└── web/                        # React 19 + TypeScript + Vite Web UI
 ```
 
-- [Architecture & Storage Design](docs/ARCHITECTURE.md)
+- [Architecture & System Map](docs/ARCHITECTURE.md)
+- [Security & Risk Boundaries](docs/SECURITY_BOUNDARIES.md)
 - [HTTP v1 Sync Protocol Specification](docs/PROTOCOL.md)
+- [Verification Matrix](docs/VERIFICATION.md)
+- [Key Decisions Index (ADRs)](key_decisions/INDEX.md)
 
 </details>
 

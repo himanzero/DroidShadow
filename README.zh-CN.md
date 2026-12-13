@@ -195,18 +195,23 @@ export DROIDSHADOW_PASSWORD="your-strong-passphrase"
 DroidShadow/
 ├── android/               # Android 配套 App（Kotlin + Jetpack Compose）
 ├── docs/
-│   ├── ARCHITECTURE.md    # FastCDC + BLAKE3 + Zstd + Argon2id + AES-256-GCM 架构设计
-│   └── PROTOCOL.md        # HTTP v1 端到电脑同步协议规范
-├── key_decisions/         # 架构决策记录（ADR）
-├── dev_logs/              # 里程碑开发与验证日志
-├── macos/                 # 原生 macOS 菜单栏宿主（Swift / AppKit）
-├── scripts/               # 打包脚本（macOS .app 与 Android APK）
-├── server/                # Go 服务端（FastCDC 仓库、ADB 传输、HTTP API、内嵌 Web UI）
-└── web/                   # React 19 + TypeScript + Vite Web 界面
+│   ├── ARCHITECTURE.md         # 系统架构总览与模块边界
+│   ├── SECURITY_BOUNDARIES.md  # 信任边界、加密、权限与恢复演练约束
+│   ├── PROTOCOL.md             # HTTP/mTLS v1 端到电脑同步协议规范
+│   └── VERIFICATION.md         # 测试、多语言校验与恢复演练门禁
+├── key_decisions/              # 模块级架构决策记录（见 key_decisions/INDEX.md）
+├── dev_logs/                   # 按日期记录的里程碑开发日志
+├── macos/                      # 原生 macOS 菜单栏宿主（Swift / AppKit）
+├── scripts/                    # 打包脚本（macOS .app 与 Android APK）
+├── server/                     # Go 服务端（FastCDC 仓库、ADB 传输、HTTP API、内嵌 Web UI）
+└── web/                        # React 19 + TypeScript + Vite Web 界面
 ```
 
-- [架构与存储引擎设计 (英文)](docs/ARCHITECTURE.md)
+- [系统架构总览 (英文)](docs/ARCHITECTURE.md)
+- [安全与风险边界 (英文)](docs/SECURITY_BOUNDARIES.md)
 - [HTTP v1 同步协议规范 (英文)](docs/PROTOCOL.md)
+- [验证与演练矩阵 (英文)](docs/VERIFICATION.md)
+- [架构决策索引 ADR (英文)](key_decisions/INDEX.md)
 
 </details>
 

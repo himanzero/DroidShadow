@@ -195,18 +195,23 @@ Sous Windows PowerShell, remplacez `./droidshadow` par `.\droidshadow.exe` et ut
 DroidShadow/
 ├── android/               # Application compagnon Android (Kotlin + Jetpack Compose)
 ├── docs/
-│   ├── ARCHITECTURE.md    # Conception FastCDC + BLAKE3 + Zstd + Argon2id + AES-256-GCM
-│   └── PROTOCOL.md        # Spécification du protocole de sync HTTP v1
-├── key_decisions/         # Architecture Decision Records (ADR)
-├── dev_logs/              # Journaux de développement et de vérification
-├── macos/                 # Hôte barre de menus macOS natif (Swift / AppKit)
-├── scripts/               # Scripts d'empaquetage (macOS .app & Android APK)
-├── server/                # Serveur Go (dépôt FastCDC, transport ADB, API HTTP, Web UI intégrée)
-└── web/                   # Interface Web React 19 + TypeScript + Vite
+│   ├── ARCHITECTURE.md         # Carte système et frontières des modules
+│   ├── SECURITY_BOUNDARIES.md  # Zones de confiance, chiffrement, privilèges et exercices de restauration
+│   ├── PROTOCOL.md             # Spécification du protocole de sync HTTP/mTLS v1
+│   └── VERIFICATION.md         # Matrice de tests, parité i18n et exercices
+├── key_decisions/              # ADR par module (voir key_decisions/INDEX.md)
+├── dev_logs/                   # Journaux chronologiques de développement
+├── macos/                      # Hôte barre de menus macOS natif (Swift / AppKit)
+├── scripts/                    # Scripts d'empaquetage (macOS .app & Android APK)
+├── server/                     # Serveur Go (dépôt FastCDC, transport ADB, API HTTP, Web UI intégrée)
+└── web/                        # Interface Web React 19 + TypeScript + Vite
 ```
 
-- [Architecture et moteur de stockage (en anglais)](docs/ARCHITECTURE.md)
+- [Carte système et architecture (en anglais)](docs/ARCHITECTURE.md)
+- [Frontières de sécurité et risques (en anglais)](docs/SECURITY_BOUNDARIES.md)
 - [Spécification du protocole HTTP v1 (en anglais)](docs/PROTOCOL.md)
+- [Matrice de vérification (en anglais)](docs/VERIFICATION.md)
+- [Index des décisions d'architecture ADR (en anglais)](key_decisions/INDEX.md)
 
 </details>
 

@@ -13,7 +13,7 @@
 - **Consequences**: Single compiled Go binary (~zero extra runtime files) with ~85 KiB gzipped JS + ~4 KiB gzipped CSS footprint; keeping compiled assets under `server/internal/webui/dist/` enables `go build` / `go test` without requiring Node.js.
 
 ## Decision 2: "Quiet Luxury" Dopamine Aesthetics & Accessible Motion
-- **Status**: Accepted
+- **Status**: Superseded in part by Decisions 6 & 7 (motion primitives and accessibility rules retained; palette tokens expanded to 10 Prism Dopamine themes)
 - **Context**: Backup dashboards often feel sterile or anxiety-inducing. Adapting `SleepControl` v2.1.0's "Quiet Luxury" dopamine micro-interactions makes vault inspection and incremental syncing engaging while maintaining editorial restraint.
 - **Decision Outcome**:
   - **Dual Palettes**: Warm Alabaster (`#F5F1E8` / `#1A1917` / `#E59A3C`) and Obsidian Velvet (`#111216` / `#F2EFE9` / `#F0A94E`), initialized inline in `index.html` before first paint to eliminate theme flash.
@@ -22,7 +22,7 @@
 - **Consequences**: Tactile, responsive interface across desktop and mobile browsers without layout thrashing or ignoring reduced-motion accessibility preferences.
 
 ## Decision 3: Structured JSON i18n with English Fallback & Sandboxed Inline Preview
-- **Status**: Accepted
+- **Status**: Accepted (expanded from 2 to 8 locales in Decision 7: `en`, `zh-Hans`, `zh-HK`, `zh-TW`, `ja`, `ko`, `fr`, `es`)
 - **Context**: UI copy must never be hardcoded in components, and decrypting arbitrary user-backed-up files inline in the browser requires strict content-type and origin isolation.
 - **Decision Outcome**:
   - Maintain strict key parity between `web/src/i18n/en.json` (fallback) and `web/src/i18n/zh-Hans.json` via `I18nProvider` + `useI18n()`.

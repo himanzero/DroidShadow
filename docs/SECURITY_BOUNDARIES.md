@@ -1,0 +1,56 @@
+# Security & Risk Boundaries
+
+Authoritative ERM security invariants for DroidShadow. No feature, refactor, or UX shortcut may weaken these boundaries without an explicit ADR update in `key_decisions/`.
+
+## 1. Trust Zones & Data Classification
+
+| Zone | Scope | Rules |
+| :--- | :--- | :--- |
+| **Loopback Host (`127.0.0.1`)** | Desktop Web UI, local CLI, `adb reverse` tunnel | Trusted for vault unlock/lock, local restore, sandbox cleanup, and on-demand drill previews. |
+| **Authenticated LAN mTLS (`:8766`)** | Paired Android Companion with non-revoked X.509 client cert | Permitted for backup sessions, excludes/prefs sync, device identity check, and snapshot restore; **excluded** from loopback-only host operations. |
+| **Untrusted LAN / External Input** | Unpaired peers, remote `/sdcard` paths, user globs, Intent extras | Rejected on mTLS routes; paths validated against traversal; ADB shell arguments POSIX single-quoted (`ShellQuote`) and flag-injection checked. |
+
+- **Secret & PII Handling**:
+  - Vault passphrases are **never** persisted to disk (`app.json`, logs, or env snapshots).
+  - Decrypted personal data (`contacts`, `sms`, `call_logs`, `calendar`) is **never** written to plaintext temp files or drill reports on disk.
+  - `DRILL_REPORT.md` stores aggregate counts/date spans/diff metrics only (zero message bodies, phone numbers, or names) and is auto-cleared on `vault/lock`, `vault/init`, `vault/unlock`, and `POST /api/v1/drill/clear`.
+
+## 2. Cryptographic & Device Identity Invariants
+
+- **Vault At-Rest Encryption**: Random 256-bit master key wrapped with Argon2id (`t=3, m=64 MiB, p=4`) + AES-256-GCM bound to `repo_id` via AAD. Every chunk (`AAD = "chunk:" + hash`) and snapshot (`AAD = "snapshot:" + id`) uses AES-256-GCM with fresh 96-bit nonces.
+- **Zero-Trust LAN mTLS**: Local ECDSA P-256 CA + dynamic LAN SAN server certs (`GetConfigForClient` / `GetCertificate`); 5-minute single-use QR pairing token (`droidshadow://pair?...`) with pinned CA SHA-256 fingerprint (`ca_fp`) and immediate per-device revocation (`DELETE /api/v1/pair/devices/{id}`).
+- **Strict Two-Tier Hardware Identity (No Fuzzy Fallback)**:
+  - PC ADB resolves `ro.serialno` / `ro.boot.serialno` (failing cleanly on ephemeral `IP:port` if serial lookup fails after retries).
+  - Android `DeviceIdentityStore` (`allowBackup="false"`) uses PC-verified `hardware_device_id` when bound, else per-install `${manufacturer}-${model}-${6hex}`.
+  - Every hardware ID bind/mismatch on Android requires explicit user confirmation (`AlertDialog`).
+  - `resolveBaseline` enforces strict exact ID matching with **no model-based fuzzy fallback**, preventing two identical phone models from cross-contaminating baselines or personal datasets.
+
+## 3. Privilege, Endpoint & Sandbox Guardrails
+
+| Capability / Surface | Minimum Scope Allowed | Enforcement / Guardrail | Revocation / Recovery |
+| :--- | :--- | :--- | :--- |
+| Inline decrypted file preview (`?inline=1`) | Single requested snapshot file | `X-Content-Type-Options: nosniff` + `Content-Security-Policy: default-src 'none'; sandbox` | Stateless stream |
+| Drill preview & sanitized report (`GET /api/v1/drill/preview/{kind}`) | Loopback host only, bounded ~30-record sample in memory | `isLoopbackRemote` guard; zero disk writes | Auto-cleared on vault lock/unlock/init or `/drill/clear` |
+| ADB device identity (`GET /api/v1/adb/device-identity`) | Loopback or authenticated mTLS | `isLoopbackOrMTLS`; returns `409` if multiple ADB devices attached | N/A |
+| Safe Sandbox cleanup (`POST /api/v1/adb/cleanup-sandbox`) | Strict child dirs under `/sdcard/DroidShadow_TestRestore/` | Loopback-only + `adb.ValidateSandboxPath` whitelist before `rm -rf` | Confined; optional `.nomedia` isolation |
+| ADB file push restore (`adb.RestoreToDevice`) | Confined strictly to `/sdcard` or `/storage/emulated/0` | Path-traversal rejection + optional dry-run diff & `df -k` free-space check | Safe Sandbox rehearsal first |
+| Android SMS/Contacts/Calls/Calendar | Public `ContentResolver` APIs only; explicit runtime permissions | No root/OEM private DB bypasses; transparent UI notice for 5G Messages (RCS) & OEM-restricted OTP; temporary `RoleManager.ROLE_SMS` only during SMS restore | User restores default SMS app after restore |
+| Cross-platform `adb` lookup | Bundled executable-relative binary or local `PATH` | Zero runtime downloads from `dl.google.com` | OS-aware manual install guide in Web UI |
+| Graceful server shutdown (`POST /api/v1/system/shutdown`) | Opt-in (`desktop` mode or `serve --allow-shutdown`) | `403` when disabled; `409` while backup is active; `CloseSSE()` before HTTP/TLS shutdown | Restart app/binary |
+
+## 4. Failure Modes & Fail-Safe Defaults
+
+| Failure Scenario | Required Behavior | User Signal |
+| :--- | :--- | :--- |
+| Vault locked on protected API call | Fail closed (`423 Locked`, `vault_locked`); keep `400` for bad passphrase and `401` strictly for `--token` auth | Vault Gate unlock prompt |
+| Wireless ADB disconnect / `exit status 255` / half-open socket | Bounded retry (`max_retries=3`, `5s` per reconnect op, force-disconnect stale `host:port`, `DiscoverMDNS` fallback); if exhausted, save `incomplete: true` partial snapshot (skipped by `GetSnapshot("latest")`) | Live amber retry countdown / interrupted badge |
+| Per-file permission denial on `/sdcard` (`Android/data` WAL/SHM) | Framed `__DS_ERR__:<msg>` header check aborts file before chunking; record warning, never write error text as chunk data | Clickable scan warnings modal |
+| Wireless snapshot missing ADB-only assets | Inherit prior complete baseline's `Android/data`, `Android/obb`, personal datasets, `installed_apps`, and `homescreen_pages` | Transparent snapshot stats |
+| Unresponsive zombie Wi-Fi ADB endpoint | Hide after 4 consecutive failed probes (`~32s`); allow **Restart ADB Server** (`409` if backup/restore active) | Live Devices Hub status |
+
+## 5. Non-Destructive Verification & Restore Drills
+
+- **Zero-Disk Cryptographic Verify (`repo.Verify` / `droidshadow verify`)**: Streams every referenced chunk through AES-256-GCM decryption, Zstd decompression, and BLAKE3 verification into `io.Discard`.
+- **In-Memory Personal Data Readability Drill**: Validates 100% of structured datasets into a byte counter (`countWriter`) without writing plaintext to disk.
+- **Read-Only Target Diff (`DryRunLocalRestore` / `DryRunRestoreToDevice`)**: Computes `size + BLAKE3` conflict counts and `df -k` free space without mutating target directories.
+- **Confined Physical Device Rehearsal**: One-click **Safe Sandbox** restores to `/sdcard/DroidShadow_TestRestore/<short-id>` with optional `.nomedia` and whitelist-checked cleanup.

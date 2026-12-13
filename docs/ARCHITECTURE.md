@@ -1,116 +1,65 @@
 # DroidShadow System Architecture
 
-## 1. Design Goals
+> Living system map (`< 150` lines). Describes **what exists now** and **how modules connect**.
+> See [SECURITY_BOUNDARIES.md](./SECURITY_BOUNDARIES.md) for trust/risk invariants, [PROTOCOL.md](./PROTOCOL.md) for wire/API contracts, [VERIFICATION.md](./VERIFICATION.md) for test/drill gates, [key_decisions/INDEX.md](../key_decisions/INDEX.md) for ADRs, and `dev_logs/` for chronological history.
 
-1. **Non-Root Compatibility**: Works out of the box on modern Android devices (Android 11–16+, including ColorOS, HyperOS, and AOSP) without unlocking the bootloader or breaking system integrity.
-2. **True Incremental Snapshots**: After the initial baseline, subsequent backups skip unchanged files by `(size, mtime_ns)` and deduplicate modified files at sub-file block boundaries via FastCDC, producing immutable Time Machine-style snapshots.
-3. **Open, Portable Formats**: Structured personal datasets (installed app inventory, device profile, contacts, SMS, call logs, calendar events) are stored as encrypted JSON streams inside the vault, searchable in the Web UI and restorable across device brands.
-4. **Zero-Dependency Single Binary**: The PC server compiles to a single pure-Go binary (`droidshadow`) with the React + TypeScript + Vite Web UI embedded via `go:embed`.
+## 1. Non-Negotiable Goals
 
----
+1. **Non-Root Compatibility**: Works on stock Android 11–16+ (AOSP, ColorOS, HyperOS) without unlocking the bootloader or breaking OS sandboxes.
+2. **True Incremental Encrypted Snapshots**: FastCDC (`512 KiB / 1 MiB / 4 MiB`) + BLAKE3 deduplication + conditional Zstd + AES-256-GCM inside immutable Time Machine snapshots.
+3. **Open, Portable Personal Data**: Contacts, SMS, call logs, calendar events, app inventory, and homescreen layouts stored as encrypted JSON/media blobs inside the vault.
+4. **Zero-Dependency Single Binary**: Pure-Go PC server (`droidshadow`) with the React + Vite Web UI embedded via `go:embed`, paired with a native Swift macOS menu bar host and Kotlin Android Companion.
 
-## 2. High-Level Architecture
+## 2. System Boundary Diagram
 
 ```text
-+-----------------------------------+      USB ADB (exec-out / reverse)      +-----------------------------------------+
-|     Android Device & Companion    | <====================================> |          DroidShadow PC Server          |
-|   (ADB + Kotlin Companion V2)     |   or Wi-Fi ADB / LAN mTLS (:8766)    |                 (Go)                    |
-|                                   |                                        |                                         |
-|  - USB / Wi-Fi ADB /sdcard pull   |                                        |  - ADB Client (devices/mdns/pair/pull)  |
-|  - ContentResolver Extractor:     |                                        |  - FastCDC + BLAKE3 + Zstd + AES-256-GCM|
-|    Contacts, SMS, Calls, Calendar |                                        |  - 64 MiB "DSCK" Packs + NDJSON Index   |
-|  - WorkManager Background Sync    |                                        |  - Local CA & mTLS Pairing (`tlsauth`)  |
-|  - QR mTLS Client Cert Pinning    |                                        |  - HTTP/mTLS v1 API + Embedded Web UI   |
-|  - [Planned] Shizuku Extension    |                                        |  - macOS Swift/AppKit Menu Bar Host     |
-+-----------------------------------+                                        +-----------------------------------------+
++-----------------------------------+    USB ADB (exec-out / reverse)    +----------------------------------------+
+|    Android Device & Companion     | <================================> |         DroidShadow PC Server          |
+|  (ADB + Kotlin/Compose App V3)    |  or Wi-Fi ADB / LAN mTLS (:8766)   |                 (Go)                   |
+|                                   |                                    |                                        |
+|  - /sdcard FastCDC + BLAKE3       |                                    |  - ADB Client (USB / Wi-Fi / mDNS)     |
+|  - ContentResolver Backup/Restore |                                    |  - FastCDC + BLAKE3 + Zstd + AES-GCM   |
+|  - QR mTLS Pairing + NsdManager   |                                    |  - 64 MiB "DSCK" Packs + NDJSON Index  |
+|  - WorkManager Background Sync    |                                    |  - Local ECDSA CA & mTLS + mDNS        |
+|  - 8-Locale Prism Dopamine UI     |                                    |  - HTTP/mTLS v1 API + SSE + Web UI     |
++-----------------------------------+                                    +-------------------+--------------------+
+                                                                                             | manages lifecycle
+                                                                         +-------------------v--------------------+
+                                                                         |     Native macOS Menu Bar Host         |
+                                                                         |     (Swift/AppKit, LSUIElement)        |
+                                                                         +----------------------------------------+
 ```
 
----
+## 3. Module Map (Single Responsibility)
 
-## 3. Core Modules & Current Status
+| Module / Path | Owns ("What") | Must NOT Own (Boundary) | Key ADR |
+| :--- | :--- | :--- | :--- |
+| `server/internal/chunker` | Deterministic Gear-table FastCDC (`droidshadow-fastcdc-gear-v1`) | Encryption, network, disk layout | [storage_and_fastcdc.md](../key_decisions/storage_and_fastcdc.md) |
+| `server/internal/crypto` | Argon2id master-key wrapping, AES-256-GCM with AAD binding | Passphrase persistence, HTTP auth | [storage_and_fastcdc.md](../key_decisions/storage_and_fastcdc.md) |
+| `server/internal/repo` | 64 MiB `"DSCK"` packs, NDJSON index, snapshots, restore, zip, GC, zero-disk verify & dry-run drills | ADB transport, UI rendering | [storage_and_fastcdc.md](../key_decisions/storage_and_fastcdc.md), [restore_drill_and_verify.md](../key_decisions/restore_drill_and_verify.md) |
+| `server/internal/adb` | USB framed `exec-out`, wireless `adb pull`, mDNS pair/connect, hardware serial identity, layered baselines, homescreen capture, `/sdcard` restore & Safe Sandbox cleanup | Vault cryptography, LAN mTLS | [transport_and_adb.md](../key_decisions/transport_and_adb.md), [restore_drill_and_verify.md](../key_decisions/restore_drill_and_verify.md) |
+| `server/internal/tlsauth` & `internal/mdns` | Local ECDSA P-256 CA, dynamic LAN SAN certs, 5-min QR pairing, per-device mTLS certs/revocation, `_droidshadow._tcp.local.` discovery | Vault encryption keys, ADB transport | [transport_and_adb.md](../key_decisions/transport_and_adb.md) |
+| `server/internal/api` & `internal/launcher` | HTTP/mTLS v1 API, SSE (`CloseSSE` on shutdown), vault lifecycle, single-instance desktop launcher & port fallback | Raw chunking/pack internals | [web_ui_and_i18n.md](../key_decisions/web_ui_and_i18n.md) |
+| `web/` -> `server/internal/webui/dist` | React 19 + TS + Vite embedded SPA: 4 workspaces (Overview, Time Machine, Devices, Settings), 3-stage Connect Wizard, 10 Prism Dopamine palettes, 8 locales | Direct filesystem/ADB access | [web_ui_and_i18n.md](../key_decisions/web_ui_and_i18n.md) |
+| `macos/` | Swift/AppKit menu bar agent (`DroidShadowMenuBar.swift`), bundled `AppIcon.icns`, optional bundled `adb`, graceful bidirectional shutdown | Backup/storage engine logic | [web_ui_and_i18n.md](../key_decisions/web_ui_and_i18n.md) |
+| `android/` | Kotlin/Compose V3 Companion (`Backup`, `Restore`, `Settings`), pure-Kotlin FastCDC/BLAKE3, `ContentResolver` backup & idempotent restore, `DeviceIdentityStore`, QR mTLS, `WorkManager` sync, 8 locales | Root/OEM private DB bypasses | [android_non_root_scope.md](../key_decisions/android_non_root_scope.md), [transport_and_adb.md](../key_decisions/transport_and_adb.md) |
 
-### 3.1 Go Server (`server/`) — `[Implemented]`
-
-- **Content-Addressed Storage Engine (`internal/chunker`, `internal/crypto`, `internal/repo`)**:
-  - **Chunking**: Deterministic Gear-table **FastCDC** (Min `512 KiB`, Avg `1 MiB`, Max `4 MiB`) with **BLAKE3** content hashing.
-  - **Compression & Encryption**: Conditional **Zstd** compression followed by **AES-256-GCM** authenticated encryption with AAD binding. The master key is wrapped with **Argon2id** derived from the user's passphrase (never persisted to disk).
-  - **Pack Layout**: Appends encrypted chunks into self-describing 64 MiB `"DSCK"` pack files indexed via an append-only NDJSON index.
-  - **Snapshots, Restore, Verify & GC**: Writes immutable encrypted snapshot manifests (`Snapshot`), supports full, selective, and streaming `.zip` restoration (`repo.RestoreSnapshot`, `repo.RestoreWithOptions`, `repo.WriteZipArchive`, `droidshadow restore`) with size pre-filtered BLAKE3 content-hash deduplication across both `"skip"` and `"overwrite"` conflict policies, path-traversal protection, **zero-disk cryptographic integrity verification & in-memory restore drill** (`repo.Verify`, `repo.VerifyAndExtractStructuredMetrics`, `repo.RenderStructuredSampleMarkdown`, `repo.BuildSanitizedDrillReportMarkdown`, `repo.DryRunLocalRestore`, CLI `droidshadow verify`), snapshot deletion/pruning (`DeleteSnapshot` / `PruneSnapshots`), and mark-and-sweep pack compaction (`repo.GC` / `droidshadow gc`) with atomic NDJSON index rewriting.
-- **USB & Wireless ADB Transport (`internal/adb`)**:
-  - **Framed USB Pull, Wireless Sync Pull & Device-Side Prune**: `ScanRemoteFiles` compiles exclude rules via `buildFindPruneClauses` into device-side `find ... \( ... \) -prune -o -type f -print0 | xargs -0 -n 100 stat` (retaining Go-side `matchesAnyExclude` as defense-in-depth, with `scanRemoteFilesWithRetry` wireless recovery). Over USB, `OpenRemoteFile` / `OpenRemoteFileWithTimeout` wraps `adb exec-out` in a POSIX `sh` framing check (`__DS_OK__\n` on readable open, `__DS_ERR__:<err>\n` draining up to 512 bytes on non-fatal per-file open failure before any chunk writes, and `io.ErrUnexpectedEOF` on abrupt disconnect) behind an `idleTimeoutReader` watchdog (default `60s` USB, overridable via `BackupOptions.IdleTimeout`). Over Wireless ADB, `PullRemoteFileWithTimeout` uses `adb pull` (ADB sync protocol) into a per-file temporary directory with an `os.Stat` size-growth idle watchdog (default `30s`) and automatic cleanup on `Close()`, avoiding `adb exec-out` TLS flow-control stalls while keeping missing/permission-denied errors non-fatal.
-  - **ADB Push Restoration, Read-Only Dry-Run & Safe Sandbox (`adb.RestoreToDevice`, `adb.DryRunRestoreToDevice`)**: Restores full snapshots or selected directories/files back onto a connected Android device inside `/sdcard` or `/storage/emulated/0`, with directory creation caching, existing-file size pre-filtering + streaming BLAKE3 hash deduplication (`HashRemoteFile`), best-effort `mtime` preservation (`os.Chtimes` + `TZ=UTC0 touch -m -t`), temp-file cleanup, context cancellation, optional `.nomedia` creation inside `/sdcard/DroidShadow_TestRestore/<id>` sandboxes (`WriteNoMedia`), read-only target diffing + `df -k` free-space verification (`DryRunRestoreToDevice`), and whitelist-enforced sandbox removal (`CleanupSandboxDir`).
-  - **Strict Hardware-Serial Identity & Layered Baseline**: Resolves `ro.serialno` / `ro.boot.serialno` (with mDNS serial or non-wireless USB serial fallback via `ResolveHardwareSerial` / `ResolveDeviceIdentity`) as the snapshot `DeviceID`, retrying `GetDeviceInfo` up to 2 times on ephemeral `host:port` wireless serials and failing cleanly if unavailable (preventing orphaned full backups under `IP:port`). `resolveBaseline` uses strict exact ID matching (`DeviceID`, `AltDeviceIDs`, `transportSerial`, `extractMDNSSerial`) with **no model-based fuzzy fallback** so two same-model phones never cross-contaminate baselines, while layering the newest complete `adb` snapshot beneath a newer `protocol-v1` complete snapshot (plus newer `incomplete` snapshots oldest-to-newest) for hardware-bound devices so `Android/data` and `Android/obb` entries are preserved across wireless/ADB alternation.
-  - **Device & App Metadata**: Captures hardware properties (including ColorOS `ro.vendor.oplus.market.name`) and installed package metadata without storing redundant APK binaries, plus optional unlocked ADB homescreen layout screenshots (`CaptureHomescreen` / `CaptureHomescreenWithRetry` with on-device `grep`-filtered screen-state checks, per-command timeouts of `12s`/`20s`, wireless temp-file + `adb pull` capture, minus-one detection, status-bar cropping for page-change hashing, per-page retry with partial-page preservation, and no page-count limit) stored in `Snapshot.HomescreenPages` and served via `GET /api/v1/snapshots/{id}/homescreen/{index}`.
-  - **Wireless Debugging, Identity Sync & Companion Provisioning**: Built-in `adb mdns services` discovery, `adb pair`, `adb connect`, `adb disconnect`, `GET /api/v1/adb/device-identity` (loopback/mTLS-restricted hardware serial & model lookup deduplicated across USB and Wi-Fi transports, returning `200`/`404`/`409`), one-click companion APK install (returning `hardware_device_id` and `device_model` when resolvable) + `adb reverse` tunnel provisioning, and `ACTION_SYNC_NOW` / `ACTION_RESTORE_PERSONAL` companion launches passing validated `--es hardware_device_id` and `--es hardware_device_model` Intent extras with strict host/port and flag-injection validation.
-- **HTTP/mTLS v1 API & Desktop Launcher (`internal/api`, `internal/tlsauth`, `internal/launcher`, `cmd/droidshadow`)**:
-  - Zero-argument desktop launch with single-instance detection, port fallback (`+1..+20`), auto-browser opening, dynamic vault lifecycle (`/api/v1/vault/{init,unlock,lock,recent,gc}`), Server-Sent Events (`GET /api/v1/events`), HTTP `ReadTimeout: 120s`, and opt-in graceful shutdown (`POST /api/v1/system/shutdown`) that calls `Server.CloseSSE()` before `httpSrv.Shutdown` / `tlsSrv.Shutdown` so active SSE streams never stall exit.
-  - **Connection Resilience, Transport Concurrency & Watchdogs**: `BackupDevice` defaults wireless ADB concurrency to `1` (`4` for USB) and retries fatal disconnect/timeout errors (including mid-command `adb shell` `exit status 255`) across homescreen capture, `/sdcard` scan, and file pull (`MaxRetries`: `3` wireless / `1` USB, exponential backoff from `RetryBaseDelay=2s`), emitting structured `RetryState` telemetry (`attempt`, `max_attempts`, `next_retry_at`, `probing`, `stage`) over SSE before falling back to an `incomplete: true` partial snapshot. `resolveAutoBackupSerial` probes wireless candidates in parallel and prefers a responsive direct `host:port` transport over mDNS `_adb-tls-connect._tcp` for the same hardware serial to avoid mDNS auto-connector churn. `ensureWirelessTransportReady` bounds each `Disconnect`/`Connect`/`ProbeDevice`/`DiscoverMDNS`/`ListDevices` step to `5s`, force-disconnects stale half-open `host:port` sockets before reconnecting, falls through to `DiscoverMDNS` when Android rotates the wireless port, and falls back to an already-online mDNS transport if needed. Background watchers poll ADB every `8s` with cached `wifiInfo` + lightweight `ProbeDevice`, hiding unresponsive zombie Wi-Fi endpoints after `4` failed probes (`~32s`), evicting expired sessions, and marking stalled wireless syncs `"interrupted"`.
-  - **Zero-Trust LAN mTLS & mDNS Auto-Discovery (`internal/tlsauth`, `internal/mdns`)**: Automatically initializes a persistent ECDSA P-256 local CA + SAN-aware LAN server certificate (`--tls-addr`, default `0.0.0.0:8766`, dynamically refreshing SANs via `GetConfigForClient` / `GetCertificate` if host LAN IPs change at runtime, including IP-literal handshakes without SNI), advertises `_droidshadow._tcp.local.` with the `ca_fp` TXT record via mDNS (`internal/mdns`) while refreshing on IP changes, issues 5-minute single-use QR pairing sessions (`/api/v1/pair/{start,exchange}`), signs per-device X.509 client certificates, and supports immediate device revocation (`DELETE /api/v1/pair/devices/{id}`).
-
-### 3.2 Embedded Web UI (`web/`) — `[Implemented]`
-
-- Built with **React 19 + TypeScript 5 + Vite 6**, embedded into `server/internal/webui/dist` via `go:embed`.
-- **Prism Dopamine Design System**: 10 curated artistic light/dark palettes — 5 Light (**Prism Pearl**, **Bauhaus Gallery**, **Monet Waterlily**, **Kyoto Matcha**, **Terracotta Sun**) and 5 Dark (**Prism Twilight**, **Nordic Fjord**, **Tokyo Cyber**, **Velvet Rose**, **Espresso Gold**) — using progressive `in oklab` gradient interpolation, Circular Iris `startViewTransition` switching (accessible both from the 2-column top-right header palette popover and the 5-column Settings gallery), CSS `subgrid`-aligned Bento cards, `scrollbar-gutter: stable`, `DopamineSwitch` tactile toggles, and 8-locale internationalization (`en`, `zh-Hans`, `zh-HK`, `zh-TW`, `ja`, `ko`, `fr`, `es`) synced across the top-right header selector and Settings with browser-language auto-detection defaulting to English (`en`).
-- **Focused Workspace & Settings Architecture (`App.tsx`, `useDeviceSyncState.ts`)**:
-  - **Left Navigation Rail + 4 Workspaces**: Separates everyday operations (**Overview**, **Time Machine**, **Devices**) from configuration and maintenance (**Settings**), while preserving a minimal top bar (brand mark, Vault Online pill, multi-palette **ThemePicker**, and **Language** selector).
-  - **Overview (`OnboardingGuide.tsx`, `VaultStage.tsx`, `DedupVictoryCard.tsx`)**: Displays a 3-step onboarding checklist when the vault has no snapshots yet; a decluttered `VaultStage` hero card featuring the living `ShieldOrbitEmblem`, live SSE-driven USB/Wi-Fi ADB and `wireless_sync` progress (including amber retry/interrupted banners), a single primary CTA (**Connect Phone** or **Incremental Backup**), and a duplicated **Capture homescreen layout** `DopamineSwitch` positioned directly beneath the Backup action row so its state remains immediately visible; a `DedupVictoryCard` with an animated radial SVG efficiency ring, plain-language space savings, and collapsible technical metrics; and a 3-card **Recent Snapshots** strip linking straight into Time Machine.
-  - **Guided Step-by-Step Connect Wizard (`SetupGuideModal.tsx`)**: A 3-stage interactive wizard (`Choose Mode` -> `Connect & Pair` -> `Ready`) replacing flat multi-tab forms with scenario cards (**All-Wireless Daily Sync**, **USB Cable Direct**, **Wi-Fi ADB**), single-step focus (brand-aware USB steps, Install App -> QR scan sub-steps for mTLS, Pair -> Connect sub-steps with clickable mDNS chips for Wi-Fi ADB—where clicking a `Connect` mDNS chip on Step 1 stays on Step 1, pre-fills the device IP prefix into the pairing input, saves the connect port for Step 2, and guides the user to enter the pairing port and 6-digit code), live SSE/polling auto-advancement to the celebration state, and direct **Start Backup Now** launch.
-  - **Devices Hub (`DevicesPanel.tsx`)**: Centralizes live USB/Wi-Fi ADB device detection, OS-aware `ADBEnvGuide` diagnostics when `adb` is missing, one-click Companion APK installation (including local `.apk` upload fallback), and paired All-Wireless `mTLS` device management/revocation.
-  - **Time Machine (`SnapshotTimeline.tsx`, `FileExplorer.tsx`, `StructuredViewer.tsx`, `HomescreenGallery.tsx`, `RestoreModal.tsx`, `DrillReportView.tsx`)**: Snapshot ribbon backed by lightweight summary listings from `GET /api/v1/snapshots` (with on-demand `GET /api/v1/snapshots/{id}` loading for the active snapshot's file tree in `FileExplorer` and lightweight summary payloads on `/commit` and SSE events), full-snapshot **Dry-Run Snapshot** rehearsal, `incomplete` interrupted snapshot indicators, subtle per-card `device_model` / `device_id` rows, directory tree browsing, search/type filters, column sorting, `<dialog>` inline decrypted preview, streaming `.zip` download, async **RestoreModal** (Actual Restore + Safe Sandbox `/sdcard/DroidShadow_TestRestore/<id>` + Zero-Write Dry-Run Drill), and dedicated **Personal Data** (`contacts`, `sms`, `call_logs`, `calendar`, `.vcf`/`.csv` export, Companion restore, **Zero-Disk Drill (.md)**), **App Inventory** (with **Homescreen Layout** gallery), and **Device Info** tabs.
-  - **Settings & Maintenance (`SettingsPanel.tsx`, `DiagnosticsPanel.tsx`, `ExcludesModal.tsx`)**: Groups **Backup Preferences** (Capture Homescreen toggle + Glob Excludes editor synced with server/device), **Appearance & Language** (8-locale selector + 10-palette visual gallery), **Vault & System Maintenance** (Lock Vault, Quit Server, Vault GC, Vault Integrity Verify), and collapsible **Advanced Diagnostics** (cipher/chunker specs, ADB environment, **Restart ADB Server** & **Re-detect ADB**).
-
-### 3.3 Native macOS Menu Bar Host (`macos/`) — `[Implemented]`
-
-- Pure Swift / AppKit (`LSUIElement=true`) menu bar agent (`DroidShadowMenuBar.swift`) with a custom vector template status bar icon (matching the tilted phone + shield + orbital ring app icon silhouette, plus dual-arrow orbital sync state) and bundled 10-size Option A1 `AppIcon.icns` via `scripts/build_macos_app.sh` (which also supports `--adb <path>` to bundle `adb` into `Contents/MacOS/adb`, matching `adb.NewClient` executable-relative lookup).
-- Manages the `droidshadow-bin desktop --no-open` lifecycle, surfaces live vault/USB status, provides Finder/log shortcuts, and enforces active-backup quit confirmation.
-
-### 3.4 Android Companion App (`android/`) — `[Implemented: V3]`
-
-- Kotlin + Jetpack Compose app (`com.droidshadow.companion`, Prism Dopamine UI, semantic `HapticEngine`, 8 locales matching Web UI with in-app instant language switcher) organized into a **3-Tab (`TabRow`) architecture**: **Backup** (Mode 1 App Direct Wireless mTLS + Mode 2 Remote PC ADB Backup trigger, each with transparent sandbox/capability notices), **Restore**, and **Settings** (numbered section headers `01`–`06`: Language, Device Identity, mTLS pairing, auto-prefilled server connection, File Backup + Glob excludes editor, Background Sync).
-- **PC-Verified Hardware Device Identity (`DeviceIdentityStore`)**: Dedicated `SharedPreferences("droidshadow_identity", MODE_PRIVATE)` store (`android:allowBackup="false"`) enforcing strict two-tier `resolveEffectiveDeviceId(manufacturer, model)` across all pairing, manual sync, background sync, and remote PC ADB trigger flows with **no legacy `MTLSStore.deviceId` fallback**: uses the user-confirmed PC-verified `hardware_device_id` when bound, or a per-install `"${slug(manufacturer)}-${slug(model)}-${fallbackSuffix}"` (6-char lowercase hex via `SecureRandom`) when unbound. Receives hardware identity candidates from PC ADB Intent extras (`hardware_device_id`, `hardware_device_model`) or manual Settings sync (`GET /api/v1/adb/device-identity`), presenting an interactive confirmation dialog on initial bind, silently ignoring exact matches, and warning with Replace / Keep Current choices on ID mismatch; Settings `DeviceIdentityCard` displays Bound (emerald) vs. Temporary ID (amber) status and a **Sync Hardware ID from PC** action.
-- **Bidirectional Personal Data Sync & Idempotent Restore (`ContentExtractor`, `ContentRestorer`)**:
-  - **Backup**: Extracts **Contacts** (including title, nickname, addresses, websites, events, and notes), **SMS Messages** (standard Android `Telephony.Sms.CONTENT_URI` with an inline UI sandbox notice clarifying that carrier 5G Messages/RCS and OEM-protected OTP codes are isolated by Android/OEM sandboxes), **Call Logs**, **Calendar Events**, and **Device Profile** via `ContentResolver` after explicit runtime permission grants, uploading them over USB (`adb reverse`, `--ez structured_only true` when triggered by PC ADB) or LAN mTLS (`/api/v1/sessions/*`).
-  - **Restore**: Fetches decrypted vault snapshots (`GET /api/v1/snapshots`, `GET /api/v1/snapshots/{id}/structured/{kind}`) manually or via `ACTION_RESTORE_PERSONAL` intent and idempotently writes non-duplicate entries back into Android `ContactsContract`, `CallLog.Calls`, `CalendarContract`, and `Telephony.Sms` (`DefaultSmsHelper` + `RoleManager.ROLE_SMS` temporary Default SMS role flow + post-restore Default Apps reminder).
-- **QR mTLS Pairing & Cached TLS Config (`MTLSStore`, ZXing)**: Scans `droidshadow://pair?...` QR codes (or opens deep links), pins the PC CA's SHA-256 fingerprint, generates an on-device ECDSA P-256 keypair, exchanges for a signed X.509 client certificate, caches the constructed `MTLSConfig` (`SSLSocketFactory` + `HostnameVerifier`) under `configLock` (invalidated on pairing/unpairing), and authenticates seamlessly over HTTPS without manual Bearer tokens. Remote `adb reverse` sync/restore intents use ephemeral in-memory base URL/token overrides without overwriting saved LAN settings.
-- **All-Wireless Full-Storage Incremental Backup & Unified Excludes (`Blake3`, `FastCdcChunker`, `FileBackupScanner`, `FileBackupUploader`, `ExcludesStore`, `ExcludesSyncReceiver`)**: Pure-Kotlin dependency-free BLAKE3-256 and streaming FastCDC (`512 KiB / 1 MiB / 4 MiB`, `droidshadow-fastcdc-gear-v1`, bounded single reusable 4 MiB buffer) matching Go `server/internal/chunker/fastcdc.go` byte-for-byte. Scans full `/sdcard` storage via `scanAll` after All Files Access (`MANAGE_EXTERNAL_STORAGE` on Android 11+ / `READ_EXTERNAL_STORAGE` on Android ≤10) using unified Glob/path exclude rules persisted on both the phone (`Android/data/com.droidshadow.companion/files/excludes.json`) and the PC server (`data/excludes.json`, gitignored, configurable via `DROIDSHADOW_DATA_DIR`), and synchronized over HTTP/mTLS (`GET`/`PUT /api/v1/adb/excludes`) as well as ADB timestamp sync (`updated_at`) across Web UI edits, Companion exclude edits, and APK/PC-triggered backups. Wireless snapshots automatically inherit prior baseline `Android/data/` and `Android/obb/` entries on the server.
-- **Remote PC ADB Backup Trigger, Homescreen Preference Sync & Resilient Polling (`AdbPrefsStore`, `AdbPrefsSyncReceiver`)**: Calls `POST /api/v1/adb/backup` (passing `device_id`, authoritative `excludes`, and `capture_homescreen`) and polls `/api/v1/adb/backup/status` every `2s` (rendering `homescreen`, `scan`, `pull`, `apps`, and `commit` phases) with up to `10` consecutive error retries (`2s`..`5s` backoff, localized `pc_adb_reconnecting` status), `ON_RESUME` status/excludes/prefs recovery in `MainActivity`, and `FLAG_KEEP_SCREEN_ON` while backups run so OEM power managers do not kill Wi-Fi ADB mid-transfer. Displays an independent **Capture homescreen layout** checkbox directly below the **Start PC ADB Backup** button, persisted in `Android/data/com.droidshadow.companion/files/adb_prefs.json` and bidirectionally synchronized with PC `data/adb_prefs.json` and the Web UI via `GET`/`PUT /api/v1/adb/prefs`, ADB broadcast (`ACTION_SYNC_ADB_PREFS`), and live `adb_prefs` SSE events using `updated_at` last-write-wins semantics.
-- **Background Periodic Sync (`WorkManager`)**: Configurable `PeriodicWorkRequest` (`6h` / `12h` / `24h`, unmetered Wi-Fi + optional charging constraint) via `BackgroundSyncWorker` and `SyncScheduler`, running both personal data and incremental file backup under a `FOREGROUND_SERVICE_TYPE_DATA_SYNC` foreground notification with throttled progress updates.
-
----
-
-## 4. Vault Directory Layout (On Disk)
+## 4. On-Disk & Runtime State
 
 ```text
 <BackupRepoRoot>/
-├── config.json            # Vault metadata (repo ID, KDF salt/params, wrapped master key, FastCDC config)
-├── index/                 # Append-only NDJSON chunk & pack index
-├── packs/                 # Encrypted & compressed 64 MiB "DSCK" pack files
+├── config.json / keys/    # Vault metadata, KDF salt/params, Argon2id-wrapped master key
+├── index/chunks.idx       # Append-only NDJSON chunk & pack index
+├── packs/ (or data/)      # Encrypted & conditionally Zstd-compressed 64 MiB "DSCK" packs
 └── snapshots/             # Immutable encrypted snapshot manifests
 ```
 
-Desktop UI preferences (last & recent vault paths — **never** passphrases) are stored in `os.UserConfigDir()/DroidShadow/app.json`.
+- **Desktop Config (`os.UserConfigDir()/DroidShadow/app.json`)**: Recent vault paths only (**never** passphrases).
+- **Server Runtime Data (`data/`, configurable via `DROIDSHADOW_DATA_DIR`, gitignored)**: `excludes.json`, `adb_prefs.json`, and local CA/mTLS state.
+- **Android Companion State**: `SharedPreferences("droidshadow_identity", MODE_PRIVATE)` (`allowBackup="false"`), cached mTLS cert/fingerprint (`MTLSStore`), plus `excludes.json` & `adb_prefs.json` synced via `updated_at` last-write-wins.
+- **Temp Footprint**: Zero temp disk on USB ADB; single-file transient temp dir (`concurrency=1`, cleaned on close) on Wireless ADB `adb pull`.
 
----
+## 5. Open Roadmap
 
-## 5. Development Progress & Pending TODOs
-
-### Completed Milestones
-
-- [x] Core FastCDC + BLAKE3 + Zstd + Argon2id/AES-256-GCM pack repository & CLI (`init`, `backup-dir`, `snapshots`, `restore`)
-- [x] Zero-temp-disk USB ADB streaming backup, ColorOS market name detection, and installed apps inventory (`devices`, `backup-adb`, `export-structured`)
-- [x] Embedded Prism Dopamine Web UI with bilingual i18n, snapshot timeline, inline decrypted preview, and Vault Gate
-- [x] Native macOS Menu Bar `.app` host, Option A1 `AppIcon.icns`, and bidirectional graceful quit
-- [x] Interactive Developer Mode & USB Debugging setup guide modal and clickable scan warnings modal
-- [x] V1 Android Companion App (`android/`) for Contacts, SMS, Call Logs, and Calendar + Web UI viewers
-- [x] Built-in Web UI Wi-Fi ADB mDNS discovery, pairing (`adb pair`), and connection (`adb connect`)
-
-### Pending Backlog / TODOs
-
-- [x] **Web UI Batch & Full-Snapshot Restore**: Expose selective/full snapshot extraction (`repo.RestoreWithOptions`), streaming `.zip` download (`repo.WriteZipArchive`), and `/sdcard`-confined `adb push` restoration (`adb.RestoreToDevice`) in the Web UI with SSE progress.
-- [x] **Companion Personal Data Restoration (V3)**: Bidirectional, deduplicated restore of **Contacts**, **SMS** (with guided temporary Default SMS App role via `RoleManager`), **Call Logs**, and **Calendar Events** via Android Companion (`ContentRestorer`) and Web UI `POST /api/v1/adb/restore-companion`.
-- [x] **Android Companion Background Sync & mTLS**: `WorkManager` periodic sync (unmetered Wi-Fi + optional charging constraints), offline ZXing QR pairing (`droidshadow://pair?...`), CA SHA-256 fingerprint pinning, and X.509 mutual TLS (mTLS) client certificate issuance/revocation.
-- [x] **All-Wireless File Incremental Backup (mTLS)**: Port deterministic FastCDC (`droidshadow-fastcdc-gear-v1`) + BLAKE3 chunking and `/sdcard` file scanning to the Android Companion (`POST /api/v1/sessions/{id}/manifest`, `POST /api/v1/chunks/exists`, `PUT /api/v1/chunks/{hash}`, `POST /api/v1/sessions/{id}/files`) with `FileBackupCard` UI, `dataSync` foreground notifications, and live PC Server `wireless_sync` SSE progress in the Web UI for cable-free photo/file deduplicated backup interoperable with USB ADB baselines.
-- [ ] **Optional Shizuku Extension**: Support privileged non-root access to `Android/data` and `Android/obb` via Shizuku.
-- [ ] **Cross-Platform Tray Wrappers**: Native system tray wrappers for Windows and Linux (matching the macOS Menu Bar experience).
-- [x] **Vault Garbage Collection / Pruning**: Snapshot deletion/retention pruning (`keep_last`), mark-and-sweep unreferenced chunk removal, and pack compaction inside `internal/repo`, HTTP API, CLI `gc`, and Web UI Diagnostics.
-- [x] **Zero-Footprint Restore Drill, Vault Verify & Safe File Sandbox**: Zero-disk cryptographic chunk/file verification (`repo.Verify`, CLI `droidshadow verify`, Diagnostics **Vault Integrity Verify**), in-memory personal data Markdown extraction & bounded sample preview, read-only local/ADB conflict + free-space diffing, sanitized `DRILL_REPORT.md` export, and `/sdcard/DroidShadow_TestRestore/` sandbox restore with `.nomedia` isolation and whitelist-checked cleanup.
+- [ ] **Optional Shizuku Extension**: Privileged non-root access to `Android/data` and `Android/obb` via Shizuku.
+- [ ] **Cross-Platform Tray Wrappers**: Native Windows and Linux system tray wrappers matching `macos/`.
