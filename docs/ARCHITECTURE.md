@@ -1,7 +1,7 @@
 # DroidShadow System Architecture
 
 > Living system map (`< 150` lines). Describes **what exists now** and **how modules connect**.
-> See [SECURITY_BOUNDARIES.md](./SECURITY_BOUNDARIES.md) for trust/risk invariants, [PROTOCOL.md](./PROTOCOL.md) for wire/API contracts, [VERIFICATION.md](./VERIFICATION.md) for test/drill gates, [key_decisions/INDEX.md](../key_decisions/INDEX.md) for ADRs, and `dev_logs/` for chronological history.
+> See [ROADMAP.md](./ROADMAP.md) for active milestones & next actions, [SECURITY_BOUNDARIES.md](./SECURITY_BOUNDARIES.md) for trust/risk invariants, [PROTOCOL.md](./PROTOCOL.md) for wire/API contracts, [VERIFICATION.md](./VERIFICATION.md) for test/drill gates, [key_decisions/INDEX.md](../key_decisions/INDEX.md) for ADRs, and `dev_logs/` for chronological history.
 
 ## 1. Non-Negotiable Goals
 
@@ -58,8 +58,3 @@
 - **Server Runtime Data (`data/`, configurable via `DROIDSHADOW_DATA_DIR`, gitignored)**: `excludes.json`, `adb_prefs.json`, and local CA/mTLS state.
 - **Android Companion State**: `SharedPreferences("droidshadow_identity", MODE_PRIVATE)` (`allowBackup="false"`), cached mTLS cert/fingerprint (`MTLSStore`), plus `excludes.json` & `adb_prefs.json` synced via `updated_at` last-write-wins.
 - **Temp Footprint**: Zero temp disk on USB ADB; single-file transient temp dir (`concurrency=1`, cleaned on close) on Wireless ADB `adb pull`.
-
-## 5. Open Roadmap
-
-- [ ] **Optional Shizuku Extension**: Privileged non-root access to `Android/data` and `Android/obb` via Shizuku.
-- [ ] **Cross-Platform Tray Wrappers**: Native Windows and Linux system tray wrappers matching `macos/`.

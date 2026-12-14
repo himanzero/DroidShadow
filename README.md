@@ -196,6 +196,7 @@ DroidShadow/
 ├── android/               # Android Companion App (Kotlin + Jetpack Compose)
 ├── docs/
 │   ├── ARCHITECTURE.md         # System map & module responsibilities
+│   ├── ROADMAP.md              # Active focus, stage checklist & next actions
 │   ├── SECURITY_BOUNDARIES.md  # Trust zones, crypto, privilege & recovery invariants
 │   ├── PROTOCOL.md             # HTTP/mTLS v1 synchronization protocol
 │   └── VERIFICATION.md         # Test, i18n parity & restore-drill gates
@@ -208,6 +209,7 @@ DroidShadow/
 ```
 
 - [Architecture & System Map](docs/ARCHITECTURE.md)
+- [Active Roadmap](docs/ROADMAP.md)
 - [Security & Risk Boundaries](docs/SECURITY_BOUNDARIES.md)
 - [HTTP v1 Sync Protocol Specification](docs/PROTOCOL.md)
 - [Verification Matrix](docs/VERIFICATION.md)
@@ -219,7 +221,7 @@ DroidShadow/
 
 ## Planned Roadmap
 
-- Optional Shizuku integration (`Android/data`, `Android/obb`) and native Windows / Linux system tray wrappers.
+- Optional Shizuku integration (`Android/data`, `Android/obb`) and native Windows / Linux system tray wrappers (see [docs/ROADMAP.md](docs/ROADMAP.md) for stage exit criteria and next actions).
 
 ## License
 

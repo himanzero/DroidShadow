@@ -196,6 +196,7 @@ DroidShadow/
 ├── android/               # Application compagnon Android (Kotlin + Jetpack Compose)
 ├── docs/
 │   ├── ARCHITECTURE.md         # Carte système et frontières des modules
+│   ├── ROADMAP.md              # Priorités actives, jalons et prochaines actions
 │   ├── SECURITY_BOUNDARIES.md  # Zones de confiance, chiffrement, privilèges et exercices de restauration
 │   ├── PROTOCOL.md             # Spécification du protocole de sync HTTP/mTLS v1
 │   └── VERIFICATION.md         # Matrice de tests, parité i18n et exercices
@@ -208,6 +209,7 @@ DroidShadow/
 ```
 
 - [Carte système et architecture (en anglais)](docs/ARCHITECTURE.md)
+- [Feuille de route active (en anglais)](docs/ROADMAP.md)
 - [Frontières de sécurité et risques (en anglais)](docs/SECURITY_BOUNDARIES.md)
 - [Spécification du protocole HTTP v1 (en anglais)](docs/PROTOCOL.md)
 - [Matrice de vérification (en anglais)](docs/VERIFICATION.md)
@@ -219,7 +221,7 @@ DroidShadow/
 
 ## Feuille de route
 
-- Intégration optionnelle de Shizuku (`Android/data`, `Android/obb`) et icônes de barre système natives pour Windows / Linux.
+- Intégration optionnelle de Shizuku (`Android/data`, `Android/obb`) et icônes de barre système natives pour Windows / Linux (voir [docs/ROADMAP.md](docs/ROADMAP.md) pour les critères et prochaines étapes).
 
 ## Licence
 

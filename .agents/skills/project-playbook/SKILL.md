@@ -43,9 +43,10 @@ Both `web/` and `android/` follow "Quiet Luxury" Prism Dopamine craft:
 
 ## 5. Doc-Sync Procedure (Pre-Commit)
 
-1. **Module / UI workspace / capability changed**: Update the relevant row or section in `docs/ARCHITECTURE.md` (keep strictly `< 150` lines; no bugfix prose).
-2. **HTTP/mTLS endpoint, SSE event, CLI flag, or storage format changed**: Update `docs/PROTOCOL.md`.
-3. **Trust zone, auth gate, privilege/sandbox scope, or failure mode changed**: Update `docs/SECURITY_BOUNDARIES.md`.
-4. **Build/test/drill command changed**: Update `docs/VERIFICATION.md` and Section 1 above.
-5. **Architectural trade-off made or reversed**: Update `key_decisions/<module>.md` in place (collapse superseded details) and refresh `key_decisions/INDEX.md`.
-6. **Milestone or fix finished**: Write `dev_logs/YYYY-MM-DD_<topic>.md` with Context, Key Changes, Files Touched, and Verification results.
+1. **Module / UI workspace / capability changed**: Update the relevant row or section in `docs/ARCHITECTURE.md` (keep strictly `< 150` lines; no bugfix prose or TODOs).
+2. **Active focus, blockers, stage status, or next actions changed**: Update `docs/ROADMAP.md` in place (`< 100` lines).
+3. **HTTP/mTLS endpoint, SSE event, CLI flag, or storage format changed**: Update `docs/PROTOCOL.md`.
+4. **Trust zone, auth gate, privilege/sandbox scope, or failure mode changed**: Update `docs/SECURITY_BOUNDARIES.md`.
+5. **Build/test/drill command changed**: Update `docs/VERIFICATION.md` and Section 1 above.
+6. **Architectural trade-off made or reversed**: Update `key_decisions/<module>.md` in place (collapse superseded details) and refresh `key_decisions/INDEX.md`.
+7. **Milestone or fix finished**: Write `dev_logs/YYYY-MM-DD_<topic>.md` with Context, Key Changes, Files Touched, and Verification results.

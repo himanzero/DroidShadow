@@ -31,4 +31,4 @@ Canonical build, test, parity, and drill commands for DroidShadow. Run every app
 | **Zero-Disk Vault Integrity Verify** | `droidshadow verify --repo <test-vault>` (or Web UI Settings -> **Vault Integrity Verify**) | Any change to `internal/repo`, `internal/crypto`, or `internal/chunker` |
 | **Zero-Write Dry-Run & Sanitized Report Check** | Run **Dry-Run Snapshot** in Time Machine; confirm `DRILL_REPORT.md` contains zero plaintext PII and clears on `vault/lock` | Any change to drill, structured viewers, or vault lifecycle |
 | **Safe Sandbox Physical Device Rehearsal** | Restore test folder to `/sdcard/DroidShadow_TestRestore/<id>` (with `.nomedia`), verify files, then run **Cleanup Sandbox** | Any change to `adb.RestoreToDevice` or `cleanup-sandbox` |
-| **Spec Line-Budget Check** | `wc -l .agents/rules/invariants.md docs/ARCHITECTURE.md` (`invariants.md < 40`, `ARCHITECTURE.md < 150`) | Any spec doc edit |
+| **Spec Line-Budget Check** | `wc -l .agents/rules/invariants.md docs/ARCHITECTURE.md docs/ROADMAP.md` (`invariants.md < 40`, `ARCHITECTURE.md < 150`, `ROADMAP.md < 100`) | Any spec doc edit |

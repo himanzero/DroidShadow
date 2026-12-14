@@ -196,6 +196,7 @@ DroidShadow/
 ├── android/               # Android コンパニオンアプリ (Kotlin + Jetpack Compose)
 ├── docs/
 │   ├── ARCHITECTURE.md         # システム構成マップとモジュール責務
+│   ├── ROADMAP.md              # 現在の焦点・ステージ一覧・次のアクション
 │   ├── SECURITY_BOUNDARIES.md  # 信頼境界・暗号・権限・復旧ドリル規約
 │   ├── PROTOCOL.md             # HTTP/mTLS v1 同期プロトコル仕様
 │   └── VERIFICATION.md         # テスト・多言語整合・復旧ドリル基準
@@ -208,6 +209,7 @@ DroidShadow/
 ```
 
 - [システム構成マップ (英語)](docs/ARCHITECTURE.md)
+- [アクティブ・ロードマップ (英語)](docs/ROADMAP.md)
 - [セキュリティ・リスク境界 (英語)](docs/SECURITY_BOUNDARIES.md)
 - [HTTP v1 同期プロトコル仕様 (英語)](docs/PROTOCOL.md)
 - [検証・ドリル一覧 (英語)](docs/VERIFICATION.md)
@@ -219,7 +221,7 @@ DroidShadow/
 
 ## 今後の予定
 
-- 任意の Shizuku 連携（`Android/data`・`Android/obb` 対応）および Windows / Linux ネイティブのシステムトレイ対応。
+- 任意の Shizuku 連携（`Android/data`・`Android/obb` 対応）および Windows / Linux ネイティブのシステムトレイ対応（詳細は [docs/ROADMAP.md](docs/ROADMAP.md) 参照）。
 
 ## ライセンス
 

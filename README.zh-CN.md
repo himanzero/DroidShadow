@@ -196,6 +196,7 @@ DroidShadow/
 ├── android/               # Android 配套 App（Kotlin + Jetpack Compose）
 ├── docs/
 │   ├── ARCHITECTURE.md         # 系统架构总览与模块边界
+│   ├── ROADMAP.md              # 当前焦点、阶段清单与下一步行动
 │   ├── SECURITY_BOUNDARIES.md  # 信任边界、加密、权限与恢复演练约束
 │   ├── PROTOCOL.md             # HTTP/mTLS v1 端到电脑同步协议规范
 │   └── VERIFICATION.md         # 测试、多语言校验与恢复演练门禁
@@ -208,6 +209,7 @@ DroidShadow/
 ```
 
 - [系统架构总览 (英文)](docs/ARCHITECTURE.md)
+- [当前路线图 (英文)](docs/ROADMAP.md)
 - [安全与风险边界 (英文)](docs/SECURITY_BOUNDARIES.md)
 - [HTTP v1 同步协议规范 (英文)](docs/PROTOCOL.md)
 - [验证与演练矩阵 (英文)](docs/VERIFICATION.md)
@@ -219,7 +221,7 @@ DroidShadow/
 
 ## 后续规划
 
-- 可选的 Shizuku 集成（支持读取 `Android/data` 与 `Android/obb`），以及原生的 Windows / Linux 系统托盘封装。
+- 可选的 Shizuku 集成（支持读取 `Android/data` 与 `Android/obb`），以及原生的 Windows / Linux 系统托盘封装（阶段验收标准见 [docs/ROADMAP.md](docs/ROADMAP.md)）。
 
 ## 开源协议
 
