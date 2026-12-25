@@ -39,23 +39,25 @@ else
 fi
 
 echo "[2/5] Compiling DroidShadow Go server binary..."
-rm -rf "$OUT_APP"
-mkdir -p "$OUT_APP/Contents/MacOS" "$OUT_APP/Contents/Resources"
-(cd "$ROOT_DIR/server" && go build -o "$OUT_APP/Contents/MacOS/droidshadow-bin" ./cmd/droidshadow)
+STAGE_APP="${OUT_APP}.staging.$$"
+rm -rf "$STAGE_APP"
+trap 'rm -rf "$STAGE_APP"' EXIT
+mkdir -p "$STAGE_APP/Contents/MacOS" "$STAGE_APP/Contents/Resources"
+(cd "$ROOT_DIR/server" && go build -o "$STAGE_APP/Contents/MacOS/droidshadow-bin" ./cmd/droidshadow)
 
 echo "[3/5] Compiling native macOS Menu Bar host..."
 swiftc -swift-version 5 -nonlib-dependency-scanner -O -parse-as-library \
   -framework AppKit -framework Foundation \
   "$ROOT_DIR/macos/DroidShadowMenuBar.swift" \
-  -o "$OUT_APP/Contents/MacOS/DroidShadow"
+  -o "$STAGE_APP/Contents/MacOS/DroidShadow"
 
 echo "[4/5] Compiling AppIcon.icns..."
 if [[ -d "$ROOT_DIR/macos/AppIcon.iconset" ]] && command -v iconutil >/dev/null 2>&1; then
-  iconutil -c icns "$ROOT_DIR/macos/AppIcon.iconset" -o "$OUT_APP/Contents/Resources/AppIcon.icns"
+  iconutil -c icns "$ROOT_DIR/macos/AppIcon.iconset" -o "$STAGE_APP/Contents/Resources/AppIcon.icns"
 fi
 
 echo "[5/5] Writing macOS app bundle metadata..."
-cat > "$OUT_APP/Contents/Info.plist" <<'EOF'
+cat > "$STAGE_APP/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -93,10 +95,10 @@ EOF
 APK_RELEASE="$(find "$ROOT_DIR/android/app/build/outputs/apk/release" -maxdepth 1 -type f -name 'DroidShadow-*.apk' ! -name '*-unsigned.apk' 2>/dev/null | head -n 1 || true)"
 APK_DEBUG="$(find "$ROOT_DIR/android/app/build/outputs/apk/debug" -maxdepth 1 -type f -name 'DroidShadow-*.apk' 2>/dev/null | head -n 1 || true)"
 if [[ -n "$APK_RELEASE" && -f "$APK_RELEASE" ]]; then
-  cp "$APK_RELEASE" "$OUT_APP/Contents/Resources/$(basename "$APK_RELEASE")"
+  cp "$APK_RELEASE" "$STAGE_APP/Contents/Resources/$(basename "$APK_RELEASE")"
   echo "Bundled signed release companion APK into $OUT_APP/Contents/Resources"
 elif [[ -n "$APK_DEBUG" && -f "$APK_DEBUG" ]]; then
-  cp "$APK_DEBUG" "$OUT_APP/Contents/Resources/$(basename "$APK_DEBUG")"
+  cp "$APK_DEBUG" "$STAGE_APP/Contents/Resources/$(basename "$APK_DEBUG")"
   echo "Bundled debug companion APK into $OUT_APP/Contents/Resources"
 fi
 
@@ -105,13 +107,24 @@ if [[ -n "$ADB_BIN" ]]; then
     echo "Error: --adb binary not found: $ADB_BIN" >&2
     exit 1
   fi
-  cp "$ADB_BIN" "$OUT_APP/Contents/MacOS/adb"
-  chmod +x "$OUT_APP/Contents/MacOS/adb"
+  cp "$ADB_BIN" "$STAGE_APP/Contents/MacOS/adb"
+  chmod +x "$STAGE_APP/Contents/MacOS/adb"
   echo "Bundled adb binary into $OUT_APP/Contents/MacOS/adb"
 fi
 
 if command -v codesign >/dev/null 2>&1; then
-  codesign --force --deep --sign - "$OUT_APP" >/dev/null 2>&1 || true
+  codesign --force --deep --sign - "$STAGE_APP" >/dev/null 2>&1 || true
+fi
+
+mkdir -p "$(dirname "$OUT_APP")"
+rm -rf "$OUT_APP"
+mv "$STAGE_APP" "$OUT_APP"
+trap - EXIT
+touch "$OUT_APP"
+
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if [[ -x "$LSREGISTER" ]]; then
+  "$LSREGISTER" -f "$OUT_APP" >/dev/null 2>&1 || true
 fi
 
 echo "Built $OUT_APP"
