@@ -119,11 +119,18 @@ Once you install the **DroidShadow** app on your phone (via **Install Phone App*
 ## For Power Users & Developers
 
 <details>
-<summary><strong>CLI Usage (Headless / Scripts / Cron)</strong></summary>
+<summary><strong>CLI Usage (Start Server / Headless / Scripts / Cron)</strong></summary>
 
 ```bash
-# 1. List connected ADB devices
-./droidshadow devices
+# 0. Start the local server from CLI (Web UI + HTTP API + /mcp + LAN mTLS :8766)
+./droidshadow desktop                                     # Start & auto-open browser (single-instance)
+./droidshadow serve                                       # Start foreground server on 127.0.0.1:8765 (unlock vault in Web UI)
+./droidshadow serve --addr 127.0.0.1:8765 --no-ui         # API + /mcp only (add --token <secret> or --tls-addr off as needed)
+
+# 1. Inspect running daemon & connected devices (JSON-friendly for scripts/agents)
+./droidshadow status --json
+./droidshadow devices --json
+./droidshadow snapshots --json                            # Auto-attaches to running unlocked server (no passphrase needed)
 
 # 2. Initialize an encrypted vault
 export DROIDSHADOW_PASSWORD="your-strong-passphrase"
@@ -135,13 +142,13 @@ export DROIDSHADOW_PASSWORD="your-strong-passphrase"
 # 4. Back up any local PC directory into the same encrypted vault
 ./droidshadow backup-dir --repo ~/Backups/MyPhone.shadowrepo --src ~/Documents/Notes
 
-# 5. List snapshots and deduplication stats
-./droidshadow snapshots --repo ~/Backups/MyPhone.shadowrepo
+# 5. List snapshots directly from a vault on disk
+./droidshadow snapshots --repo ~/Backups/MyPhone.shadowrepo --json
 
 # 6. Export installed app inventory or device info as JSON
 ./droidshadow export-structured --repo ~/Backups/MyPhone.shadowrepo --kind installed_apps
 
-# 7. Explicitly start the Web UI & HTTP server
+# 7. Start server pre-unlocked with a specific vault
 ./droidshadow serve --repo ~/Backups/MyPhone.shadowrepo --addr 127.0.0.1:8765
 
 # 8. Restore the latest snapshot to a local directory
@@ -156,6 +163,21 @@ export DROIDSHADOW_PASSWORD="your-strong-passphrase"
 ```
 
 On Windows PowerShell, replace `./droidshadow` with `.\droidshadow.exe` and use `$env:DROIDSHADOW_PASSWORD = "your-strong-passphrase"`.
+
+</details>
+
+<details>
+<summary><strong>AI Agents Integration (Built-In MCP HTTP & Stdio Server + JSON CLI)</strong></summary>
+
+DroidShadow ships a zero-dependency pure-Go **Model Context Protocol (MCP)** server supporting **both loopback Streamable HTTP (`http://127.0.0.1:8765/mcp`, recommended & install-path independent)** and **stdio (`droidshadow mcp`)**, plus a daemon-attached JSON CLI (`droidshadow status --json`, `droidshadow devices --json`, `droidshadow snapshots --json`), so **Claude Desktop, Claude Code, Cursor, Windsurf, Antigravity, Codex, and terminal agents** can safely inspect and operate your local backups.
+
+- **One-Click Setup**: Open DroidShadow **Settings → AI Agents (MCP & CLI)** to copy the ready-to-paste **MCP HTTP**, **MCP Stdio**, or **Claude Code CLI** snippet. For stdio clients, DroidShadow automatically maintains an app-private stable symlink (`os.UserConfigDir()/DroidShadow/bin/droidshadow`, never touching system `PATH`) across app relocations and deletes it automatically if AI Agent access is disabled.
+- **Tiered Privacy Guardrails (L0–L3)**:
+  - **L0 Read-Only**: Status, connected ADB & paired mTLS devices, snapshot metadata, file path search, zero-disk integrity verify, and read-only GC previews (zero PII).
+  - **L1 Safe Operations**: Incremental ADB backups, Companion sync, Wi-Fi ADB reconnect/restart, exclude rules, and non-destructive local (`skip` only, system/credential paths blocked) or Safe Sandbox (`/sdcard/DroidShadow_TestRestore/`) exports.
+  - **L2 Personal Data (Off by Default)**: Opt-in per-category queries (`contacts`, `sms`, `call_logs`, `calendar`, max 50 records) with unconditional SMS OTP masking.
+  - **L3 Human-Only**: Vault passphrase unlock, snapshot deletion, destructive GC compaction, live `/sdcard` overwrite, and paired device revocation are never exposed to AI agents.
+- **Portable Agent Skill**: See [integrations/agent-skill/SKILL.md](integrations/agent-skill/SKILL.md).
 
 </details>
 
@@ -194,6 +216,7 @@ On Windows PowerShell, replace `./droidshadow` with `.\droidshadow.exe` and use 
 ```text
 DroidShadow/
 ├── android/               # Android Companion App (Kotlin + Jetpack Compose)
+├── integrations/          # Portable AI agent skill (SKILL.md)
 ├── docs/
 │   ├── ARCHITECTURE.md         # System map & module responsibilities
 │   ├── ROADMAP.md              # Active focus, stage checklist & next actions

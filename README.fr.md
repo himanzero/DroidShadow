@@ -119,11 +119,18 @@ Une fois l'application **DroidShadow** installée sur le téléphone, vous débl
 ## Pour les utilisateurs avancés et développeurs
 
 <details>
-<summary><strong>Utilisation en ligne de commande (CLI / Scripts / Cron)</strong></summary>
+<summary><strong>Utilisation en ligne de commande (Démarrer le serveur / CLI / Scripts)</strong></summary>
 
 ```bash
-# 1. Lister les appareils ADB connectés
-./droidshadow devices
+# 0. Démarrer le serveur local en CLI (Web UI + API HTTP + /mcp + mTLS LAN :8766)
+./droidshadow desktop                                     # Démarrer et ouvrir le navigateur (instance unique)
+./droidshadow serve                                       # Démarrer sur 127.0.0.1:8765 (déverrouiller le coffre dans le navigateur)
+./droidshadow serve --addr 127.0.0.1:8765 --no-ui         # API + /mcp uniquement (--token <secret> ou --tls-addr off optionnels)
+
+# 1. Inspecter le serveur actif et les appareils en JSON (scripts / agents IA)
+./droidshadow status --json
+./droidshadow devices --json
+./droidshadow snapshots --json                            # Se rattache automatiquement au serveur déverrouillé (sans mot de passe)
 
 # 2. Initialiser un coffre chiffré
 export DROIDSHADOW_PASSWORD="your-strong-passphrase"
@@ -135,13 +142,13 @@ export DROIDSHADOW_PASSWORD="your-strong-passphrase"
 # 4. Sauvegarder un dossier local du PC dans le même coffre
 ./droidshadow backup-dir --repo ~/Backups/MyPhone.shadowrepo --src ~/Documents/Notes
 
-# 5. Lister les instantanés et statistiques de déduplication
-./droidshadow snapshots --repo ~/Backups/MyPhone.shadowrepo
+# 5. Lister les instantanés directement depuis un coffre sur disque
+./droidshadow snapshots --repo ~/Backups/MyPhone.shadowrepo --json
 
 # 6. Exporter l'inventaire des apps ou infos appareil en JSON
 ./droidshadow export-structured --repo ~/Backups/MyPhone.shadowrepo --kind installed_apps
 
-# 7. Démarrer explicitement l'interface Web et le serveur HTTP
+# 7. Démarrer le serveur en pré-déverrouillant un coffre précis
 ./droidshadow serve --repo ~/Backups/MyPhone.shadowrepo --addr 127.0.0.1:8765
 
 # 8. Restaurer le dernier instantané dans un dossier local
@@ -156,6 +163,21 @@ export DROIDSHADOW_PASSWORD="your-strong-passphrase"
 ```
 
 Sous Windows PowerShell, remplacez `./droidshadow` par `.\droidshadow.exe` et utilisez `$env:DROIDSHADOW_PASSWORD = "your-strong-passphrase"`.
+
+</details>
+
+<details>
+<summary><strong>Intégration Agents IA (Serveur MCP HTTP / Stdio intégré & CLI JSON)</strong></summary>
+
+DroidShadow intègre un serveur **Model Context Protocol (MCP)** en pur Go sans dépendance supportant **Streamable HTTP en loopback (`http://127.0.0.1:8765/mcp`, recommandé et indépendant du chemin d'installation)** ainsi que **stdio (`droidshadow mcp`)**, et une CLI JSON attachée au démon local (`droidshadow status --json`, `droidshadow devices --json`, `droidshadow snapshots --json`) pour **Claude Desktop, Claude Code, Cursor, Windsurf, Antigravity et Codex**.
+
+- **Configuration en un clic** : ouvrez **Paramètres → Connecter des agents IA locaux** pour copier la config **MCP HTTP**, **MCP Stdio** ou **CLI Claude Code**. Pour stdio, DroidShadow maintient un lien symbolique privé à l'application (`os.UserConfigDir()/DroidShadow/bin/droidshadow`, sans toucher au `PATH` système) et le supprime automatiquement dès que l'accès IA est désactivé.
+- **Garde-fous de confidentialité L0–L3** :
+  - **L0 Lecture seule** : état, appareils ADB connectés et mTLS appairés, métadonnées des instantanés, recherche de chemins, vérification sans disque et aperçu GC en lecture seule (zéro donnée personnelle).
+  - **L1 Opérations sûres** : sauvegardes ADB incrémentales, synchro Companion, reconnexion ADB Wi-Fi, règles d’exclusion et export local (`skip` uniquement, répertoires système/identifiants bloqués) ou bac à sable sécurisé (`/sdcard/DroidShadow_TestRestore/`).
+  - **L2 Données personnelles (désactivé par défaut)** : opt-in explicite par catégorie (`contacts`, `sms`, `call_logs`, `calendar`, 50 entrées max) avec masquage inconditionnel des codes OTP SMS.
+  - **L3 Humain uniquement** : déverrouillage du coffre, suppression d’instantanés, GC destructif, écrasement `/sdcard` et révocation d’appareils ne sont jamais exposés aux agents.
+- **Skill Agent portable** : voir [integrations/agent-skill/SKILL.md](integrations/agent-skill/SKILL.md).
 
 </details>
 
@@ -194,6 +216,7 @@ Sous Windows PowerShell, remplacez `./droidshadow` par `.\droidshadow.exe` et ut
 ```text
 DroidShadow/
 ├── android/               # Application compagnon Android (Kotlin + Jetpack Compose)
+├── integrations/          # Skill Agent IA portable (SKILL.md)
 ├── docs/
 │   ├── ARCHITECTURE.md         # Carte système et frontières des modules
 │   ├── ROADMAP.md              # Priorités actives, jalons et prochaines actions

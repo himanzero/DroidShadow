@@ -562,6 +562,22 @@ func (r *Repo) ListSnapshotIDs() ([]string, error) {
 }
 
 // ListSnapshots returns all snapshots sorted newest-first by CreatedAt.
+// SnapshotCount returns the number of snapshot manifest files without decrypting them.
+func (r *Repo) SnapshotCount() (int, error) {
+	dir := filepath.Join(r.root, "snapshots")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, fmt.Errorf("repo: count snapshots: %w", err)
+	}
+	count := 0
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".snap") {
+			count++
+		}
+	}
+	return count, nil
+}
+
 func (r *Repo) ListSnapshots() ([]*Snapshot, error) {
 	dir := filepath.Join(r.root, "snapshots")
 	entries, err := os.ReadDir(dir)

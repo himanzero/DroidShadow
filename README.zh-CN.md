@@ -119,11 +119,18 @@
 ## 极客与开发者专区
 
 <details>
-<summary><strong>命令行用法（CLI / 脚本 / 定时任务）</strong></summary>
+<summary><strong>命令行用法（CLI 启动服务 / 脚本 / 定时任务）</strong></summary>
 
 ```bash
-# 1. 查看已连接的 ADB 设备
-./droidshadow devices
+# 0. 通过命令行启动本地服务（Web UI + HTTP API + /mcp + 局域网 mTLS :8766）
+./droidshadow desktop                                     # 启动并自动打开浏览器（单实例复用）
+./droidshadow serve                                       # 前台启动 127.0.0.1:8765（在浏览器解锁金库）
+./droidshadow serve --addr 127.0.0.1:8765 --no-ui         # 仅 API 与 /mcp（可按需加 --token <密钥> 或 --tls-addr off）
+
+# 1. 查询运行中服务状态与设备（支持 --json，适合脚本与 AI Agent）
+./droidshadow status --json
+./droidshadow devices --json
+./droidshadow snapshots --json                            # 自动连接运行中且已解锁的桌面服务（无需传密码）
 
 # 2. 初始化加密保险库
 export DROIDSHADOW_PASSWORD="your-strong-passphrase"
@@ -135,13 +142,13 @@ export DROIDSHADOW_PASSWORD="your-strong-passphrase"
 # 4. 将电脑上的任意目录也备份进同一个加密保险库
 ./droidshadow backup-dir --repo ~/Backups/MyPhone.shadowrepo --src ~/Documents/Notes
 
-# 5. 查看快照列表与去重统计
-./droidshadow snapshots --repo ~/Backups/MyPhone.shadowrepo
+# 5. 直接读取磁盘仓库查看快照列表与去重统计
+./droidshadow snapshots --repo ~/Backups/MyPhone.shadowrepo --json
 
 # 6. 导出已安装应用清单或设备信息为 JSON
 ./droidshadow export-structured --repo ~/Backups/MyPhone.shadowrepo --kind installed_apps
 
-# 7. 手动启动 Web UI 与 HTTP 服务
+# 7. 启动服务并预解锁指定保险库
 ./droidshadow serve --repo ~/Backups/MyPhone.shadowrepo --addr 127.0.0.1:8765
 
 # 8. 恢复最新快照到本地目录
@@ -156,6 +163,21 @@ export DROIDSHADOW_PASSWORD="your-strong-passphrase"
 ```
 
 在 Windows PowerShell 中，将 `./droidshadow` 替换为 `.\droidshadow.exe`，环境变量使用 `$env:DROIDSHADOW_PASSWORD = "your-strong-passphrase"`。
+
+</details>
+
+<details>
+<summary><strong>AI Agent 接入（内置 MCP HTTP / Stdio 服务器与 JSON CLI）</strong></summary>
+
+DroidShadow 内置零依赖纯 Go **Model Context Protocol (MCP)** 服务器，同时支持**仅限回环的 Streamable HTTP（`http://127.0.0.1:8765/mcp`，推荐且与安装目录无关）**和 **stdio（`droidshadow mcp`）**，以及自动连接桌面守护进程的 JSON CLI（`droidshadow status --json`、`droidshadow devices --json`、`droidshadow snapshots --json`），让 **Claude Desktop、Claude Code、Cursor、Windsurf、Antigravity、Codex** 等主流 AI Agent 在本地安全操控备份。
+
+- **一键配置**：打开 DroidShadow **设置 → 接入本地 AI Agent**，一键复制 **MCP HTTP**、**MCP Stdio** 或 **Claude Code CLI** 配置。针对 stdio 客户端，DroidShadow 会在应用私有配置目录自动维护固定软链（`os.UserConfigDir()/DroidShadow/bin/droidshadow`，不污染系统 `PATH`），App 搬家后不断链；关闭 AI Agent 总开关时自动清理该软链。
+- **L0–L3 四级隐私与安全防护**：
+  - **L0 只读诊断**：查看服务/金库状态、已连 ADB 与已配对 mTLS 设备、快照统计、文件路径检索、零落盘完整性校验、只读 GC 试运行预览（零个人隐私泄露）。
+  - **L1 安全操作**：发起增量 ADB 备份、触发手机端同步、无线 ADB 重连/重启、管理排除规则、非破坏性导出到本地目录（强制 `skip` 不覆盖且禁止写入系统/密钥目录）或手机安全沙盒（`/sdcard/DroidShadow_TestRestore/`）。
+  - **L2 个人数据（默认关闭）**：需在设置页按分类显式开启（`contacts` / `sms` / `call_logs` / `calendar`，单次最多 50 条），短信验证码（OTP）强制脱敏且不允许大模型关闭。
+  - **L3 仅限人工**：金库解锁（主密码）、删除快照、真实 GC 清理、覆盖手机真实 `/sdcard` 与吊销配对设备永不暴露给 AI Agent。
+- **便携 Agent Skill**：见 [integrations/agent-skill/SKILL.md](integrations/agent-skill/SKILL.md)。
 
 </details>
 
@@ -194,6 +216,7 @@ export DROIDSHADOW_PASSWORD="your-strong-passphrase"
 ```text
 DroidShadow/
 ├── android/               # Android 配套 App（Kotlin + Jetpack Compose）
+├── integrations/          # 便携 AI Agent Skill（SKILL.md）
 ├── docs/
 │   ├── ARCHITECTURE.md         # 系统架构总览与模块边界
 │   ├── ROADMAP.md              # 当前焦点、阶段清单与下一步行动

@@ -12,10 +12,10 @@ android {
     minSdk = 24
     targetSdk = 35
     versionCode = 8
-    versionName = "0.2.0 (001)"
+    versionName = "0.3.0"
   }
 
-  val apkVersionTag = (defaultConfig.versionName ?: "0.2.0")
+  val apkVersionTag = (defaultConfig.versionName ?: "0.3.0")
     .replace(" (", "-")
     .replace(")", "")
     .replace(" ", "-")

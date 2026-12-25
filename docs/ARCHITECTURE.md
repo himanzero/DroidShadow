@@ -22,12 +22,12 @@
 |  - QR mTLS Pairing + NsdManager   |                                    |  - 64 MiB "DSCK" Packs + NDJSON Index  |
 |  - WorkManager Background Sync    |                                    |  - Local ECDSA CA & mTLS + mDNS        |
 |  - 8-Locale Prism Dopamine UI     |                                    |  - HTTP/mTLS v1 API + SSE + Web UI     |
-+-----------------------------------+                                    +-------------------+--------------------+
-                                                                                             | manages lifecycle
-                                                                         +-------------------v--------------------+
-                                                                         |     Native macOS Menu Bar Host         |
-                                                                         |     (Swift/AppKit, LSUIElement)        |
-                                                                         +----------------------------------------+
++-----------------------------------+                                    +----------+-------------------+---------+
+                                                                                    |                   | manages lifecycle
+                                                                         +----------v----------+  +-----v----------------------------------+
+                                                                         | Local AI Agents     |  |    Native macOS Menu Bar Host          |
+                                                                         | (MCP stdio / CLI)   |  |    (Swift/AppKit, LSUIElement)         |
+                                                                         +---------------------+  +----------------------------------------+
 ```
 
 ## 3. Module Map (Single Responsibility)
@@ -39,7 +39,8 @@
 | `server/internal/repo` | 64 MiB `"DSCK"` packs, NDJSON index, snapshots, restore, zip, GC, zero-disk verify & dry-run drills | ADB transport, UI rendering | [storage_and_fastcdc.md](../key_decisions/storage_and_fastcdc.md), [restore_drill_and_verify.md](../key_decisions/restore_drill_and_verify.md) |
 | `server/internal/adb` | USB framed `exec-out`, wireless `adb pull`, mDNS pair/connect, hardware serial identity, layered baselines, homescreen capture, `/sdcard` restore & Safe Sandbox cleanup | Vault cryptography, LAN mTLS | [transport_and_adb.md](../key_decisions/transport_and_adb.md), [restore_drill_and_verify.md](../key_decisions/restore_drill_and_verify.md) |
 | `server/internal/tlsauth` & `internal/mdns` | Local ECDSA P-256 CA, dynamic LAN SAN certs, 5-min QR pairing, per-device mTLS certs/revocation, `_droidshadow._tcp.local.` discovery | Vault encryption keys, ADB transport | [transport_and_adb.md](../key_decisions/transport_and_adb.md) |
-| `server/internal/api` & `internal/launcher` | HTTP/mTLS v1 API, SSE (`CloseSSE` on shutdown), vault lifecycle, single-instance desktop launcher & port fallback | Raw chunking/pack internals | [web_ui_and_i18n.md](../key_decisions/web_ui_and_i18n.md) |
+| `server/internal/api` & `internal/launcher` | HTTP/mTLS v1 API, loopback agent policy endpoints, SSE (`CloseSSE`), vault lifecycle, single-instance desktop launcher, `runtime.json` discovery & port fallback | Raw chunking/pack internals | [web_ui_and_i18n.md](../key_decisions/web_ui_and_i18n.md), [agent_mcp_and_cli.md](../key_decisions/agent_mcp_and_cli.md) |
+| `server/internal/mcp` | Pure-Go MCP stdio & loopback Streamable HTTP (`/mcp`) JSON-RPC 2.0 server, 12 semantic tools, 4 resources, L0–L3 policy enforcement & SMS OTP redaction | Direct vault unlocking, destructive L3 actions | [agent_mcp_and_cli.md](../key_decisions/agent_mcp_and_cli.md) |
 | `web/` -> `server/internal/webui/dist` | React 19 + TS + Vite embedded SPA: 4 workspaces (Overview, Time Machine, Devices, Settings), 3-stage Connect Wizard, 10 Prism Dopamine palettes, 8 locales | Direct filesystem/ADB access | [web_ui_and_i18n.md](../key_decisions/web_ui_and_i18n.md) |
 | `macos/` | Swift/AppKit menu bar agent (`DroidShadowMenuBar.swift`), bundled `AppIcon.icns`, optional bundled `adb`, graceful bidirectional shutdown | Backup/storage engine logic | [web_ui_and_i18n.md](../key_decisions/web_ui_and_i18n.md) |
 | `android/` | Kotlin/Compose V3 Companion (`Backup`, `Restore`, `Settings`), pure-Kotlin FastCDC/BLAKE3, `ContentResolver` backup & idempotent restore, `DeviceIdentityStore`, QR mTLS, `WorkManager` sync, 8 locales | Root/OEM private DB bypasses | [android_non_root_scope.md](../key_decisions/android_non_root_scope.md), [transport_and_adb.md](../key_decisions/transport_and_adb.md) |
@@ -54,7 +55,7 @@
 └── snapshots/             # Immutable encrypted snapshot manifests
 ```
 
-- **Desktop Config (`os.UserConfigDir()/DroidShadow/app.json`)**: Recent vault paths only (**never** passphrases).
-- **Server Runtime Data (`data/`, configurable via `DROIDSHADOW_DATA_DIR`, gitignored)**: `excludes.json`, `adb_prefs.json`, and local CA/mTLS state.
+- **Desktop Config (`os.UserConfigDir()/DroidShadow/`)**: `app.json` (recent vault paths only), `runtime.json` (active loopback URL + PID for CLI/MCP auto-discovery; **never** passphrases or auth tokens), and `bin/droidshadow` (auto-updated stable symlink to the active non-ephemeral binary).
+- **Server Runtime Data (`data/`, configurable via `DROIDSHADOW_DATA_DIR`, gitignored)**: `excludes.json`, `adb_prefs.json`, `agent_policy.json`, and local CA/mTLS state.
 - **Android Companion State**: `SharedPreferences("droidshadow_identity", MODE_PRIVATE)` (`allowBackup="false"`), cached mTLS cert/fingerprint (`MTLSStore`), plus `excludes.json` & `adb_prefs.json` synced via `updated_at` last-write-wins.
 - **Temp Footprint**: Zero temp disk on USB ADB; single-file transient temp dir (`concurrency=1`, cleaned on close) on Wireless ADB `adb pull`.

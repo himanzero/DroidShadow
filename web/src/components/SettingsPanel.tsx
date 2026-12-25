@@ -9,6 +9,7 @@ import type {
 } from '../lib/api';
 import { shortHash } from '../lib/format';
 import type { Theme } from '../lib/theme';
+import { AgentAccessCard } from './AgentAccessCard';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { DopamineSwitch } from './DopamineSwitch';
 import { EditorialCard } from './EditorialCard';
@@ -132,8 +133,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
       </EditorialCard>
 
-      {/* 2. Appearance & Language (Duplicated with Header) */}
-      <EditorialCard stagger={1} tilt={false}>
+      {/* 2. AI Agents (MCP & CLI) */}
+      <AgentAccessCard onUnauthorized={onUnauthorized} />
+
+      {/* 3. Appearance & Language (Duplicated with Header) */}
+      <EditorialCard stagger={2} tilt={false}>
         <div className="settings-card-head">
           <div>
             <span className="kicker">{t('settings.appearanceKicker')}</span>

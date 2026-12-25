@@ -45,10 +45,13 @@ func BrowserURL(listenAddr string) string {
 // IsHealthyInstance probes addr for a running DroidShadow HTTP server.
 func IsHealthyInstance(addr string, timeout time.Duration) bool {
 	if timeout <= 0 {
-		timeout = 400 * time.Millisecond
+		timeout = 2 * time.Second
 	}
 	url := BrowserURL(addr) + "api/v1/health"
-	client := &http.Client{Timeout: timeout}
+	client := &http.Client{
+		Timeout:   timeout,
+		Transport: &http.Transport{Proxy: nil},
+	}
 	resp, err := client.Get(url)
 	if err != nil {
 		return false

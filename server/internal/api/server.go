@@ -126,8 +126,9 @@ type Server struct {
 	wifiVerified   map[string]bool
 	wifiInfo       map[string]adb.DeviceInfo
 
-	excludesMu sync.Mutex
-	prefsMu    sync.Mutex
+	excludesMu    sync.Mutex
+	prefsMu       sync.Mutex
+	agentPolicyMu sync.Mutex
 
 	mdnsReachable      func(addr string) bool
 	mdnsSystemProbe    func(ctx context.Context) bool
@@ -271,6 +272,9 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 	mux.HandleFunc("POST /api/v1/pair/exchange", s.handlePairExchange)
 	mux.HandleFunc("GET /api/v1/pair/devices", s.handlePairDevices)
 	mux.HandleFunc("DELETE /api/v1/pair/devices/{id}", s.handlePairRevoke)
+	mux.HandleFunc("GET /api/v1/agent/policy", s.handleAgentPolicyGet)
+	mux.HandleFunc("PUT /api/v1/agent/policy", s.handleAgentPolicyPut)
+	mux.HandleFunc("GET /api/v1/agent/config", s.handleAgentConfigGet)
 	mux.HandleFunc("POST /api/v1/system/shutdown", s.handleSystemShutdown)
 
 	s.handler = s.withAuth(mux)
@@ -400,7 +404,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if active == nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":         "ok",
-			"version":        "0.2.0 (001)",
+			"version":        "0.3.0",
 			"vault_state":    st.State,
 			"can_shutdown":   canShutdown,
 			"snapshots":      0,
@@ -412,18 +416,18 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	snaps, err := active.ListSnapshots()
+	snapCount, err := active.SnapshotCount()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":         "ok",
-		"version":        "0.2.0 (001)",
+		"version":        "0.3.0",
 		"vault_state":    st.State,
 		"can_shutdown":   canShutdown,
 		"repo_id":        active.RepoID(),
-		"snapshots":      len(snaps),
+		"snapshots":      snapCount,
 		"chunks":         active.ChunkCount(),
 		"chunker":        active.Chunker().Config(),
 		"cipher":         "aes-256-gcm",

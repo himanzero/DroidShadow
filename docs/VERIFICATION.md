@@ -7,7 +7,7 @@ Canonical build, test, parity, and drill commands for DroidShadow. Run every app
 | Area | Check | Exact Command | Required Before |
 | :--- | :--- | :--- | :--- |
 | **Go Server** | Full unit & integration test suite | `cd server && go test ./...` | Every commit touching `server/` |
-| **Go Server** | Race detector on core packages | `cd server && go test -race ./internal/repo ./internal/api ./internal/adb ./internal/tlsauth` | Concurrency, SSE, transport, or vault changes |
+| **Go Server** | Race detector on core packages | `cd server && go test -race ./internal/repo ./internal/api ./internal/adb ./internal/tlsauth ./internal/mcp ./internal/launcher` | Concurrency, SSE, transport, MCP, or vault changes |
 | **Go Server** | Single-binary compile check | `cd server && go build ./cmd/droidshadow` | Every commit touching `server/` or `web/` |
 | **Web UI** | TypeScript strict typecheck | `cd web && npm run typecheck` | Every commit touching `web/` |
 | **Web UI** | Production bundle into `server/internal/webui/dist/` | `cd web && npm run build` | Every commit touching `web/` (before `go test`/`go build`) |

@@ -21,6 +21,7 @@ import (
 	"droidshadow/server/internal/adb"
 	"droidshadow/server/internal/api"
 	"droidshadow/server/internal/launcher"
+	"droidshadow/server/internal/mcp"
 	"droidshadow/server/internal/mdns"
 	"droidshadow/server/internal/repo"
 	"droidshadow/server/internal/tlsauth"
@@ -62,6 +63,10 @@ func run(args []string) error {
 		return cmdGC(args[1:])
 	case "serve":
 		return cmdServe(args[1:])
+	case "mcp":
+		return cmdMCP(args[1:])
+	case "status":
+		return cmdStatus(args[1:])
 	case "-h", "--help", "help":
 		printUsage()
 		return nil
@@ -81,11 +86,13 @@ Usage:
 Commands:
   desktop            Start the local Web UI & API and open the browser automatically
   serve              Start the DroidShadow Web UI & HTTP protocol server
+  mcp                Run the Model Context Protocol (MCP) stdio server for AI agents
+  status             Inspect the running DroidShadow desktop server & vault status
   init               Initialize a new encrypted backup repository
-  devices            List Android devices attached via USB ADB
+  devices            List Android devices attached via USB/Wireless ADB (--json supported)
   backup-adb         Stream an incremental backup from a USB ADB device
   backup-dir         Back up a local directory into an incremental snapshot
-  snapshots          List snapshots stored in the repository
+  snapshots          List snapshots from a running server or --repo (--json supported)
   export-structured  Decrypt and export a structured dataset (e.g. installed_apps)
   restore            Restore a snapshot (ID or "latest") to a target directory
   verify             Decrypt and verify chunk/snapshot integrity in memory
@@ -155,14 +162,38 @@ func cmdBackupDir(args []string) error {
 
 func cmdSnapshots(args []string) error {
 	fs := flag.NewFlagSet("snapshots", flag.ContinueOnError)
-	repoPath := fs.String("repo", "", "path to repository directory")
+	repoPath := fs.String("repo", "", "path to repository directory (optional: attaches to running desktop server when omitted)")
 	password := fs.String("password", "", "repository passphrase (or DROIDSHADOW_PASSWORD)")
+	serverAddr := fs.String("server", "", "running DroidShadow server URL (auto-discovered when --repo is omitted)")
+	token := fs.String("token", "", "optional bearer token (or DROIDSHADOW_TOKEN)")
+	jsonOut := fs.Bool("json", false, "output snapshots as JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *repoPath == "" {
-		return errors.New("--repo is required")
+
+	if strings.TrimSpace(*repoPath) == "" {
+		client := mcp.NewDaemonClient(mcp.ClientOptions{
+			ServerAddr: *serverAddr,
+			AuthToken:  resolveToken(*token),
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+
+		var resp struct {
+			Snapshots []*repo.Snapshot `json:"snapshots"`
+		}
+		if err := client.DoJSON(ctx, http.MethodGet, "/api/v1/snapshots", nil, &resp); err != nil {
+			return err
+		}
+		if *jsonOut {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(resp.Snapshots)
+		}
+		printSnapshotsTable(resp.Snapshots)
+		return nil
 	}
+
 	pw, err := resolvePassword(*password)
 	if err != nil {
 		return err
@@ -178,6 +209,16 @@ func cmdSnapshots(args []string) error {
 	if err != nil {
 		return err
 	}
+	if *jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(snaps)
+	}
+	printSnapshotsTable(snaps)
+	return nil
+}
+
+func printSnapshotsTable(snaps []*repo.Snapshot) {
 	for _, s := range snaps {
 		fmt.Printf("%s\t%s\tdevice=%s\tfiles=%d (unchanged=%d, changed=%d)\tbytes=%d\tuploaded=%d\tsaved=%d\n",
 			s.ID,
@@ -191,7 +232,6 @@ func cmdSnapshots(args []string) error {
 			s.Stats.DedupSavedBytes,
 		)
 	}
-	return nil
 }
 
 func cmdRestore(args []string) error {
@@ -368,15 +408,15 @@ func serveWithConfig(cfg serveConfig) error {
 	apiSrv := api.NewServerWithOptions(nil, cfg.token, srvOpts...)
 	defer apiSrv.Close()
 
-	var handler http.Handler
-	if cfg.noUI {
-		handler = apiSrv.Handler()
-	} else {
-		rootMux := http.NewServeMux()
-		rootMux.Handle("/api/", apiSrv.Handler())
+	mcpHTTP := mcp.NewHTTPHandler(mcp.NewServer(mcp.NewInProcessClient(apiSrv.Handler(), cfg.token)), cfg.token)
+
+	rootMux := http.NewServeMux()
+	rootMux.Handle("/api/", apiSrv.Handler())
+	rootMux.Handle("/mcp", mcpHTTP)
+	if !cfg.noUI {
 		rootMux.Handle("/", webui.Handler())
-		handler = rootMux
 	}
+	handler := rootMux
 
 	httpSrv := &http.Server{
 		Handler:           handler,
@@ -394,6 +434,19 @@ func serveWithConfig(cfg serveConfig) error {
 	}
 
 	browserURL := launcher.BrowserURL(boundAddr)
+	if apiSrv.LoadAgentPolicy().Enabled {
+		_, _, _ = launcher.SyncStableBinaryLink("", "")
+	} else {
+		launcher.RemoveStableBinaryLink("")
+	}
+	if rtErr := launcher.WriteRuntimeInfo("", launcher.RuntimeInfo{
+		URL: browserURL,
+		PID: os.Getpid(),
+	}); rtErr != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not write runtime discovery file: %v\n", rtErr)
+	}
+	defer launcher.ClearRuntimeInfo("", os.Getpid())
+
 	st := vm.Status()
 
 	errCh := make(chan error, 2)
@@ -470,11 +523,114 @@ func resolvePassword(flagVal string) (string, error) {
 	return "", errors.New("password required via --password or DROIDSHADOW_PASSWORD")
 }
 
+func resolveToken(flagVal string) string {
+	if strings.TrimSpace(flagVal) != "" {
+		return strings.TrimSpace(flagVal)
+	}
+	return strings.TrimSpace(os.Getenv("DROIDSHADOW_TOKEN"))
+}
+
+func cmdMCP(args []string) error {
+	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
+	serverAddr := fs.String("server", "", "optional DroidShadow server URL (default: auto-discover running instance)")
+	token := fs.String("token", "", "optional bearer token (or DROIDSHADOW_TOKEN)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	client := mcp.NewDaemonClient(mcp.ClientOptions{
+		ServerAddr: *serverAddr,
+		AuthToken:  resolveToken(*token),
+	})
+	srv := mcp.NewServer(client)
+	return srv.Serve(ctx, os.Stdin, os.Stdout)
+}
+
+func cmdStatus(args []string) error {
+	fs := flag.NewFlagSet("status", flag.ContinueOnError)
+	serverAddr := fs.String("server", "", "optional DroidShadow server URL (default: auto-discover running instance)")
+	token := fs.String("token", "", "optional bearer token (or DROIDSHADOW_TOKEN)")
+	jsonOut := fs.Bool("json", false, "output full status as JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	client := mcp.NewDaemonClient(mcp.ClientOptions{
+		ServerAddr: *serverAddr,
+		AuthToken:  resolveToken(*token),
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	baseURL, err := client.ResolveBaseURL(false)
+	if err != nil {
+		return err
+	}
+
+	var health, vault, backup, restore, drill map[string]any
+	if err := client.DoJSON(ctx, http.MethodGet, "/api/v1/health", nil, &health); err != nil {
+		return err
+	}
+	_ = client.DoJSON(ctx, http.MethodGet, "/api/v1/vault/status", nil, &vault)
+	_ = client.DoJSON(ctx, http.MethodGet, "/api/v1/adb/backup/status", nil, &backup)
+	_ = client.DoJSON(ctx, http.MethodGet, "/api/v1/restore/status", nil, &restore)
+	_ = client.DoJSON(ctx, http.MethodGet, "/api/v1/drill/status", nil, &drill)
+	policy, _ := client.FetchPolicy(ctx)
+
+	payload := map[string]any{
+		"server_url":   baseURL,
+		"health":       health,
+		"vault":        vault,
+		"adb_backup":   backup,
+		"restore_job":  restore,
+		"drill_job":    drill,
+		"agent_policy": policy,
+	}
+
+	if *jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(payload)
+	}
+
+	fmt.Printf("Server:      %s\n", baseURL)
+	fmt.Printf("Vault State: %v\n", health["vault_state"])
+	fmt.Printf("Snapshots:   %v\n", health["snapshots"])
+	fmt.Printf("ADB Backup:  %v\n", backup["state"])
+	fmt.Printf("Restore Job: %v\n", restore["state"])
+	fmt.Printf("Verify/Drill:%v\n", drill["state"])
+	fmt.Printf("AI Policy:   enabled=%v operations=%v sensitive_read=%v (%v)\n",
+		policy.Enabled, policy.AllowOperations, policy.AllowSensitiveRead, policy.SensitiveKinds)
+	return nil
+}
+
 func cmdDevices(args []string) error {
 	fs := flag.NewFlagSet("devices", flag.ContinueOnError)
 	adbPath := fs.String("adb", "", "path to adb binary (default: lookup in PATH)")
+	serverAddr := fs.String("server", "", "optional running DroidShadow server URL to query via daemon")
+	token := fs.String("token", "", "optional bearer token (or DROIDSHADOW_TOKEN)")
+	jsonOut := fs.Bool("json", false, "output devices as JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+
+	if strings.TrimSpace(*serverAddr) != "" {
+		client := mcp.NewDaemonClient(mcp.ClientOptions{
+			ServerAddr: *serverAddr,
+			AuthToken:  resolveToken(*token),
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		var payload map[string]any
+		if err := client.DoJSON(ctx, http.MethodGet, "/api/v1/adb/devices", nil, &payload); err != nil {
+			return err
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(payload)
 	}
 
 	client, err := adb.NewClient(*adbPath)
@@ -488,20 +644,46 @@ func cmdDevices(args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(devices) == 0 {
+
+	type deviceRow struct {
+		Serial         string `json:"serial"`
+		State          string `json:"state"`
+		Model          string `json:"model,omitempty"`
+		MarketName     string `json:"market_name,omitempty"`
+		AndroidVersion string `json:"android_version,omitempty"`
+	}
+	rows := make([]deviceRow, 0, len(devices))
+	for _, d := range devices {
+		row := deviceRow{
+			Serial: d.Serial,
+			State:  d.State,
+			Model:  d.Model,
+		}
+		if d.State == "device" {
+			if info, infoErr := client.GetDeviceInfo(ctx, d.Serial); infoErr == nil {
+				row.MarketName = info.MarketName
+				row.AndroidVersion = info.AndroidVersion
+			}
+		}
+		rows = append(rows, row)
+	}
+
+	if *jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(map[string]any{"devices": rows})
+	}
+
+	if len(rows) == 0 {
 		fmt.Println("No Android devices attached.")
 		return nil
 	}
-
-	for _, d := range devices {
-		if d.State == "device" {
-			info, infoErr := client.GetDeviceInfo(ctx, d.Serial)
-			if infoErr == nil {
-				fmt.Printf("%s\tstate=%s\tmodel=%s\tandroid=%s\n", d.Serial, d.State, info.MarketName, info.AndroidVersion)
-				continue
-			}
+	for _, row := range rows {
+		if row.MarketName != "" || row.AndroidVersion != "" {
+			fmt.Printf("%s\tstate=%s\tmodel=%s\tandroid=%s\n", row.Serial, row.State, row.MarketName, row.AndroidVersion)
+		} else {
+			fmt.Printf("%s\tstate=%s\tmodel=%s\n", row.Serial, row.State, row.Model)
 		}
-		fmt.Printf("%s\tstate=%s\tmodel=%s\n", d.Serial, d.State, d.Model)
 	}
 	return nil
 }

@@ -11,8 +11,8 @@ Authoritative ERM security invariants for DroidShadow. No feature, refactor, or 
 | **Untrusted LAN / External Input** | Unpaired peers, remote `/sdcard` paths, user globs, Intent extras | Rejected on mTLS routes; paths validated against traversal; ADB shell arguments POSIX single-quoted (`ShellQuote`) and flag-injection checked. |
 
 - **Secret & PII Handling**:
-  - Vault passphrases are **never** persisted to disk (`app.json`, logs, or env snapshots).
-  - Decrypted personal data (`contacts`, `sms`, `call_logs`, `calendar`) is **never** written to plaintext temp files or drill reports on disk.
+  - Vault passphrases are **never** persisted to disk (`app.json`, `runtime.json`, logs, or env snapshots) and are **never** accepted via MCP tools.
+  - Decrypted personal data (`contacts`, `sms`, `call_logs`, `calendar`) is **never** written to plaintext temp files or drill reports on disk; AI agent access to these datasets (L2) is disabled by default and requires explicit per-category opt-in in Settings, with unconditional SMS OTP masking (not overridable by LLM arguments).
   - `DRILL_REPORT.md` stores aggregate counts/date spans/diff metrics only (zero message bodies, phone numbers, or names) and is auto-cleared on `vault/lock`, `vault/init`, `vault/unlock`, and `POST /api/v1/drill/clear`.
 
 ## 2. Cryptographic & Device Identity Invariants
@@ -36,6 +36,7 @@ Authoritative ERM security invariants for DroidShadow. No feature, refactor, or 
 | ADB file push restore (`adb.RestoreToDevice`) | Confined strictly to `/sdcard` or `/storage/emulated/0` | Path-traversal rejection + optional dry-run diff & `df -k` free-space check | Safe Sandbox rehearsal first |
 | Android SMS/Contacts/Calls/Calendar | Public `ContentResolver` APIs only; explicit runtime permissions | No root/OEM private DB bypasses; transparent UI notice for 5G Messages (RCS) & OEM-restricted OTP; temporary `RoleManager.ROLE_SMS` only during SMS restore | User restores default SMS app after restore |
 | Cross-platform `adb` lookup | Bundled executable-relative binary or local `PATH` | Zero runtime downloads from `dl.google.com` | OS-aware manual install guide in Web UI |
+| Local AI Agent MCP / policy API (`POST /mcp`, `droidshadow mcp`, `/api/v1/agent/*`) | Strict loopback only (`!r.TLS && isLoopbackRemote`); `/mcp` additionally enforces loopback `Host` (anti-DNS-rebinding) & `Origin` (anti-CSRF); tiered L0/L1/L2 scopes | Live server-side `agent_policy.json` check per call (corrupt file fails closed); L1 local export blocks root/system/credential dirs and enforces `conflict: "skip"`; L2 off by default + max 50 records + unconditional SMS OTP masking; L3 (unlock, delete, GC, live `/sdcard` overwrite, revoke) never exposed | Instant toggle off in Settings -> AI Agents (also removes `bin/droidshadow` symlink) |
 | Graceful server shutdown (`POST /api/v1/system/shutdown`) | Opt-in (`desktop` mode or `serve --allow-shutdown`) | `403` when disabled; `409` while backup is active; `CloseSSE()` before HTTP/TLS shutdown | Restart app/binary |
 
 ## 4. Failure Modes & Fail-Safe Defaults
@@ -47,6 +48,7 @@ Authoritative ERM security invariants for DroidShadow. No feature, refactor, or 
 | Per-file permission denial on `/sdcard` (`Android/data` WAL/SHM) | Framed `__DS_ERR__:<msg>` header check aborts file before chunking; record warning, never write error text as chunk data | Clickable scan warnings modal |
 | Wireless snapshot missing ADB-only assets | Inherit prior complete baseline's `Android/data`, `Android/obb`, personal datasets, `installed_apps`, and `homescreen_pages` | Transparent snapshot stats |
 | Unresponsive zombie Wi-Fi ADB endpoint | Hide after 4 consecutive failed probes (`~32s`); allow **Restart ADB Server** (`409` if backup/restore active) | Live Devices Hub status |
+| Missing/disabled AI agent tier or corrupt `agent_policy.json` | Fail closed (`policy_denied`); unreadable/corrupt `agent_policy.json` disables all L0/L1/L2 tiers rather than falling back to defaults | Structured `policy_denied` error to agent; Settings -> AI Agents toggles |
 
 ## 5. Non-Destructive Verification & Restore Drills
 

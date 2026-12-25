@@ -3,7 +3,7 @@
 > Living cross-session handoff (`< 100` lines). Read at session start and overwrite in place as milestones progress; chronological history belongs in `dev_logs/`.
 
 ## 1. Current Focus
-- **Active Stage**: Post-`v0.2.0` scoping — **Stage 2 (Optional Shizuku Extension)** & **Stage 3 (Windows / Linux System Tray Wrappers)**.
+- **Active Stage**: Post-`v0.3.0` scoping — **Stage 2 (Optional Shizuku Extension)** & **Stage 3 (Windows / Linux System Tray Wrappers)**.
 - **Primary Objective**: Extend wireless non-root coverage to `Android/data` and `Android/obb` via opt-in Shizuku without weakening stock non-root compatibility, and bring `macos/`-grade tray UX to Windows and Linux.
 
 ## 2. Open Decisions & Blockers
@@ -13,6 +13,7 @@
 ## 3. Stage Checklist & Exit Criteria
 - [x] **Stage 0 — Core Encrypted Vault, ADB Transport & macOS Host (`v0.1.x`)**: FastCDC + BLAKE3 + Zstd + Argon2id/AES-256-GCM packs, zero-temp-disk USB ADB, embedded Web UI, and native macOS menu bar `.app`.
 - [x] **Stage 1 — All-Wireless mTLS, Restore Drills & Prism Dopamine UI (`v0.2.0`)**: QR mTLS + mDNS discovery, pure-Kotlin FastCDC/BLAKE3, strict hardware-serial `device_id` binding, zero-disk verify + Safe Sandbox restore, 4-workspace Web UI, 10 palettes, and 8 locales across Web & Android.
+- [x] **Stage 1.5 — Agent-Native MCP Server, JSON CLI & L0–L3 Guardrails (`v0.3.0`)**: Built-in pure-Go MCP server (loopback Streamable HTTP `POST /mcp` + stdio `droidshadow mcp`), `runtime.json` discovery + app-private `bin/droidshadow` symlink (auto-removed when disabled), sub-ms `Repo.SnapshotCount()` health check, compact backup/device summaries (incl. `paired_mtls`), `--json` daemon-attached CLI (`status`, `devices`, `snapshots`), loopback-only L0–L3 policy gate + unconditional SMS OTP redaction, Settings UI card across 8 locales, and portable `integrations/agent-skill/SKILL.md`.
 - [ ] **Stage 2 — Optional Shizuku Extension (`Android/data`, `Android/obb`)**: Opt-in Shizuku check/permission flow in Companion Settings; wireless snapshots read `Android/data` & `Android/obb` when authorized, cleanly fall back to ADB baseline inheritance when unavailable, and pass Android unit tests + 8-locale parity.
 - [ ] **Stage 3 — Native Windows & Linux System Tray Wrappers**: Tray wrappers manage `droidshadow desktop --no-open`, enforce active-backup quit guards, bundle minimal official `adb` binaries (zero `dl.google.com` runtime downloads), and ship via `.github/workflows/release.yml`.
 

@@ -1,0 +1,30 @@
+# Agent-Native MCP Server, JSON CLI & L0–L3 Guardrails (`2026-12-24`)
+
+- **Scope / Version**: `server/internal/mcp`, `server/internal/launcher`, `server/internal/api`, `server/cmd/droidshadow`, `web/` (`v0.2.0+`)
+- **Context**: Enable all popular desktop and terminal AI agents (Claude Desktop, Claude Code, Cursor, Windsurf, Antigravity, Codex) to operate DroidShadow locally without external Node/Python runtimes, while preserving strict non-negotiable security boundaries around vault passphrases, personal datasets, and destructive actions.
+- **Key Changes**:
+  - Replaced `active.ListSnapshots()` in `handleHealth` with zero-decryption `Repo.SnapshotCount()` (`server/internal/repo/repo.go`), cutting `/api/v1/health` latency on large unlocked vaults from `~1.16s` to `< 1ms`.
+  - Added atomic `runtime.json` endpoint discovery (`5s` timeout, proxy-bypassed loopback probe) and auto-maintained stable binary symlink (`os.UserConfigDir()/DroidShadow/bin/droidshadow`, ignoring ephemeral `go-build` binaries) in `server/internal/launcher/runtime.go`.
+  - Added loopback-only MCP Streamable HTTP endpoint (`POST /mcp`, `DELETE /mcp`) with in-process handler dispatch, anti-DNS-rebinding `Host` check, and anti-CSRF `Origin` check (`server/internal/mcp/http.go`).
+  - Added strict loopback-only agent policy persistence (`data/agent_policy.json`) and endpoints (`GET/PUT /api/v1/agent/policy`, `GET /api/v1/agent/config`) in `server/internal/api/agent_policy.go`.
+  - Built a zero-dependency pure-Go MCP server (`server/internal/mcp`, both loopback Streamable HTTP `POST /mcp` and stdio `droidshadow mcp`) exposing 12 consolidated semantic tools and 4 resources (`droidshadow://status`, `devices`, `policy`, `drill-report`) with live L0/L1/L2/L3 policy enforcement, fail-closed corrupt policy handling, `paired_mtls` reporting in `droidshadow_devices`, compacted backup status summaries (`files_count`, `structured_kinds`, 20-warning cap), L1 local export path blocklisting, L1 gating on drill cancel, and unconditional SMS OTP masking.
+  - Added automatic cleanup (`launcher.RemoveStableBinaryLink`) of the app-private `bin/droidshadow` symlink and empty `bin/` directory whenever AI Agent access is disabled.
+  - Added `droidshadow mcp` and `droidshadow status [--json]` subcommands plus `--json` and daemon auto-attach on `devices` and `snapshots` in `server/cmd/droidshadow/main.go`.
+  - Added Prism Dopamine **AI Agents (MCP & CLI)** card (`web/src/components/AgentAccessCard.tsx`) inside `SettingsPanel.tsx` with L0/L1/L2 controls, per-category chips, L3 human-only notice, and one-click MCP HTTP / MCP Stdio / Claude Code CLI copy + ephemeral `go run` warning across all 8 web locales (696 keys in parity).
+  - Shipped portable end-user skill at `integrations/agent-skill/SKILL.md` and synced specs (`docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, `docs/PROTOCOL.md`, `docs/SECURITY_BOUNDARIES.md`, `docs/VERIFICATION.md`, `key_decisions/agent_mcp_and_cli.md`, `README.md`, and localized `README.{zh-CN,ja,fr}.md` including CLI server startup commands).
+- **Files Touched**:
+  - `server/internal/repo/repo.go`
+  - `server/internal/launcher/{launcher.go,runtime.go,runtime_test.go}`
+  - `server/internal/api/{agent_policy.go,agent_policy_test.go,server.go}`
+  - `server/internal/mcp/{client.go,tools.go,server.go,http.go,server_test.go,http_test.go}`
+  - `server/cmd/droidshadow/main.go`
+  - `web/src/{lib/api.ts,components/AgentAccessCard.tsx,components/SettingsPanel.tsx,i18n/*.json}`
+  - `integrations/agent-skill/SKILL.md`
+  - `docs/*`, `key_decisions/*`, `README*.md`
+- **Verification**:
+  - 8-locale web parity check: **PASS** (`All 8 web locales in parity: 696 keys`).
+  - `cd web && npm run typecheck && npm run build`: **PASS** (embedded cleanly into `server/internal/webui/dist/`).
+  - `cd server && go test ./...`: **PASS** (all 10 packages).
+  - `cd server && go test -race ./internal/repo ./internal/api ./internal/adb ./internal/tlsauth ./internal/mcp ./internal/launcher`: **PASS** (0 races).
+  - `cd server && go build -o ./bin/droidshadow ./cmd/droidshadow`: **PASS**.
+  - Live end-to-end MCP verification on real OPPO Find X6 Pro (67,724 files, 99.93% dedup, `paired_mtls` + compact status output): **PASS**.

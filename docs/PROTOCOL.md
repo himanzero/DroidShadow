@@ -122,6 +122,9 @@
 | `POST /api/v1/pair/exchange` | Exchange a pairing token + client SPKI public key for a signed X.509 client cert | Implemented |
 | `GET /api/v1/pair/devices` | List paired mTLS companion devices, CA fingerprint, and LAN IPs | Implemented |
 | `DELETE /api/v1/pair/devices/{id}` | Revoke a paired companion device's client certificate | Implemented |
+| `GET / PUT /api/v1/agent/policy` | Loopback-only read/write of `data/agent_policy.json` controlling L0/L1/L2 AI agent tiers (works while vault is locked) | Implemented |
+| `GET /api/v1/agent/config` | Loopback-only discovery of stable binary path (`bin/droidshadow` symlink), active `AgentPolicy`, and ready-to-paste MCP Streamable HTTP / Stdio / Claude CLI snippets | Implemented |
+| `POST / DELETE /mcp` | Loopback-only MCP Streamable HTTP JSON-RPC 2.0 endpoint (enforces loopback `RemoteAddr`, `Host`, and `Origin` guards + optional Bearer token) | Implemented |
 | `POST /api/v1/system/shutdown` | Opt-in graceful server shutdown (enabled in desktop / `--allow-shutdown`) | Implemented |
 
 ---
@@ -151,3 +154,14 @@
 - [x] **Companion Personal Data Restore Flow**: `POST /api/v1/adb/restore-companion` triggers `ACTION_RESTORE_PERSONAL` with `snapshot_id`, `kinds`, and optional per-dataset `record_ids` (registered as a short-lived `filter_id`); Companion fetches `GET /api/v1/snapshots` and `GET /api/v1/snapshots/{id}/structured/{kind}[?filter_id=...]` over `adb reverse` or mTLS and writes deduplicated Contacts, Call Logs, Calendar Events, and SMS (`RoleManager.ROLE_SMS` temporary default app flow) back into Android ContentProviders.
 - [x] **Selective & Full-Snapshot Restore + ZIP Stream**: `POST /api/v1/snapshots/{id}/{restore,zip}` and `GET/POST /api/v1/restore/{status,cancel}` support loopback-confined local extraction and `/sdcard`-confined `adb push` recovery with `skip`/`overwrite` conflict handling and backup/GC concurrency locks (`409`).
 - [x] **Zero-Footprint Restore Drill, Vault Verify & Safe Sandbox Cleanup**: `POST /api/v1/vault/verify`, `POST /api/v1/snapshots/{id}/dry-run`, `GET/POST /api/v1/drill/{status,cancel,clear,preview/{kind}}`, and `POST /api/v1/adb/cleanup-sandbox` provide strictly in-memory verification, bounded on-demand Markdown previews, read-only local/ADB conflict + free-space diffing, and whitelist-confined `/sdcard/DroidShadow_TestRestore/` cleanup.
+
+---
+
+## 5. Local AI Agent Protocol (`droidshadow mcp` & Daemon CLI)
+
+- **Auto-Discovery (`runtime.json` & Stable Symlink)**: `droidshadow desktop` and `droidshadow serve` atomically write `os.UserConfigDir()/DroidShadow/runtime.json` (`{ "url", "pid", "started_at" }`, mode `0600`, zero secrets) and—when AI Agent access is enabled—refresh a stable app-private symlink at `os.UserConfigDir()/DroidShadow/bin/droidshadow` (skipping ephemeral `go run` / `go test` paths so existing links are preserved, and automatically removing the symlink and empty `bin/` dir whenever AI Agent access is disabled). `droidshadow mcp`, `droidshadow status`, and `droidshadow snapshots` (when `--repo` is omitted) resolve the active loopback daemon via `--server` -> `DROIDSHADOW_SERVER` -> `runtime.json` -> `127.0.0.1:8765`.
+- **MCP Transports (Streamable HTTP `/mcp` & Stdio `droidshadow mcp`)**: Both transports share the exact same JSON-RPC 2.0 handler (`2025-03-26` / `2024-11-05`), 4 resources (`droidshadow://status`, `droidshadow://devices`, `droidshadow://policy`, `droidshadow://drill-report`), and 12 semantic tools:
+  - **L0 Read-Only**: `droidshadow_status` (with compacted backup summary), `droidshadow_devices` (USB/Wi-Fi ADB, optional mDNS, and `paired_mtls` wireless devices), `droidshadow_snapshots`, `droidshadow_search_files`, `droidshadow_verify` (`verify`/`dry_run`/`status`; `cancel` requires L1), `droidshadow_gc_preview` (strictly `dry_run: true`).
+  - **L1 Safe Operations** (gated by `policy.allow_operations`): `droidshadow_backup` (strips raw `snapshot.files` to `files_count`, maps `structured` to `structured_kinds`, caps `warnings` to 20), `droidshadow_sync_companion`, `droidshadow_wifi_adb`, `droidshadow_excludes`, `droidshadow_export` (`local` with `skip` conflict policy and system/credential dir blocklist, or `sandbox` under `/sdcard/DroidShadow_TestRestore/<sanitized-short-id>`), plus `droidshadow_verify` `cancel`.
+  - **L2 Opt-In Sensitive** (disabled by default; gated by `policy.allow_sensitive_read` + `policy.sensitive_kinds`): `droidshadow_query_personal_data` (max 50 records, SMS OTP codes unconditionally masked and not overridable by LLM arguments).
+  - **L3 Human-Only**: Vault unlock, snapshot deletion, destructive GC, live `/sdcard` overwrite, and mTLS device revocation are intentionally never exposed.

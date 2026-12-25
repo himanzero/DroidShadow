@@ -1118,3 +1118,42 @@ export async function fetchAuthenticatedText(url: string): Promise<string> {
   }
   return resp.text();
 }
+
+export type SensitiveDatasetKind = 'contacts' | 'sms' | 'call_logs' | 'calendar';
+
+export interface AgentPolicy {
+  enabled: boolean;
+  allow_operations: boolean;
+  allow_sensitive_read: boolean;
+  sensitive_kinds: SensitiveDatasetKind[];
+  updated_at?: string;
+}
+
+export interface AgentConfigResponse {
+  binary_path: string;
+  executable_path?: string;
+  is_ephemeral_binary?: boolean;
+  policy: AgentPolicy;
+  allowed_sensitive_kinds: SensitiveDatasetKind[];
+  mcp_http_url: string;
+  mcp_http_json: string;
+  mcp_json: string;
+  claude_cli_command: string;
+  claude_http_cli_command: string;
+}
+
+export function getAgentConfig(): Promise<AgentConfigResponse> {
+  return requestJSON<AgentConfigResponse>('/api/v1/agent/config');
+}
+
+export function updateAgentPolicy(policy: AgentPolicy): Promise<{
+  ok: boolean;
+  policy: AgentPolicy;
+  allowed_sensitive_kinds: SensitiveDatasetKind[];
+}> {
+  return requestJSON('/api/v1/agent/policy', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(policy),
+  });
+}

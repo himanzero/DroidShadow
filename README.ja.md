@@ -119,11 +119,18 @@
 ## 上級者・開発者向け情報
 
 <details>
-<summary><strong>CLI の使い方（スクリプト / 自動化 / ヘッドレス運用）</strong></summary>
+<summary><strong>CLI の使い方（サーバー起動 / スクリプト / 自動化）</strong></summary>
 
 ```bash
-# 1. 接続中の ADB デバイス一覧を表示
-./droidshadow devices
+# 0. CLI からローカルサーバーを起動（Web UI + HTTP API + /mcp + LAN mTLS :8766）
+./droidshadow desktop                                     # 起動してブラウザを自動で開く（単一インスタンス）
+./droidshadow serve                                       # 127.0.0.1:8765 で起動（Web UI でボールトを解錠）
+./droidshadow serve --addr 127.0.0.1:8765 --no-ui         # API + /mcp のみ（--token <秘密鍵> / --tls-addr off 指定可）
+
+# 1. 稼働中サーバーと接続端末を JSON で確認（スクリプト・AI エージェント向け）
+./droidshadow status --json
+./droidshadow devices --json
+./droidshadow snapshots --json                            # 稼働中・解錠済みのデスクトップサーバーへ自動接続
 
 # 2. 暗号化ボールトを初期化
 export DROIDSHADOW_PASSWORD="your-strong-passphrase"
@@ -135,13 +142,13 @@ export DROIDSHADOW_PASSWORD="your-strong-passphrase"
 # 4. PC 上のローカルディレクトリも同じ暗号化ボールトへバックアップ
 ./droidshadow backup-dir --repo ~/Backups/MyPhone.shadowrepo --src ~/Documents/Notes
 
-# 5. スナップショット一覧と重複排除統計を表示
-./droidshadow snapshots --repo ~/Backups/MyPhone.shadowrepo
+# 5. ディスク上のボールトからスナップショット一覧を表示
+./droidshadow snapshots --repo ~/Backups/MyPhone.shadowrepo --json
 
 # 6. インストール済みアプリ一覧や端末情報を JSON でエクスポート
 ./droidshadow export-structured --repo ~/Backups/MyPhone.shadowrepo --kind installed_apps
 
-# 7. Web UI と HTTP サーバーを明示的に起動
+# 7. 指定ボールトを事前解錠してサーバーを起動
 ./droidshadow serve --repo ~/Backups/MyPhone.shadowrepo --addr 127.0.0.1:8765
 
 # 8. 最新スナップショットをローカルディレクトリへ復元
@@ -156,6 +163,21 @@ export DROIDSHADOW_PASSWORD="your-strong-passphrase"
 ```
 
 Windows PowerShell の場合は `./droidshadow` を `.\droidshadow.exe` に、環境変数を `$env:DROIDSHADOW_PASSWORD = "your-strong-passphrase"` に置き換えてください。
+
+</details>
+
+<details>
+<summary><strong>AI エージェント連携（内蔵 MCP HTTP / Stdio サーバー & JSON CLI）</strong></summary>
+
+DroidShadow は依存関係ゼロの純 Go 製 **Model Context Protocol (MCP)** サーバーを内蔵し、**ループバック限定 Streamable HTTP（`http://127.0.0.1:8765/mcp`、推奨・パス非依存）** と **stdio（`droidshadow mcp`）** の両方、および自動接続型 JSON CLI（`droidshadow status --json`、`droidshadow devices --json`、`droidshadow snapshots --json`）に対応しており、**Claude Desktop・Claude Code・Cursor・Windsurf・Antigravity・Codex** などから安全に操作できます。
+
+- **ワンクリック設定**：DroidShadow の **設定 → ローカル AI エージェント連携** から **MCP HTTP**・**MCP Stdio**・**Claude Code CLI** の設定をコピーできます。Stdio 向けにはアプリ専用設定ディレクトリ内に固定シンボリックリンク（`os.UserConfigDir()/DroidShadow/bin/droidshadow`、システム `PATH` 汚染なし）を自動維持し、AI アクセスをオフにすると自動削除されます。
+- **L0–L3 段階的プライバシー保護**：
+  - **L0 読み取り専用**：ステータス、接続 ADB／ペアリング済み mTLS 端末、スナップショット統計、ファイルパス検索、ゼロディスク検証、読み取り専用 GC プレビュー（個人情報なし）。
+  - **L1 安全な操作**：増分 ADB バックアップ、コンパニオン同期、Wi-Fi ADB 再接続、除外ルール、ローカル（上書き禁止 `skip`＋システム/認証ディレクトリ拒否）または安全サンドボックス（`/sdcard/DroidShadow_TestRestore/`）への書き出し。
+  - **L2 個人データ（既定でオフ）**：カテゴリ別に明示許可した場合のみ上限 50 件の検索を許可し、SMS 認証コード（OTP）は常に強制マスクされます。
+  - **L3 手動専用**：ボールト解錠（パスフレーズ）、スナップショット削除、実 GC、`/sdcard` 上書き復元、ペアリング解除は AI に公開されません。
+- **ポータブル Agent Skill**：[integrations/agent-skill/SKILL.md](integrations/agent-skill/SKILL.md) を参照してください。
 
 </details>
 
@@ -194,6 +216,7 @@ Windows PowerShell の場合は `./droidshadow` を `.\droidshadow.exe` に、�
 ```text
 DroidShadow/
 ├── android/               # Android コンパニオンアプリ (Kotlin + Jetpack Compose)
+├── integrations/          # ポータブル AI エージェント Skill (SKILL.md)
 ├── docs/
 │   ├── ARCHITECTURE.md         # システム構成マップとモジュール責務
 │   ├── ROADMAP.md              # 現在の焦点・ステージ一覧・次のアクション
