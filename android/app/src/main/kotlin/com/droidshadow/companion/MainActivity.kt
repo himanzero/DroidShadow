@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,7 +62,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,6 +97,7 @@ import com.droidshadow.companion.ui.SyncResult
 import com.droidshadow.companion.ui.haptics.HapticEngine
 import com.droidshadow.companion.ui.theme.DroidShadowTheme
 import com.droidshadow.companion.ui.theme.PrismAmber
+import kotlinx.coroutines.launch
 import com.droidshadow.companion.ui.theme.PrismCobalt
 import com.droidshadow.companion.ui.theme.PrismCoral
 import com.droidshadow.companion.ui.theme.PrismEmerald
@@ -235,7 +240,34 @@ fun DroidShadowCompanionScreen(
     val lastHandledPairSeq = remember { mutableIntStateOf(0) }
     val lastHandledRestoreSeq = remember { mutableIntStateOf(0) }
     val lastHandledIdentitySeq = remember { mutableIntStateOf(0) }
-    var selectedTab by remember { mutableIntStateOf(0) }
+    val tabTitles = listOf(
+        stringResource(R.string.tab_backup),
+        stringResource(R.string.tab_restore),
+        stringResource(R.string.tab_settings),
+    )
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { tabTitles.size })
+    val coroutineScope = rememberCoroutineScope()
+    var lastSettledPage by remember { mutableIntStateOf(0) }
+    var suppressedHapticTarget by remember { mutableIntStateOf(-1) }
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.collect { page ->
+            if (page != lastSettledPage) {
+                if (page != suppressedHapticTarget) {
+                    haptics.snap()
+                }
+                suppressedHapticTarget = -1
+                lastSettledPage = page
+            }
+        }
+    }
+
+    val switchToTab: suspend (Int) -> Unit = { target ->
+        if (pagerState.currentPage != target) {
+            suppressedHapticTarget = target
+            pagerState.animateScrollToPage(target)
+        }
+    }
 
     val keepScreenOn = state.pcAdbRunning || state.syncing
     DisposableEffect(keepScreenOn, context) {
@@ -270,7 +302,7 @@ fun DroidShadowCompanionScreen(
         val req = remoteSyncRequest ?: return@LaunchedEffect
         if (req.seq > lastHandledSeq.intValue) {
             lastHandledSeq.intValue = req.seq
-            selectedTab = 0
+            coroutineScope.launch { switchToTab(0) }
             vm.handleRemoteSyncIntent(req.port, req.token, req.structuredOnly)
         }
     }
@@ -279,7 +311,7 @@ fun DroidShadowCompanionScreen(
         val req = deepLinkPairRequest ?: return@LaunchedEffect
         if (req.seq > lastHandledPairSeq.intValue) {
             lastHandledPairSeq.intValue = req.seq
-            selectedTab = 2
+            coroutineScope.launch { switchToTab(2) }
             vm.pairWithUri(req.uri) {
                 view.post { haptics.success() }
             }
@@ -290,7 +322,7 @@ fun DroidShadowCompanionScreen(
         val req = remoteRestoreRequest ?: return@LaunchedEffect
         if (req.seq > lastHandledRestoreSeq.intValue) {
             lastHandledRestoreSeq.intValue = req.seq
-            selectedTab = 1
+            coroutineScope.launch { switchToTab(1) }
             vm.handleRemoteRestoreIntent(
                 serverPort = req.port,
                 token = req.token,
@@ -355,21 +387,20 @@ fun DroidShadowCompanionScreen(
                 .padding(innerPadding)
                 .safeDrawingPadding(),
         ) {
-            val tabTitles = listOf(
-                stringResource(R.string.tab_backup),
-                stringResource(R.string.tab_restore),
-                stringResource(R.string.tab_settings),
-            )
             TabRow(
-                selectedTabIndex = selectedTab,
+                selectedTabIndex = pagerState.currentPage,
                 containerColor = MaterialTheme.colorScheme.surface,
             ) {
                 tabTitles.forEachIndexed { idx, title ->
                     Tab(
-                        selected = selectedTab == idx,
+                        selected = pagerState.currentPage == idx,
                         onClick = {
-                            haptics.tap()
-                            selectedTab = idx
+                            if (pagerState.currentPage != idx) {
+                                haptics.tap()
+                                coroutineScope.launch {
+                                    switchToTab(idx)
+                                }
+                            }
                         },
                         text = {
                             Text(
@@ -377,21 +408,26 @@ fun DroidShadowCompanionScreen(
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
-                                fontWeight = if (selectedTab == idx) FontWeight.SemiBold else FontWeight.Normal,
+                                fontWeight = if (pagerState.currentPage == idx) FontWeight.SemiBold else FontWeight.Normal,
                             )
                         },
                     )
                 }
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                when (selectedTab) {
+            HorizontalPager(
+                state = pagerState,
+                beyondViewportPageCount = 1,
+                modifier = Modifier.fillMaxSize(),
+            ) { page ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    when (page) {
                     0 -> {
                         HeroCard()
 
@@ -885,6 +921,7 @@ fun DroidShadowCompanionScreen(
                                 )
                             }
                         }
+                    }
                     }
                 }
             }
@@ -1694,7 +1731,7 @@ private fun HeroCard() {
                 val versionLabel = remember(context) {
                     val vName = runCatching {
                         context.packageManager.getPackageInfo(context.packageName, 0).versionName
-                    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.3.0"
+                    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.3.1"
                     "v$vName"
                 }
                 Text(

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { useI18n } from '../i18n';
 import {
+  APIError,
   connectADBWiFi,
   fetchADBMDNS,
   fetchPairedDevices,
@@ -9,6 +10,7 @@ import {
   restartADBServer,
   revokePairedDevice,
   startPairing,
+  type ADBConnectErrorDetails,
   type ADBDeviceView,
   type ADBMDNSService,
   type PairedDevicesResponse,
@@ -34,6 +36,21 @@ export type GuideMode = 'choose' | 'usb' | 'wifi' | 'mtls';
 type WizardStage = 'choose' | 'setup' | 'ready';
 type ActiveConnectMode = 'usb' | 'wifi' | 'mtls';
 type UsbBrand = 'coloros' | 'generic';
+
+interface ConnectErrorState {
+  message: string;
+  code?: string;
+  details?: ADBConnectErrorDetails;
+}
+
+function splitHostPort(addr: string): { host: string; port: string } {
+  const trimmed = addr.trim();
+  const idx = trimmed.lastIndexOf(':');
+  if (idx <= 0) {
+    return { host: trimmed, port: '' };
+  }
+  return { host: trimmed.slice(0, idx), port: trimmed.slice(idx + 1) };
+}
 
 interface SetupGuideModalProps {
   open: boolean;
@@ -89,6 +106,8 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
   const [mdnsLoading, setMdnsLoading] = useState(false);
   const [mdnsServices, setMdnsServices] = useState<ADBMDNSService[]>([]);
   const [mdnsError, setMdnsError] = useState<string | null>(null);
+  const [adbKeyChanged, setAdbKeyChanged] = useState(false);
+  const [dismissedKeyBanner, setDismissedKeyBanner] = useState(false);
   const [restartingADB, setRestartingADB] = useState(false);
   const [restartNotice, setRestartNotice] = useState<string | null>(null);
 
@@ -98,11 +117,12 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
   const [pairMessage, setPairMessage] = useState<string | null>(null);
   const [pairError, setPairError] = useState<string | null>(null);
   const [pairChipHint, setPairChipHint] = useState<{ ip: string; connectPort: string } | null>(null);
+  const [pendingAutoConnectAddr, setPendingAutoConnectAddr] = useState<string | null>(null);
 
   const [connectAddr, setConnectAddr] = useState('');
   const [connecting, setConnecting] = useState(false);
   const [connectMessage, setConnectMessage] = useState<string | null>(null);
-  const [connectError, setConnectError] = useState<string | null>(null);
+  const [connectError, setConnectError] = useState<ConnectErrorState | null>(null);
 
   const [pairedInfo, setPairedInfo] = useState<PairedDevicesResponse | null>(null);
   const [pairSession, setPairSession] = useState<PairingSession | null>(null);
@@ -146,10 +166,12 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
       setPairError(null);
       setPairMessage(null);
       setPairChipHint(null);
+      setPendingAutoConnectAddr(null);
       setConnectError(null);
       setConnectMessage(null);
       setRestartNotice(null);
       setMdnsError(null);
+      setDismissedKeyBanner(false);
       setNewlyPairedName(null);
       if (initialMode === 'choose') {
         setStage('choose');
@@ -194,7 +216,32 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
         } else {
           setMdnsError(null);
         }
-        setMdnsServices(resp.services ?? []);
+        const services = resp.services ?? [];
+        setMdnsServices(services);
+        setAdbKeyChanged(Boolean(resp.adb_key_changed));
+        // If the user is waiting for a pairing port on a specific IP (e.g. "192.168.5.205:"),
+        // auto-fill the freshly discovered _adb-tls-pairing._tcp endpoint without clobbering typed ports.
+        const pairServices = services.filter((svc) => svc.role === 'pair');
+        if (pairServices.length > 0) {
+          let filledPair = false;
+          setPairAddr((prev) => {
+            const trimmed = prev.trim();
+            if (!trimmed.endsWith(':')) {
+              return prev;
+            }
+            const prefixHost = trimmed.slice(0, -1);
+            const match = pairServices.find((svc) => splitHostPort(svc.address).host === prefixHost);
+            if (match) {
+              filledPair = true;
+              return match.address;
+            }
+            return prev;
+          });
+          if (filledPair) {
+            setPairChipHint(null);
+            window.requestAnimationFrame(() => pairCodeInputRef.current?.focus());
+          }
+        }
       } catch (err) {
         if (!silent) {
           setMdnsError(err instanceof Error ? err.message : String(err));
@@ -327,6 +374,75 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
     }
   };
 
+  const connectToAddress = useCallback(
+    async (rawAddr: string) => {
+      const target = rawAddr.trim();
+      if (!target) {
+        return;
+      }
+      setConnectAddr(target);
+      setConnectError(null);
+      setConnectMessage(null);
+      setConnecting(true);
+      try {
+        const resp = await connectADBWiFi(target);
+        setAdbKeyChanged(false);
+        setPendingAutoConnectAddr(null);
+        setConnectMessage(t('guide.wifiConnectSuccess', { output: resp.output || target }));
+        onDeviceConnected?.();
+        setStage('ready');
+      } catch (err) {
+        if (err instanceof APIError) {
+          setConnectError({
+            message: err.message,
+            code: err.code,
+            details: err.details as ADBConnectErrorDetails | undefined,
+          });
+        } else {
+          setConnectError({
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+      } finally {
+        setConnecting(false);
+      }
+    },
+    [onDeviceConnected, t],
+  );
+
+  const handleGoRepair = (failedAddr: string, discoveredPairAddr?: string) => {
+    const cleanFailed = failedAddr.trim();
+    const { host, port } = splitHostPort(cleanFailed);
+    setPendingAutoConnectAddr(cleanFailed);
+    setConnectAddr(cleanFailed);
+    setConnectError(null);
+    setConnectMessage(null);
+    setPairError(null);
+    setPairMessage(null);
+
+    const livePair =
+      discoveredPairAddr ||
+      mdnsServices.find((svc) => svc.role === 'pair' && splitHostPort(svc.address).host === host)
+        ?.address;
+
+    if (livePair) {
+      setPairAddr(livePair);
+      setPairChipHint(null);
+      setWifiSubStep('pair');
+      window.requestAnimationFrame(() => pairCodeInputRef.current?.focus());
+    } else {
+      if (host) {
+        setPairAddr((prev) =>
+          prev.startsWith(`${host}:`) && prev.length > host.length + 1 ? prev : `${host}:`,
+        );
+        setPairChipHint({ ip: host, connectPort: port });
+      }
+      setWifiSubStep('pair');
+      window.requestAnimationFrame(() => pairAddrInputRef.current?.focus());
+    }
+    void scanMDNS(true);
+  };
+
   const handlePairSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setPairError(null);
@@ -334,9 +450,19 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
     setPairing(true);
     try {
       const resp = await pairADBWiFi(pairAddr.trim(), pairCode.trim());
+      setAdbKeyChanged(false);
       setPairMessage(t('guide.wifiPairSuccess', { output: resp.output || 'OK' }));
       setPairCode('');
       setPairChipHint(null);
+      const autoTarget = pendingAutoConnectAddr;
+      if (autoTarget) {
+        setPendingAutoConnectAddr(null);
+        setWifiSubStep('connect');
+        setConnectMessage(t('guide.wifiAutoReconnecting', { addr: autoTarget }));
+        setPairing(false);
+        await connectToAddress(autoTarget);
+        return;
+      }
       if (!connectAddr.trim()) {
         const idx = pairAddr.trim().lastIndexOf(':');
         if (idx > 0) {
@@ -354,19 +480,7 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
 
   const handleConnectSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setConnectError(null);
-    setConnectMessage(null);
-    setConnecting(true);
-    try {
-      const resp = await connectADBWiFi(connectAddr.trim());
-      setConnectMessage(t('guide.wifiConnectSuccess', { output: resp.output || connectAddr.trim() }));
-      onDeviceConnected?.();
-      setStage('ready');
-    } catch (err) {
-      setConnectError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setConnecting(false);
-    }
+    await connectToAddress(connectAddr);
   };
 
   const usbSteps =
@@ -1045,6 +1159,38 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
                   <p className="guide-step-desc">{t('guide.wifiDesc')}</p>
 
                   {restartNotice && <div className="alert-banner alert-ok">{restartNotice}</div>}
+                  {adbKeyChanged && !dismissedKeyBanner && (
+                    <div className="wifi-diag-card wifi-diag-warn" role="status">
+                      <div className="wifi-diag-header">
+                        <div className="wifi-diag-title">{t('guide.wifiKeyChangedTitle')}</div>
+                      </div>
+                      <p className="wifi-diag-desc">{t('guide.wifiKeyChangedDesc')}</p>
+                      <div className="wifi-diag-actions">
+                        {wifiSubStep === 'connect' && (
+                          <button
+                            type="button"
+                            className="editorial-btn editorial-btn-primary"
+                            onClick={() => {
+                              if (connectAddr.trim()) {
+                                handleGoRepair(connectAddr.trim());
+                              } else {
+                                setWifiSubStep('pair');
+                              }
+                            }}
+                          >
+                            {t('guide.wifiKeyChangedAction')}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="file-action-btn"
+                          onClick={() => setDismissedKeyBanner(true)}
+                        >
+                          {t('guide.wifiKeyChangedDismiss')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   {mdnsError && <div className="alert-banner alert-warn">{mdnsError}</div>}
 
                   {mdnsServices.length > 0 ? (
@@ -1154,6 +1300,13 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
                           {pairing ? t('guide.wifiPairingBtn') : t('guide.wifiPairBtn')}
                         </button>
                       </div>
+                      {pendingAutoConnectAddr && (
+                        <div className="alert-banner alert-ok" style={{ fontSize: 12 }}>
+                          <span>
+                            {t('guide.wifiPendingReconnectHint', { addr: pendingAutoConnectAddr })}
+                          </span>
+                        </div>
+                      )}
                       {pairChipHint && (
                         <div className="alert-banner alert-ok" style={{ fontSize: 12 }}>
                           <span>
@@ -1213,7 +1366,169 @@ export const SetupGuideModal: React.FC<SetupGuideModalProps> = ({
                         </button>
                       </div>
                       {connectMessage && <div className="alert-banner alert-ok">{connectMessage}</div>}
-                      {connectError && <div className="alert-banner alert-err">{connectError}</div>}
+                      {connectError &&
+                        (() => {
+                          const failedAddr =
+                            connectError.details?.address || connectAddr.trim() || '—';
+                          const failedHost = splitHostPort(failedAddr).host;
+                          const liveSuggestedAddr =
+                            connectError.details?.suggested_address ||
+                            (connectError.code === 'port_refused'
+                              ? mdnsServices.find(
+                                  (svc) =>
+                                    svc.role === 'connect' &&
+                                    splitHostPort(svc.address).host === failedHost &&
+                                    svc.address !== failedAddr,
+                                )?.address
+                              : undefined);
+                          const livePairingAddr =
+                            connectError.details?.pairing_address ||
+                            (connectError.code === 'pairing_required'
+                              ? mdnsServices.find(
+                                  (svc) =>
+                                    svc.role === 'pair' &&
+                                    splitHostPort(svc.address).host === failedHost,
+                                )?.address
+                              : undefined);
+
+                          if (connectError.code === 'pairing_required') {
+                            return (
+                              <div className="wifi-diag-card wifi-diag-warn" role="alert">
+                                <div className="wifi-diag-title">
+                                  {t('guide.wifiErrPairingTitle')}
+                                </div>
+                                <p className="wifi-diag-desc">
+                                  {t('guide.wifiErrPairingDesc', { addr: failedAddr })}
+                                </p>
+                                <div className="wifi-diag-actions">
+                                  <button
+                                    type="button"
+                                    className="editorial-btn editorial-btn-primary"
+                                    onClick={() => handleGoRepair(failedAddr, livePairingAddr)}
+                                  >
+                                    {t('guide.wifiErrPairingAction')}
+                                  </button>
+                                </div>
+                                <p className="wifi-diag-hint">
+                                  {t('guide.wifiErrPairingUsbHint')}
+                                </p>
+                                <details className="wifi-diag-details">
+                                  <summary>{t('guide.wifiErrTechDetails')}</summary>
+                                  <code className="wifi-diag-raw font-mono-num">
+                                    {connectError.message}
+                                  </code>
+                                </details>
+                              </div>
+                            );
+                          }
+
+                          if (connectError.code === 'port_refused') {
+                            return (
+                              <div className="wifi-diag-card wifi-diag-warn" role="alert">
+                                {liveSuggestedAddr ? (
+                                  <>
+                                    <div className="wifi-diag-title">
+                                      {t('guide.wifiErrPortChangedTitle')}
+                                    </div>
+                                    <p className="wifi-diag-desc">
+                                      {t('guide.wifiErrPortChangedDesc', {
+                                        suggested: liveSuggestedAddr,
+                                      })}
+                                    </p>
+                                    <div className="wifi-diag-actions">
+                                      <button
+                                        type="button"
+                                        className="editorial-btn editorial-btn-primary"
+                                        disabled={connecting}
+                                        onClick={() => void connectToAddress(liveSuggestedAddr)}
+                                      >
+                                        {t('guide.wifiErrPortChangedAction', {
+                                          suggested: liveSuggestedAddr,
+                                        })}
+                                      </button>
+                                    </div>
+                                  </>
+                                ) : (
+                                  <>
+                                    <div className="wifi-diag-title">
+                                      {t('guide.wifiErrPortRefusedTitle')}
+                                    </div>
+                                    <p className="wifi-diag-desc">
+                                      {t('guide.wifiErrPortRefusedDesc', { addr: failedAddr })}
+                                    </p>
+                                    <ol className="wifi-diag-steps">
+                                      <li>{t('guide.wifiErrPortStep1')}</li>
+                                      <li>{t('guide.wifiErrPortStep2')}</li>
+                                      <li>{t('guide.wifiErrPortStep3')}</li>
+                                    </ol>
+                                    <div className="wifi-diag-actions">
+                                      <button
+                                        type="button"
+                                        className="file-action-btn"
+                                        disabled={!adbAvailable || mdnsLoading}
+                                        onClick={() => void scanMDNS(false)}
+                                      >
+                                        <RefreshIcon size={12} />
+                                        <span>
+                                          {mdnsLoading
+                                            ? t('guide.wifiMdnsScanning')
+                                            : t('guide.wifiMdnsScanBtn')}
+                                        </span>
+                                      </button>
+                                    </div>
+                                  </>
+                                )}
+                                <details className="wifi-diag-details">
+                                  <summary>{t('guide.wifiErrTechDetails')}</summary>
+                                  <code className="wifi-diag-raw font-mono-num">
+                                    {connectError.message}
+                                  </code>
+                                </details>
+                              </div>
+                            );
+                          }
+
+                          if (connectError.code === 'network_unreachable') {
+                            return (
+                              <div className="wifi-diag-card wifi-diag-err" role="alert">
+                                <div className="wifi-diag-title">
+                                  {t('guide.wifiErrNetworkTitle')}
+                                </div>
+                                <p className="wifi-diag-desc">
+                                  {t('guide.wifiErrNetworkDesc', { addr: failedAddr })}
+                                </p>
+                                <ul className="wifi-diag-list">
+                                  <li>{t('guide.wifiErrNetworkItem1')}</li>
+                                  <li>{t('guide.wifiErrNetworkItem2')}</li>
+                                  <li>{t('guide.wifiErrNetworkItem3')}</li>
+                                </ul>
+                                <div className="wifi-diag-actions">
+                                  <button
+                                    type="button"
+                                    className="file-action-btn"
+                                    disabled={!adbAvailable || mdnsLoading}
+                                    onClick={() => void scanMDNS(false)}
+                                  >
+                                    <RefreshIcon size={12} />
+                                    <span>
+                                      {mdnsLoading
+                                        ? t('guide.wifiMdnsScanning')
+                                        : t('guide.wifiMdnsScanBtn')}
+                                    </span>
+                                  </button>
+                                </div>
+                                <details className="wifi-diag-details">
+                                  <summary>{t('guide.wifiErrTechDetails')}</summary>
+                                  <code className="wifi-diag-raw font-mono-num">
+                                    {connectError.message}
+                                  </code>
+                                </details>
+                              </div>
+                            );
+                          }
+
+                          return <div className="alert-banner alert-err">{connectError.message}</div>;
+                        })()}
 
                       <div className="wizard-nav-row" style={{ marginTop: 6 }}>
                         <button

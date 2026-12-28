@@ -2,7 +2,7 @@
 
 ## Decision 1: Deterministic Gear-Table FastCDC (512 KiB / 1 MiB / 4 MiB)
 - **Status**: Accepted
-- **Context**: Incremental Android-to-PC backups handle large photo/video files, SQLite databases, and archive exports where insertions or small header modifications shift byte offsets. Both the Go PC server and the future Kotlin Android companion app must compute identical chunk boundaries without sharing native C/C++ bindings.
+- **Context**: Incremental Android-to-PC backups handle large photo/video files, SQLite databases, and archive exports where insertions or small header modifications shift byte offsets. Both the Go PC server and the Kotlin Android companion app must compute identical chunk boundaries without sharing native C/C++ bindings.
 - **Decision Outcome**:
   - Implement normalized FastCDC (`MinSize = 512 KiB`, `AvgSize = 1 MiB`, `MaxSize = 4 MiB`) using a 64-byte warmup window, tighter `maskS` (`avgBits + 1`) below `AvgSize`, and looser `maskL` (`avgBits - 1`) above `AvgSize`, inspecting the upper bits of `(fp << 1) + gearTable[b]`.
   - Derive the 256-entry 64-bit `gearTable` deterministically from `SHA-256("droidshadow-fastcdc-gear-v1:" + i)` (big-endian `uint64`) so Go and Kotlin produce byte-for-byte identical cut points.
@@ -33,4 +33,4 @@
 - **Alternatives Considered & Why Rejected**:
   - *One file per chunk*: Excessive inode overhead and filesystem metadata churn during large backups.
   - *SQLite/CGo index*: Adds CGo dependency; pure-Go NDJSON + in-memory map keeps MVP simple and fast while self-describing pack headers allow future index rebuilds directly from `data/*.pack`.
-- **Consequences**: Fast concurrent reads via `SectionReader` (`pread`), deterministic sequential pack rotation, and straightforward future pack compaction/GC.
+- **Consequences**: Fast concurrent reads via `SectionReader` (`pread`), deterministic sequential pack rotation, and clean pack compaction/GC (`repo.GC` / `droidshadow gc`).

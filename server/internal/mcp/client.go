@@ -21,9 +21,10 @@ import (
 
 // APIError represents an HTTP error returned by the local DroidShadow daemon.
 type APIError struct {
-	Status  int    `json:"status"`
-	Code    string `json:"code,omitempty"`
-	Message string `json:"error"`
+	Status  int            `json:"status"`
+	Code    string         `json:"code,omitempty"`
+	Message string         `json:"error"`
+	Details map[string]any `json:"details,omitempty"`
 }
 
 func (e *APIError) Error() string {
@@ -146,8 +147,9 @@ func (c *DaemonClient) doJSONOnce(ctx context.Context, base, method, path string
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var parsed struct {
-			Error string `json:"error"`
-			Code  string `json:"code"`
+			Error   string         `json:"error"`
+			Code    string         `json:"code"`
+			Details map[string]any `json:"details"`
 		}
 		_ = json.Unmarshal(rawResp, &parsed)
 		msg := strings.TrimSpace(parsed.Error)
@@ -161,6 +163,7 @@ func (c *DaemonClient) doJSONOnce(ctx context.Context, base, method, path string
 			Status:  resp.StatusCode,
 			Code:    parsed.Code,
 			Message: msg,
+			Details: parsed.Details,
 		}
 	}
 

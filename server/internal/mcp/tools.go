@@ -370,16 +370,23 @@ func okJSON(v any) ToolCallResult {
 	}
 }
 
-func errResult(code, message string) ToolCallResult {
+func errResultWithDetails(code, message string, details map[string]any) ToolCallResult {
 	payload := map[string]any{
 		"error": message,
 		"code":  code,
+	}
+	if len(details) > 0 {
+		payload["details"] = details
 	}
 	b, _ := json.MarshalIndent(payload, "", "  ")
 	return ToolCallResult{
 		Content: []ToolResultContent{{Type: "text", Text: string(b)}},
 		IsError: true,
 	}
+}
+
+func errResult(code, message string) ToolCallResult {
+	return errResultWithDetails(code, message, nil)
 }
 
 func wrapDaemonErr(err error) ToolCallResult {
@@ -392,7 +399,7 @@ func wrapDaemonErr(err error) ToolCallResult {
 		if code == "" {
 			code = fmt.Sprintf("http_%d", apiErr.Status)
 		}
-		return errResult(code, apiErr.Message)
+		return errResultWithDetails(code, apiErr.Message, apiErr.Details)
 	}
 	return errResult("server_unreachable", err.Error())
 }

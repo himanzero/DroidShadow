@@ -90,7 +90,7 @@
 | Method & Path | Purpose | Status |
 | :--- | :--- | :--- |
 | `GET /api/v1/health` | Server version, vault state, `can_shutdown`, cipher/chunker config | Implemented |
-| `GET /api/v1/events` | Server-Sent Events (SSE) stream for `adb_backup`, `restore_state`, `adb_devices`, `wireless_sync`, and `snapshot_committed` | Implemented |
+| `GET /api/v1/events` | Server-Sent Events (SSE) stream for `adb_backup`, `restore_state`, `drill_state`, `adb_devices`, `adb_prefs`, `wireless_sync`, and `snapshot_committed` | Implemented |
 | `GET /api/v1/vault/status` & `inspect` | Desktop vault state, recent vaults, path inspection | Implemented |
 | `POST /api/v1/vault/{init,unlock,lock}` | Initialize, unlock, or lock the encrypted vault | Implemented |
 | `DELETE /api/v1/vault/recent` | Remove a path from the `recent_repos` list without deleting disk files | Implemented |
@@ -107,10 +107,12 @@
 | `GET /api/v1/drill/preview/{kind}` | Loopback-only (`isLoopbackRemote`) on-demand retrieval of cached sanitized `report` (`DRILL_REPORT.md`) or a bounded ~30-record in-memory Markdown sample (`?snapshot_id=...&seed=...`) for a structured dataset without disk writes | Implemented |
 | `POST /api/v1/adb/cleanup-sandbox` | Loopback-only removal (`rm -rf`) strictly confined to child paths beneath `/sdcard/DroidShadow_TestRestore/` | Implemented |
 | `GET /api/v1/snapshots/{id}/structured/{kind}` | Decrypt & stream structured JSON dataset | Implemented |
+| `GET /api/v1/snapshots/{id}/homescreen/{index}` | Decrypt & stream captured homescreen layout screenshot (`image/png`) by page index | Implemented |
 | `GET /api/v1/adb/devices` | List attached USB / Wireless ADB devices (USB sorted first) with `transport`, model info, `host_os`, `host_arch`, `adb_path`, `default_excludes`, `companion_apk_available`, and `companion_apk_name` | Implemented |
 | `GET /api/v1/adb/device-identity` | Loopback/mTLS-restricted (`isLoopbackOrMTLS`, works even when vault is locked) lookup of the uniquely attached ADB device's hardware serial & display model deduplicated across USB/Wi-Fi transports: `200 OK` (`{"hardware_device_id", "device_model"}`), `404` (`code: "no_adb_device"`), or `409` (`code: "multiple_adb_devices"`) | Implemented |
-| `GET /api/v1/adb/mdns` | Discover LAN Wireless Debugging endpoints via `adb mdns services` | Implemented |
-| `POST /api/v1/adb/{pair,connect,disconnect}` | Pair (`IP:Port` + code), connect, or disconnect Wireless ADB | Implemented |
+| `GET /api/v1/adb/screen-state` | Check whether the target ADB device screen is currently unlocked (`{ serial, unlocked }`) prior to homescreen layout capture | Implemented |
+| `GET /api/v1/adb/mdns` | Discover LAN Wireless Debugging endpoints via `adb mdns services`, auto-recovering stale macOS mDNS caches and reporting host `adbkey.pub` fingerprint rotation (`adb_key_changed`, `adb_key_fingerprint`) persisted in `data/adb_wifi_state.json` | Implemented |
+| `POST /api/v1/adb/{pair,connect,disconnect}` | Pair (`IP:Port` + code), connect, or disconnect Wireless ADB; `connect` failures return structured diagnostic codes (`pairing_required`, `port_refused`, `network_unreachable`) and `details` (`suggested_address`, `pairing_address`, `tcp_reachable`, `tls_cert_rejected`), while successful `pair`/`connect` acknowledges the current `adbkey.pub` fingerprint | Implemented |
 | `POST /api/v1/adb/restart-server` | Restart local `adb` daemon (`kill-server` + `start-server`), clear stale Wi-Fi probe caches, and push refreshed `adb_devices` over SSE (guarded with `409` while backup/restore is running) | Implemented |
 | `GET / PUT /api/v1/adb/excludes` | Read, persist (`data/excludes.json`), and sync unified Glob exclude rules (`{ serial, exists, excludes, updated_at, ok, pushed_to_device }`) over HTTP/mTLS (auto-resolving live ADB when available without failing when no ADB device is attached) | Implemented |
 | `GET / PUT /api/v1/adb/prefs` | Read, persist (`data/adb_prefs.json`), and bidirectionally sync ADB backup preferences (`{ serial, exists, capture_homescreen, updated_at, ok, pushed_to_device }`) over HTTP/mTLS, ADB `ACTION_SYNC_ADB_PREFS` broadcast, and live `adb_prefs` SSE events | Implemented |
@@ -132,7 +134,7 @@
 ## 4. Protocol TODOs
 
 - [x] **mTLS & QR Pairing**: Implemented ephemeral pairing token exchange (`POST /api/v1/pair/{start,exchange}`), CA fingerprint pinning, and X.509 client certificate issuance/revocation.
-- [x] **WebSocket / SSE Progress Stream**: `GET /api/v1/events` streams live `adb_backup`, `restore_state`, `drill_state`, `adb_devices`, `wireless_sync`, and `snapshot_committed` events.
+- [x] **WebSocket / SSE Progress Stream**: `GET /api/v1/events` streams live `adb_backup`, `restore_state`, `drill_state`, `adb_devices`, `adb_prefs`, `wireless_sync`, and `snapshot_committed` events.
   - **`wireless_sync` Event Schema**: Broadcast whenever a companion / protocol-v1 backup session starts, diffs a manifest, uploads chunks/files/structured datasets, commits, or times out into `"interrupted"` (5m inactivity watchdog persists an `incomplete: true` partial snapshot via `CommitIncomplete`, while `SessionManager` evicts stale sessions after 30m uncommitted / 10m committed TTL):
     ```json
     {
@@ -149,7 +151,7 @@
       "updated_at": "2026-11-22T00:20:00Z"
     }
     ```
-    `state` is `"idle"`, `"syncing"`, or `"committed"`; `phase` progresses through `"start"`, `"manifest"`, `"chunks"`, `"files"`, `"structured"`, and `"committed"`. Phase transitions, file completion, structured uploads, and commits emit immediately; repeated chunk/file uploads are throttled to `250ms` to avoid flooding SSE consumers. Late-joining SSE clients immediately receive the active `wireless_sync` payload if a session is currently `"syncing"`.
+    `state` is `"idle"`, `"syncing"`, `"committed"`, or `"interrupted"`; `phase` progresses through `"start"`, `"manifest"`, `"chunks"`, `"files"`, `"structured"`, and `"committed"`. Phase transitions, file completion, structured uploads, and commits emit immediately; repeated chunk/file uploads are throttled to `250ms` to avoid flooding SSE consumers. Late-joining SSE clients immediately receive the active `wireless_sync` payload if a session is currently `"syncing"`.
 - [x] **Server-Triggered Companion Sync**: `POST /api/v1/adb/sync-companion` (and `include_companion` on ADB backup) configures `adb reverse` and launches `ACTION_SYNC_NOW`.
 - [x] **Companion Personal Data Restore Flow**: `POST /api/v1/adb/restore-companion` triggers `ACTION_RESTORE_PERSONAL` with `snapshot_id`, `kinds`, and optional per-dataset `record_ids` (registered as a short-lived `filter_id`); Companion fetches `GET /api/v1/snapshots` and `GET /api/v1/snapshots/{id}/structured/{kind}[?filter_id=...]` over `adb reverse` or mTLS and writes deduplicated Contacts, Call Logs, Calendar Events, and SMS (`RoleManager.ROLE_SMS` temporary default app flow) back into Android ContentProviders.
 - [x] **Selective & Full-Snapshot Restore + ZIP Stream**: `POST /api/v1/snapshots/{id}/{restore,zip}` and `GET/POST /api/v1/restore/{status,cancel}` support loopback-confined local extraction and `/sdcard`-confined `adb push` recovery with `skip`/`overwrite` conflict handling and backup/GC concurrency locks (`409`).

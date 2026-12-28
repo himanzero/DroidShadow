@@ -14,6 +14,7 @@ Authoritative ERM security invariants for DroidShadow. No feature, refactor, or 
   - Vault passphrases are **never** persisted to disk (`app.json`, `runtime.json`, logs, or env snapshots) and are **never** accepted via MCP tools.
   - Decrypted personal data (`contacts`, `sms`, `call_logs`, `calendar`) is **never** written to plaintext temp files or drill reports on disk; AI agent access to these datasets (L2) is disabled by default and requires explicit per-category opt-in in Settings, with unconditional SMS OTP masking (not overridable by LLM arguments).
   - `DRILL_REPORT.md` stores aggregate counts/date spans/diff metrics only (zero message bodies, phone numbers, or names) and is auto-cleared on `vault/lock`, `vault/init`, `vault/unlock`, and `POST /api/v1/drill/clear`.
+  - `data/adb_wifi_state.json` stores only the SHA-256 fingerprint of the host's public `adbkey.pub` (never private `adbkey` material); failed Wi-Fi ADB connect diagnostics inspect only a bounded 32 KiB tail of the local ADB daemon log and a 1.5s TCP probe to classify failures safely.
 
 ## 2. Cryptographic & Device Identity Invariants
 
@@ -48,6 +49,7 @@ Authoritative ERM security invariants for DroidShadow. No feature, refactor, or 
 | Per-file permission denial on `/sdcard` (`Android/data` WAL/SHM) | Framed `__DS_ERR__:<msg>` header check aborts file before chunking; record warning, never write error text as chunk data | Clickable scan warnings modal |
 | Wireless snapshot missing ADB-only assets | Inherit prior complete baseline's `Android/data`, `Android/obb`, personal datasets, `installed_apps`, and `homescreen_pages` | Transparent snapshot stats |
 | Unresponsive zombie Wi-Fi ADB endpoint | Hide after 4 consecutive failed probes (`~32s`); allow **Restart ADB Server** (`409` if backup/restore active) | Live Devices Hub status |
+| Host `adbkey` rotated or phone revoked wireless auth (`SSLV3_ALERT_CERTIFICATE_UNKNOWN`) | Classify `POST /api/v1/adb/connect` failure via TCP reachability + bounded ADB log tail as `pairing_required` (with mDNS `pairing_address` if active); surface `adb_key_changed` in `/api/v1/adb/mdns` until acknowledged by a successful pair/connect | Actionable re-pair diagnostic card with auto-reconnect + proactive key-change banner |
 | Missing/disabled AI agent tier or corrupt `agent_policy.json` | Fail closed (`policy_denied`); unreadable/corrupt `agent_policy.json` disables all L0/L1/L2 tiers rather than falling back to defaults | Structured `policy_denied` error to agent; Settings -> AI Agents toggles |
 
 ## 5. Non-Destructive Verification & Restore Drills

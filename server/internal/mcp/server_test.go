@@ -230,3 +230,32 @@ func TestMCPLockedVaultFailClosed(t *testing.T) {
 		t.Fatalf("expected vault_locked error when vault is locked, got %s", string(raw))
 	}
 }
+
+func TestMCPForwardsStructuredErrorDetails(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/health":
+			_, _ = w.Write([]byte(`{"status":"ok","version":"0.3.1","vault_state":"unlocked"}`))
+		case "/api/v1/agent/policy":
+			_, _ = w.Write([]byte(`{"policy":{"enabled":true,"allow_operations":true,"allow_sensitive_read":false,"sensitive_kinds":[]}}`))
+		case "/api/v1/adb/connect":
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`{"error":"adb connect 192.168.5.205:41491: failed to connect","code":"pairing_required","details":{"address":"192.168.5.205:41491","pairing_address":"192.168.5.205:44123","tcp_reachable":true}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+
+	client := NewDaemonClient(ClientOptions{ServerAddr: ts.URL})
+	mcpSrv := NewServer(client)
+
+	resps := runRPC(t, mcpSrv,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"droidshadow_wifi_adb","arguments":{"action":"connect","address":"192.168.5.205:41491"}}}`,
+	)
+	raw, _ := json.Marshal(resps[0].Result)
+	if !strings.Contains(string(raw), "pairing_required") || !strings.Contains(string(raw), "192.168.5.205:44123") {
+		t.Fatalf("expected pairing_required and pairing_address in MCP error details, got %s", string(raw))
+	}
+}

@@ -538,3 +538,182 @@ func TestHandleADBInstallCompanionMultipartUpload(t *testing.T) {
 		t.Fatalf("expected 400 on non-.apk upload, got %d (%s)", recBad.Code, recBad.Body.String())
 	}
 }
+
+func TestADBConnectFailureDiagnostics(t *testing.T) {
+	t.Run("pairing_required when TCP reachable and discovers pairing mDNS port", func(t *testing.T) {
+		runner := &stubWiFiRunner{
+			connectOut: "failed to connect to 192.168.5.205:41491",
+			mdnsOut: `List of discovered mdns services
+adb-x6-pair	_adb-tls-pairing._tcp	192.168.5.205:44123
+adb-x6-conn	_adb-tls-connect._tcp	192.168.5.205:41491
+`,
+		}
+		srv := NewServerWithOptions(nil, "", WithADBClient(adb.NewClientWithRunner(runner)))
+		defer srv.Close()
+		srv.connectTCPProbe = func(addr string) tcpProbeOutcome { return tcpProbeReachable }
+		srv.adbLogTLSCheck = func(addr string) bool { return true }
+		srv.mdnsReachable = func(addr string) bool { return true }
+
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/adb/connect", bytes.NewBufferString(`{"address":"192.168.5.205:41491"}`))
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("expected 502, got %d (%s)", rec.Code, rec.Body.String())
+		}
+		var resp struct {
+			Error   string         `json:"error"`
+			Code    string         `json:"code"`
+			Details map[string]any `json:"details"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode resp: %v", err)
+		}
+		if resp.Code != adbErrCodePairingRequired {
+			t.Fatalf("expected code %q, got %q (%s)", adbErrCodePairingRequired, resp.Code, rec.Body.String())
+		}
+		if resp.Details["pairing_address"] != "192.168.5.205:44123" {
+			t.Fatalf("expected pairing_address 192.168.5.205:44123, got %+v", resp.Details)
+		}
+		if resp.Details["tls_cert_rejected"] != true || resp.Details["tcp_reachable"] != true {
+			t.Fatalf("expected tls_cert_rejected and tcp_reachable true, got %+v", resp.Details)
+		}
+	})
+
+	t.Run("port_refused suggests updated mDNS port on same IP", func(t *testing.T) {
+		runner := &stubWiFiRunner{
+			connectOut: "failed to connect to '192.168.5.205:42047': Connection refused",
+			mdnsOut: `List of discovered mdns services
+adb-x6-conn	_adb-tls-connect._tcp	192.168.5.205:41491
+`,
+		}
+		srv := NewServerWithOptions(nil, "", WithADBClient(adb.NewClientWithRunner(runner)))
+		defer srv.Close()
+		srv.connectTCPProbe = func(addr string) tcpProbeOutcome { return tcpProbeRefused }
+		srv.mdnsReachable = func(addr string) bool { return addr == "192.168.5.205:41491" }
+
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/adb/connect", bytes.NewBufferString(`{"address":"192.168.5.205:42047"}`))
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("expected 502, got %d (%s)", rec.Code, rec.Body.String())
+		}
+		var resp struct {
+			Code    string         `json:"code"`
+			Details map[string]any `json:"details"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode resp: %v", err)
+		}
+		if resp.Code != adbErrCodePortRefused {
+			t.Fatalf("expected code %q, got %q", adbErrCodePortRefused, resp.Code)
+		}
+		if resp.Details["suggested_address"] != "192.168.5.205:41491" {
+			t.Fatalf("expected suggested_address 192.168.5.205:41491, got %+v", resp.Details)
+		}
+	})
+
+	t.Run("network_unreachable when TCP probe times out", func(t *testing.T) {
+		runner := &stubWiFiRunner{
+			connectOut: "unable to connect to 192.168.5.205:41491: Operation timed out",
+		}
+		srv := NewServerWithOptions(nil, "", WithADBClient(adb.NewClientWithRunner(runner)))
+		defer srv.Close()
+		srv.connectTCPProbe = func(addr string) tcpProbeOutcome { return tcpProbeUnreachable }
+
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/adb/connect", bytes.NewBufferString(`{"address":"192.168.5.205:41491"}`))
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("expected 502, got %d (%s)", rec.Code, rec.Body.String())
+		}
+		var resp struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode resp: %v", err)
+		}
+		if resp.Code != adbErrCodeNetworkUnreachable {
+			t.Fatalf("expected code %q, got %q", adbErrCodeNetworkUnreachable, resp.Code)
+		}
+	})
+}
+
+func TestParseADBLogTLSCertRejection(t *testing.T) {
+	now := time.Date(2026, 12, 28, 9, 7, 0, 0, time.Local)
+	recentLog := `12-28 09:06:57.798 99831 32847197 I adb : tls_connection.cpp:211 [client]: Starting adbwifi tls handshake
+12-28 09:06:57.826 99831 32847197 E adb : tls_connection.cpp:290 [client]: Post-handshake SSL_peek failed [SSLV3_ALERT_CERTIFICATE_UNKNOWN]
+12-28 09:06:57.827 99831 32847197 I adb : transport.cpp:1123 kicking transport 0x101ba5a60 192.168.5.205:41491
+`
+	if !parseADBLogTLSCertRejection(recentLog, "192.168.5.205:41491", now) {
+		t.Fatal("expected recent matching cert rejection to return true")
+	}
+	if parseADBLogTLSCertRejection(recentLog, "192.168.5.205:9999", now) {
+		t.Fatal("expected non-matching addr to return false")
+	}
+	staleNow := time.Date(2026, 12, 28, 9, 10, 0, 0, time.Local)
+	if parseADBLogTLSCertRejection(recentLog, "192.168.5.205:41491", staleNow) {
+		t.Fatal("expected stale cert rejection (>30s old) to return false")
+	}
+}
+
+func TestADBKeyChangeDetectionLifecycle(t *testing.T) {
+	tmpDir := t.TempDir()
+	keyPath := filepath.Join(tmpDir, "adbkey.pub")
+	if err := os.WriteFile(keyPath, []byte("QAAA_KEY_V1 user@mac\n"), 0o644); err != nil {
+		t.Fatalf("write key v1: %v", err)
+	}
+
+	runner := &stubWiFiRunner{
+		mdnsOut: "List of discovered mdns services\n",
+		pairOut: "Successfully paired to 192.168.5.205:44123",
+	}
+	srv := NewServerWithOptions(
+		nil,
+		"",
+		WithDataDir(filepath.Join(tmpDir, "data")),
+		WithADBClient(adb.NewClientWithRunner(runner)),
+	)
+	defer srv.Close()
+	srv.adbKeyPubPath = keyPath
+
+	checkMDNS := func() bool {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/adb/mdns", nil)
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("mdns expected 200, got %d", rec.Code)
+		}
+		var resp struct {
+			ADBKeyChanged bool `json:"adb_key_changed"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode mdns: %v", err)
+		}
+		return resp.ADBKeyChanged
+	}
+
+	// 1. First observation records baseline quietly without alarming.
+	if checkMDNS() {
+		t.Fatal("expected first observation to have adb_key_changed=false")
+	}
+
+	// 2. Regenerating adbkey.pub triggers adb_key_changed=true.
+	if err := os.WriteFile(keyPath, []byte("QAAA_KEY_V2 user@mac\n"), 0o644); err != nil {
+		t.Fatalf("write key v2: %v", err)
+	}
+	if !checkMDNS() {
+		t.Fatal("expected adb_key_changed=true after adbkey.pub changed")
+	}
+
+	// 3. Successful pair acknowledges the new key and clears adb_key_changed.
+	pairRec := httptest.NewRecorder()
+	pairReq := httptest.NewRequest(http.MethodPost, "/api/v1/adb/pair", bytes.NewBufferString(`{"address":"192.168.5.205:44123","code":"123456"}`))
+	srv.Handler().ServeHTTP(pairRec, pairReq)
+	if pairRec.Code != http.StatusOK {
+		t.Fatalf("pair expected 200, got %d (%s)", pairRec.Code, pairRec.Body.String())
+	}
+	if checkMDNS() {
+		t.Fatal("expected adb_key_changed=false after successful pair")
+	}
+}

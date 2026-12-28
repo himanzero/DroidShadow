@@ -10,7 +10,7 @@
 - **Alternatives Considered & Why Rejected**:
   - *Separate Vite/Node server in production*: Breaks single-binary deployment and introduces runtime dependencies.
   - *Server-rendered HTML templates*: Harder to deliver rich client-side file tree exploration, live ADB polling, and tactile motion transitions cleanly.
-- **Consequences**: Single compiled Go binary (~zero extra runtime files) with ~85 KiB gzipped JS + ~4 KiB gzipped CSS footprint; keeping compiled assets under `server/internal/webui/dist/` enables `go build` / `go test` without requiring Node.js.
+- **Consequences**: Single compiled Go binary (~zero extra runtime files) with ~258 KiB gzipped JS + ~11 KiB gzipped CSS footprint (4 workspaces, 10 palettes, 8 locales, QR/wizard/agent UI); keeping compiled assets under `server/internal/webui/dist/` enables `go build` / `go test` without requiring Node.js.
 
 ## Decision 2: "Quiet Luxury" Dopamine Aesthetics & Accessible Motion
 - **Status**: Superseded in part by Decisions 6 & 7 (motion primitives and accessibility rules retained; palette tokens expanded to 10 Prism Dopamine themes)
@@ -25,9 +25,9 @@
 - **Status**: Accepted (expanded from 2 to 8 locales in Decision 7: `en`, `zh-Hans`, `zh-HK`, `zh-TW`, `ja`, `ko`, `fr`, `es`)
 - **Context**: UI copy must never be hardcoded in components, and decrypting arbitrary user-backed-up files inline in the browser requires strict content-type and origin isolation.
 - **Decision Outcome**:
-  - Maintain strict key parity between `web/src/i18n/en.json` (fallback) and `web/src/i18n/zh-Hans.json` via `I18nProvider` + `useI18n()`.
+  - Maintain strict key parity across all 8 locales (`en`, `zh-Hans`, `zh-HK`, `zh-TW`, `ja`, `ko`, `fr`, `es`) in `web/src/i18n/` with `en.json` as fallback via `I18nProvider` + `useI18n()`.
   - Serve `?inline=1` file previews from `/api/v1/snapshots/{id}/file` with extension-aware MIME types, `X-Content-Type-Options: nosniff`, and `Content-Security-Policy: default-src 'none'; sandbox`.
-- **Consequences**: Clean instant runtime language switching (`简` / `EN`) and safe inline preview of photos, videos, audio, PDFs, and text/JSON snapshots.
+- **Consequences**: Clean instant runtime language switching across 8 locales and safe inline preview of photos, videos, audio, PDFs, and text/JSON snapshots.
 
 ## Decision 4: Zero-Friction Web Vault Lifecycle & macOS `.app` Launcher
 - **Status**: Accepted

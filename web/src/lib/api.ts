@@ -211,12 +211,14 @@ export class UnauthorizedError extends Error {
 export class APIError extends Error {
   status: number;
   code?: string;
+  details?: Record<string, unknown>;
 
-  constructor(message: string, status: number, code?: string) {
+  constructor(message: string, status: number, code?: string, details?: Record<string, unknown>) {
     super(message);
     this.name = 'APIError';
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -255,18 +257,26 @@ async function requestJSON<T>(url: string, init?: RequestInit): Promise<T> {
   if (!resp.ok) {
     let errMsg = `HTTP ${resp.status}`;
     let errCode: string | undefined;
+    let errDetails: Record<string, unknown> | undefined;
     try {
-      const body = (await resp.json()) as { error?: string; code?: string };
+      const body = (await resp.json()) as {
+        error?: string;
+        code?: string;
+        details?: Record<string, unknown>;
+      };
       if (body.error) {
         errMsg = body.error;
       }
       if (body.code) {
         errCode = body.code;
       }
+      if (body.details && typeof body.details === 'object') {
+        errDetails = body.details;
+      }
     } catch {
       // Keep default message.
     }
-    throw new APIError(errMsg, resp.status, errCode);
+    throw new APIError(errMsg, resp.status, errCode, errDetails);
   }
   return (await resp.json()) as T;
 }
@@ -379,6 +389,17 @@ export interface ADBMDNSResponse {
   available: boolean;
   error?: string;
   services: ADBMDNSService[];
+  restarted_adb?: boolean;
+  adb_key_changed?: boolean;
+  adb_key_fingerprint?: string;
+}
+
+export interface ADBConnectErrorDetails {
+  address?: string;
+  suggested_address?: string;
+  pairing_address?: string;
+  tls_cert_rejected?: boolean;
+  tcp_reachable?: boolean;
 }
 
 export interface ADBActionResponse {
@@ -891,18 +912,26 @@ export async function downloadSnapshotZip(
   if (!resp.ok) {
     let errMsg = `HTTP ${resp.status}`;
     let errCode: string | undefined;
+    let errDetails: Record<string, unknown> | undefined;
     try {
-      const body = (await resp.json()) as { error?: string; code?: string };
+      const body = (await resp.json()) as {
+        error?: string;
+        code?: string;
+        details?: Record<string, unknown>;
+      };
       if (body.error) {
         errMsg = body.error;
       }
       if (body.code) {
         errCode = body.code;
       }
+      if (body.details && typeof body.details === 'object') {
+        errDetails = body.details;
+      }
     } catch {
       // Keep default message.
     }
-    throw new APIError(errMsg, resp.status, errCode);
+    throw new APIError(errMsg, resp.status, errCode, errDetails);
   }
   const blob = await resp.blob();
   const url = URL.createObjectURL(blob);

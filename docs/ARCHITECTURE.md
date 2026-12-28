@@ -24,10 +24,10 @@
 |  - 8-Locale Prism Dopamine UI     |                                    |  - HTTP/mTLS v1 API + SSE + Web UI     |
 +-----------------------------------+                                    +----------+-------------------+---------+
                                                                                     |                   | manages lifecycle
-                                                                         +----------v----------+  +-----v----------------------------------+
-                                                                         | Local AI Agents     |  |    Native macOS Menu Bar Host          |
-                                                                         | (MCP stdio / CLI)   |  |    (Swift/AppKit, LSUIElement)         |
-                                                                         +---------------------+  +----------------------------------------+
+                                                                         +----------v------------+  +-----v----------------------------------+
+                                                                         | Local AI Agents       |  |    Native macOS Menu Bar Host          |
+                                                                         | (MCP HTTP/stdio/CLI)  |  |    (Swift/AppKit, LSUIElement)         |
+                                                                         +-----------------------+  +----------------------------------------+
 ```
 
 ## 3. Module Map (Single Responsibility)
@@ -43,7 +43,7 @@
 | `server/internal/mcp` | Pure-Go MCP stdio & loopback Streamable HTTP (`/mcp`) JSON-RPC 2.0 server, 12 semantic tools, 4 resources, L0–L3 policy enforcement & SMS OTP redaction | Direct vault unlocking, destructive L3 actions | [agent_mcp_and_cli.md](../key_decisions/agent_mcp_and_cli.md) |
 | `web/` -> `server/internal/webui/dist` | React 19 + TS + Vite embedded SPA: 4 workspaces (Overview, Time Machine, Devices, Settings), 3-stage Connect Wizard, 10 Prism Dopamine palettes, 8 locales | Direct filesystem/ADB access | [web_ui_and_i18n.md](../key_decisions/web_ui_and_i18n.md) |
 | `macos/` | Swift/AppKit menu bar agent (`DroidShadowMenuBar.swift`), bundled `AppIcon.icns`, optional bundled `adb`, graceful bidirectional shutdown | Backup/storage engine logic | [web_ui_and_i18n.md](../key_decisions/web_ui_and_i18n.md) |
-| `android/` | Kotlin/Compose V3 Companion (`Backup`, `Restore`, `Settings`), pure-Kotlin FastCDC/BLAKE3, `ContentResolver` backup & idempotent restore, `DeviceIdentityStore`, QR mTLS, `WorkManager` sync, 8 locales | Root/OEM private DB bypasses | [android_non_root_scope.md](../key_decisions/android_non_root_scope.md), [transport_and_adb.md](../key_decisions/transport_and_adb.md) |
+| `android/` | Kotlin/Compose V3 Companion (swipeable `HorizontalPager` tabs: `Backup`, `Restore`, `Settings`), pure-Kotlin FastCDC/BLAKE3, `ContentResolver` backup & idempotent restore, `DeviceIdentityStore`, QR mTLS, `WorkManager` sync, 8 locales | Root/OEM private DB bypasses | [android_non_root_scope.md](../key_decisions/android_non_root_scope.md), [transport_and_adb.md](../key_decisions/transport_and_adb.md) |
 
 ## 4. On-Disk & Runtime State
 
@@ -56,6 +56,6 @@
 ```
 
 - **Desktop Config (`os.UserConfigDir()/DroidShadow/`)**: `app.json` (recent vault paths only), `runtime.json` (active loopback URL + PID for CLI/MCP auto-discovery; **never** passphrases or auth tokens), and `bin/droidshadow` (auto-updated stable symlink to the active non-ephemeral binary).
-- **Server Runtime Data (`data/`, configurable via `DROIDSHADOW_DATA_DIR`, gitignored)**: `excludes.json`, `adb_prefs.json`, `agent_policy.json`, and local CA/mTLS state.
+- **Server Runtime Data (`data/`, configurable via `DROIDSHADOW_DATA_DIR`, gitignored)**: `excludes.json`, `adb_prefs.json`, `adb_wifi_state.json` (host `adbkey.pub` SHA-256 fingerprint only), `agent_policy.json`, and local CA/mTLS state.
 - **Android Companion State**: `SharedPreferences("droidshadow_identity", MODE_PRIVATE)` (`allowBackup="false"`), cached mTLS cert/fingerprint (`MTLSStore`), plus `excludes.json` & `adb_prefs.json` synced via `updated_at` last-write-wins.
 - **Temp Footprint**: Zero temp disk on USB ADB; single-file transient temp dir (`concurrency=1`, cleaned on close) on Wireless ADB `adb pull`.

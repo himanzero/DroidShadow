@@ -95,7 +95,7 @@
 
 ## Web UI プレビュー
 
-8 言語（日本語、English、简体中文、繁體中文、한국어、Français、Español）および **Prism Pearl**（ライト）/ **Prism Twilight**（ダーク）テーマを内蔵しています：
+8 言語（日本語、English、简体中文、繁體中文（香港 / 台灣）、한국어、Français、Español）と **10 種類の厳選ライト / ダークカラーテーマ**（**Prism Pearl**、**Bauhaus Gallery**、**Monet Waterlily**、**Kyoto Matcha**、**Terracotta Sun**、**Prism Twilight**、**Nordic Fjord**、**Tokyo Cyber**、**Velvet Rose**、**Espresso Gold**）を内蔵しています：
 
 | Prism Twilight（ダーク） | Prism Pearl（ライト） |
 | :---: | :---: |

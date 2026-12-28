@@ -823,11 +823,17 @@ func (s *Server) handleADBMDNS(w http.ResponseWriter, r *http.Request) {
 		log.Printf("adb: detected stale mDNS daemon; restarted adb server and discovered %d service(s)", len(services))
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"available":     true,
-		"services":      services,
-		"restarted_adb": restartedADB,
-	})
+	keyFP, keyChanged := s.checkADBKeyStatus()
+	resp := map[string]any{
+		"available":       true,
+		"services":        services,
+		"restarted_adb":   restartedADB,
+		"adb_key_changed": keyChanged,
+	}
+	if keyFP != "" {
+		resp["adb_key_fingerprint"] = keyFP
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 const adbMDNSRestartCooldown = 30 * time.Second
@@ -975,6 +981,7 @@ func (s *Server) handleADBPair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.acknowledgeCurrentADBKey()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":     true,
 		"output": out,
@@ -1003,10 +1010,23 @@ func (s *Server) handleADBConnect(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		diag := s.diagnoseADBConnectFailure(ctx, client, req.Address, err)
+		if diag.Code != "" {
+			payload := map[string]any{
+				"error": err.Error(),
+				"code":  diag.Code,
+			}
+			if len(diag.Details) > 0 {
+				payload["details"] = diag.Details
+			}
+			writeJSON(w, http.StatusBadGateway, payload)
+			return
+		}
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 
+	s.acknowledgeCurrentADBKey()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":     true,
 		"output": out,

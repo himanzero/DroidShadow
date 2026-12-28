@@ -2074,6 +2074,93 @@ dialog.ds-dialog-guide {
   color: var(--fg-muted);
 }
 
+.wifi-diag-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--surface-elevated);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.wifi-diag-warn {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.wifi-diag-err {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.wifi-diag-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wifi-diag-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.wifi-diag-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.wifi-diag-steps,
+.wifi-diag-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--fg);
+}
+
+.wifi-diag-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+
+.wifi-diag-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wifi-diag-details {
+  font-size: 11.5px;
+  color: var(--fg-subtle);
+}
+
+.wifi-diag-details summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.wifi-diag-raw {
+  display: block;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--hairline);
+  color: var(--fg-muted);
+  font-size: 11px;
+  word-break: break-all;
+}
+
 /* Zero-Footprint Restore Drill & Vault Verify */
 .drill-container {
   display: flex;

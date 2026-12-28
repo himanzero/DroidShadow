@@ -132,6 +132,10 @@ type Server struct {
 
 	mdnsReachable      func(addr string) bool
 	mdnsSystemProbe    func(ctx context.Context) bool
+	connectTCPProbe    func(addr string) tcpProbeOutcome
+	adbLogTLSCheck     func(addr string) bool
+	adbKeyMu           sync.Mutex
+	adbKeyPubPath      string
 	adbRestartMu       sync.Mutex
 	lastADBMdnsRestart time.Time
 }
@@ -404,7 +408,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if active == nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":         "ok",
-			"version":        "0.3.0",
+			"version":        "0.3.1",
 			"vault_state":    st.State,
 			"can_shutdown":   canShutdown,
 			"snapshots":      0,
@@ -423,7 +427,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":         "ok",
-		"version":        "0.3.0",
+		"version":        "0.3.1",
 		"vault_state":    st.State,
 		"can_shutdown":   canShutdown,
 		"repo_id":        active.RepoID(),

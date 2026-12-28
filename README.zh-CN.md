@@ -95,7 +95,7 @@
 
 ## 界面预览
 
-内置 8 种语言（简体中文、繁体中文、English、日本語、한국어、Français、Español）与 **Prism Pearl**（浅色）/ **Prism Twilight**（深色）双主题：
+内置 8 种语言（简体中文、繁體中文（香港 / 台灣）、English、日本語、한국어、Français、Español）与 **10 套精选浅色 / 深色艺术主题**（**Prism Pearl**、**Bauhaus Gallery**、**Monet Waterlily**、**Kyoto Matcha**、**Terracotta Sun**、**Prism Twilight**、**Nordic Fjord**、**Tokyo Cyber**、**Velvet Rose**、**Espresso Gold**）：
 
 | Prism Twilight（深色） | Prism Pearl（浅色） |
 | :---: | :---: |
