@@ -336,9 +336,9 @@ export const VaultStage: React.FC<VaultStageProps> = ({
 
   return (
     <EditorialCard stagger={0} className="vault-stage">
-      <div>
+      <div className="vault-stage-body">
         <div className="vault-stage-top">
-          <div>
+          <div className="vault-stage-copy">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <span className="kicker">{t('stage.kicker')}</span>
               <span className="tag-chip">
@@ -350,7 +350,6 @@ export const VaultStage: React.FC<VaultStageProps> = ({
               </span>
             </div>
             <h2 className="vault-headline font-serif-display">{headline}</h2>
-            <p className="vault-subtitle">{subtitle}</p>
           </div>
 
           <div className="vault-emblem-wrap">
@@ -377,6 +376,14 @@ export const VaultStage: React.FC<VaultStageProps> = ({
           </div>
         </div>
 
+        <p
+          className={`vault-subtitle vault-stage-subtitle${
+            isRunning || wirelessSyncing ? ' vault-stage-subtitle--live' : ''
+          }`}
+        >
+          {subtitle}
+        </p>
+
         {isRunning && (
           <div style={{ marginTop: 14 }}>
             <div
@@ -390,7 +397,15 @@ export const VaultStage: React.FC<VaultStageProps> = ({
                 marginBottom: 6,
               }}
             >
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <span
+                style={{
+                  minWidth: 0,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
                 {phaseText}
               </span>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>

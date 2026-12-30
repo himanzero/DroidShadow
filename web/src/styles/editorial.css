@@ -762,11 +762,20 @@ body {
   gap: 18px;
 }
 
+.vault-stage-body {
+  min-width: 0;
+}
+
 .vault-stage-top {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 18px;
+}
+
+.vault-stage-copy {
+  flex: 1;
+  min-width: 0;
 }
 
 .vault-emblem-wrap {
@@ -885,6 +894,16 @@ body {
   font-size: 13.5px;
   line-height: 1.55;
   color: var(--fg-muted);
+}
+
+.vault-stage-subtitle {
+  margin-top: 8px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: break-word;
+}
+
+.vault-stage-subtitle--live {
+  min-height: calc(1.55em * 2);
 }
 
 .vault-stage-footer {
