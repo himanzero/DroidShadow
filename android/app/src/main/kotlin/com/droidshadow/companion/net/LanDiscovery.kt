@@ -5,11 +5,13 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import java.io.EOFException
 import java.io.IOException
 import java.net.ConnectException
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NoRouteToHostException
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
@@ -40,6 +42,8 @@ object LanDiscovery {
         while (cur != null) {
             if (cur is ConnectException ||
                 cur is SocketTimeoutException ||
+                cur is SocketException ||
+                cur is EOFException ||
                 cur is UnknownHostException ||
                 cur is NoRouteToHostException
             ) {
@@ -51,7 +55,12 @@ object LanDiscovery {
                     msg.contains("connection refused") ||
                     msg.contains("timed out") ||
                     msg.contains("unreachable") ||
-                    msg.contains("no route to host")
+                    msg.contains("no route to host") ||
+                    msg.contains("broken pipe") ||
+                    msg.contains("connection reset") ||
+                    msg.contains("unexpected end of stream") ||
+                    msg.contains("connection abort") ||
+                    msg.contains("software caused connection abort")
                 ) {
                     return true
                 }

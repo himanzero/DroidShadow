@@ -559,8 +559,12 @@ func isUnknownOptionOutput(stdout, stderr []byte) bool {
 	return strings.Contains(combined, "unknown option") || strings.Contains(combined, "illegal") || strings.Contains(combined, "invalid option")
 }
 
+const scanEOFPrefix = "__DS_SCAN_EOF__:"
+
 // ScanRemoteFiles enumerates regular files under remoteRoot and gathers size, mtime, and mode.
-// Partial errors (such as restricted subdirectories yielding non-zero exit with stdout) are returned as warnings.
+// Partial errors (such as restricted subdirectories yielding non-zero exit with stdout) are returned as warnings,
+// while truncated output (missing completion marker), signal termination, or fatal ADB disconnects fail hard
+// with a retryable error so truncated scans are never committed as complete snapshots.
 func (c *Client) ScanRemoteFiles(ctx context.Context, serial, remoteRoot string, excludes []string) ([]RemoteFile, []string, error) {
 	if strings.TrimSpace(remoteRoot) == "" {
 		remoteRoot = "/sdcard"
@@ -572,19 +576,28 @@ func (c *Client) ScanRemoteFiles(ctx context.Context, serial, remoteRoot string,
 	}
 
 	pruneClauses := buildFindPruneClauses(scanTarget, excludes)
-	var cmdStr string
+	var baseCmd string
 	if len(pruneClauses) > 0 {
-		cmdStr = fmt.Sprintf(
+		baseCmd = fmt.Sprintf(
 			"find %s \\( %s \\) -prune -o -type f -print0 | xargs -0 -n 100 stat -c '%%s %%Y %%a %%n'",
 			ShellQuote(scanTarget),
 			strings.Join(pruneClauses, " -o "),
 		)
 	} else {
-		cmdStr = fmt.Sprintf("find %s -type f -print0 | xargs -0 -n 100 stat -c '%%s %%Y %%a %%n'", ShellQuote(scanTarget))
+		baseCmd = fmt.Sprintf("find %s -type f -print0 | xargs -0 -n 100 stat -c '%%s %%Y %%a %%n'", ShellQuote(scanTarget))
 	}
+	cmdStr := baseCmd + `; rc=$?; printf '__DS_SCAN_EOF__:%d\n' "$rc"; exit "$rc"`
+
 	stdout, stderr, err := c.runner.Run(ctx, "-s", serial, "shell", cmdStr)
-	if err != nil && len(bytes.TrimSpace(stdout)) == 0 {
-		return nil, nil, fmt.Errorf("adb scan %s: %w (stderr: %s)", cleanRoot, err, strings.TrimSpace(string(stderr)))
+	stderrText := strings.TrimSpace(string(stderr))
+	if err != nil {
+		errWithStderr := err
+		if stderrText != "" {
+			errWithStderr = fmt.Errorf("%w (stderr: %s)", err, stderrText)
+		}
+		if isFatalADBDisconnectErr(errWithStderr) || len(bytes.TrimSpace(stdout)) == 0 {
+			return nil, nil, fmt.Errorf("adb scan %s: %w", cleanRoot, errWithStderr)
+		}
 	}
 
 	var warnings []string
@@ -593,9 +606,35 @@ func (c *Client) ScanRemoteFiles(ctx context.Context, serial, remoteRoot string,
 			warnings = append(warnings, trimmed)
 		}
 	}
-	if err != nil && len(warnings) == 0 {
-		warnings = append(warnings, fmt.Sprintf("partial scan warning (%v)", err))
+
+	rawLines := strings.Split(string(stdout), "\n")
+	lastNonEmpty := -1
+	for i := len(rawLines) - 1; i >= 0; i-- {
+		if strings.TrimSpace(strings.TrimRight(rawLines[i], "\r")) != "" {
+			lastNonEmpty = i
+			break
+		}
 	}
+	if lastNonEmpty < 0 {
+		if err != nil {
+			return nil, nil, fmt.Errorf("adb scan %s: %w (stderr: %s)", cleanRoot, err, stderrText)
+		}
+		return nil, nil, fmt.Errorf("adb scan %s: truncated scan output (missing completion marker): %w", cleanRoot, io.ErrUnexpectedEOF)
+	}
+
+	sentinelLine := strings.TrimSpace(strings.TrimRight(rawLines[lastNonEmpty], "\r"))
+	if !strings.HasPrefix(sentinelLine, scanEOFPrefix) {
+		return nil, nil, fmt.Errorf("adb scan %s: truncated scan output (missing completion marker): %w", cleanRoot, io.ErrUnexpectedEOF)
+	}
+	scanRC, rcErr := strconv.Atoi(strings.TrimPrefix(sentinelLine, scanEOFPrefix))
+	if rcErr != nil {
+		return nil, nil, fmt.Errorf("adb scan %s: malformed completion marker %q: %w", cleanRoot, sentinelLine, io.ErrUnexpectedEOF)
+	}
+	if scanRC >= 128 {
+		return nil, nil, fmt.Errorf("adb scan %s: remote scan terminated by signal (exit %d): %w", cleanRoot, scanRC, io.ErrUnexpectedEOF)
+	}
+
+	dataLines := rawLines[:lastNonEmpty]
 
 	prefix := cleanRoot + "/"
 	if cleanRoot == "/" {
@@ -603,7 +642,7 @@ func (c *Client) ScanRemoteFiles(ctx context.Context, serial, remoteRoot string,
 	}
 
 	var files []RemoteFile
-	for _, rawLine := range strings.Split(string(stdout), "\n") {
+	for _, rawLine := range dataLines {
 		if strings.TrimSpace(strings.TrimRight(rawLine, "\r")) == "" {
 			continue
 		}
@@ -634,6 +673,23 @@ func (c *Client) ScanRemoteFiles(ctx context.Context, serial, remoteRoot string,
 			MtimeNs:    mtimeSec * int64(time.Second),
 			Mode:       mode,
 		})
+	}
+
+	if len(files) == 0 && (err != nil || (scanRC != 0 && scanRC != 123)) {
+		if err != nil {
+			return nil, nil, fmt.Errorf("adb scan %s: %w (stderr: %s)", cleanRoot, err, stderrText)
+		}
+		return nil, nil, fmt.Errorf("adb scan %s: exited with status %d (stderr: %s)", cleanRoot, scanRC, stderrText)
+	}
+
+	if scanRC != 0 && scanRC != 1 && scanRC != 123 {
+		warnings = append(warnings, fmt.Sprintf("partial scan warning (remote exit %d)", scanRC))
+	} else if (err != nil || scanRC != 0) && len(warnings) == 0 {
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("partial scan warning (%v)", err))
+		} else {
+			warnings = append(warnings, fmt.Sprintf("partial scan warning (remote exit %d)", scanRC))
+		}
 	}
 
 	sort.Slice(files, func(i, j int) bool {
@@ -1444,20 +1500,23 @@ func appendCompanionIdentityExtras(cmd string, identity DeviceIdentity) (string,
 }
 
 // TriggerCompanionSync launches the DroidShadow Companion activity with ACTION_SYNC_NOW
-// so it automatically syncs Contacts, SMS, Call Logs, and Calendar over adb reverse.
+// so it automatically syncs Contacts, SMS, Call Logs, and Calendar over adb reverse or LAN mTLS.
+// When port is outside 1..65535, `--ei server_port` is omitted so Companion falls back to its
+// configured server URL. Over wireless ADB, `--ez prefer_lan true` hints paired apps to prefer
+// direct LAN mTLS over the fragile wireless `adb reverse` tunnel.
 func (c *Client) TriggerCompanionSync(ctx context.Context, serial string, port int, token string, identity DeviceIdentity) error {
 	cleanSerial := strings.TrimSpace(serial)
 	if cleanSerial == "" || strings.HasPrefix(cleanSerial, "-") {
 		return errors.New("invalid device serial")
 	}
-	if port <= 0 || port > 65535 {
-		port = 8765
-	}
 
-	cmd := fmt.Sprintf(
-		"am start -n com.droidshadow.companion/.MainActivity -a com.droidshadow.companion.ACTION_SYNC_NOW --ez auto_sync true --ez structured_only true --ei server_port %d",
-		port,
-	)
+	cmd := "am start -n com.droidshadow.companion/.MainActivity -a com.droidshadow.companion.ACTION_SYNC_NOW --ez auto_sync true --ez structured_only true"
+	if port > 0 && port <= 65535 {
+		cmd += fmt.Sprintf(" --ei server_port %d", port)
+	}
+	if IsWirelessSerial(cleanSerial) {
+		cmd += " --ez prefer_lan true"
+	}
 	if token != "" {
 		cmd += " --es token " + ShellQuote(token)
 	}
@@ -1483,6 +1542,8 @@ func (c *Client) TriggerCompanionSync(ctx context.Context, serial string, port i
 
 // TriggerCompanionRestore launches the DroidShadow Companion activity with
 // ACTION_RESTORE_PERSONAL so the user can restore personal datasets back to Android.
+// When port is outside 1..65535, `--ei server_port` is omitted; over wireless ADB,
+// `--ez prefer_lan true` hints paired apps to prefer direct LAN mTLS.
 func (c *Client) TriggerCompanionRestore(
 	ctx context.Context,
 	serial string,
@@ -1506,9 +1567,6 @@ func (c *Client) TriggerCompanionRestore(
 	if cleanFilter != "" && !isSafeIdentifier(cleanFilter) {
 		return fmt.Errorf("invalid filter_id %q", filterID)
 	}
-	if port <= 0 || port > 65535 {
-		port = 8765
-	}
 
 	validKinds := make([]string, 0, len(kinds))
 	seen := make(map[string]bool, len(kinds))
@@ -1526,10 +1584,15 @@ func (c *Client) TriggerCompanionRestore(
 	}
 
 	cmd := fmt.Sprintf(
-		"am start -n com.droidshadow.companion/.MainActivity -a com.droidshadow.companion.ACTION_RESTORE_PERSONAL --ei server_port %d --es snapshot_id %s",
-		port,
+		"am start -n com.droidshadow.companion/.MainActivity -a com.droidshadow.companion.ACTION_RESTORE_PERSONAL --es snapshot_id %s",
 		ShellQuote(cleanSnap),
 	)
+	if port > 0 && port <= 65535 {
+		cmd += fmt.Sprintf(" --ei server_port %d", port)
+	}
+	if IsWirelessSerial(cleanSerial) {
+		cmd += " --ez prefer_lan true"
+	}
 	if len(validKinds) > 0 {
 		cmd += " --es kinds " + ShellQuote(strings.Join(validKinds, ","))
 	}

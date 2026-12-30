@@ -194,6 +194,7 @@ data class BlobSummary(
 @Serializable
 data class SnapshotSummary(
     val id: String,
+    @SerialName("device_id") val deviceId: String = "",
     @SerialName("device_model") val deviceModel: String = "",
     @SerialName("created_at") val createdAt: String = "",
     val structured: Map<String, BlobSummary> = emptyMap(),

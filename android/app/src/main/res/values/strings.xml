@@ -34,6 +34,7 @@
     <string name="sync_progress_reading">Reading %1$s from device…</string>
     <string name="sync_progress_uploading">Uploading %1$s (%2$d records)…</string>
     <string name="sync_progress_committing">Sealing encrypted snapshot…</string>
+    <string name="sync_progress_reconnecting">Connection interrupted, reconnecting (%1$d/%2$d)…</string>
     <string name="sync_progress_scanning_files">Scanning selected folders for changed files…</string>
     <string name="sync_progress_files">Uploading files (%1$d/%2$d) · %3$d new chunks…</string>
     <string name="sync_success">Snapshot %1$s sealed! Synced %2$d dataset(s).</string>

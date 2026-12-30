@@ -37,6 +37,8 @@ import com.droidshadow.companion.net.DroidShadowClient
 import com.droidshadow.companion.net.LanDiscovery
 import com.droidshadow.companion.net.MTLSStore
 import com.droidshadow.companion.net.PendingHardwareIdentityConfirmation
+import com.droidshadow.companion.net.TransportFailover
+import com.droidshadow.companion.net.TransportRouter
 import com.droidshadow.companion.sms.DefaultSmsHelper
 import com.droidshadow.companion.sync.SyncScheduler
 import kotlinx.coroutines.CancellationException
@@ -155,6 +157,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile
     private var restoreOverrideToken: String? = null
 
+    @Volatile
+    private var restorePreferLan: Boolean = false
+
     private var pcAdbPollJob: Job? = null
 
     init {
@@ -245,6 +250,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateServerUrl(url: String) {
         restoreOverrideBaseUrl = null
         restoreOverrideToken = null
+        restorePreferLan = false
         prefs.edit().putString("server_url", url).apply()
         _uiState.update { it.copy(serverUrl = url) }
     }
@@ -298,9 +304,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun createTransportRouter(
+        overrideBaseUrl: String?,
+        preferLan: Boolean,
+        onRetry: ((attempt: Int, maxAttempts: Int) -> Unit)? = null,
+    ): TransportRouter {
+        val mtls = mtlsStore.state()
+        val pairedLanUrl = if (mtls.paired && LanDiscovery.isLanHttpsUrl(mtls.serverUrl)) {
+            mtls.serverUrl
+        } else {
+            null
+        }
+        val candidates = TransportFailover.buildCandidateUrls(
+            loopbackUrl = overrideBaseUrl,
+            pairedLanUrl = pairedLanUrl,
+            fallbackUrl = _uiState.value.serverUrl,
+            preferLan = preferLan,
+        )
+        return TransportRouter(
+            initialCandidates = candidates,
+            onRetry = onRetry,
+            rediscoverUrl = { currentUrl ->
+                val curMtls = mtlsStore.state()
+                if (!curMtls.paired || curMtls.caFingerprint.isBlank() || !LanDiscovery.isLanHttpsUrl(currentUrl)) {
+                    null
+                } else {
+                    val discovered = LanDiscovery.discoverBoundServer(getApplication(), curMtls.caFingerprint)
+                    if (discovered != null && discovered != currentUrl) {
+                        applyDiscoveredLanUrl(discovered)
+                    }
+                    discovered
+                }
+            },
+        )
+    }
+
     fun updateToken(token: String) {
         restoreOverrideBaseUrl = null
         restoreOverrideToken = null
+        restorePreferLan = false
         prefs.edit().putString("token", token).apply()
         _uiState.update { it.copy(token = token) }
     }
@@ -365,6 +407,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 prefs.edit().putString("server_url", serverUrl).apply()
                 restoreOverrideBaseUrl = null
                 restoreOverrideToken = null
+                restorePreferLan = false
 
                 _uiState.update {
                     it.copy(
@@ -399,6 +442,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         mtlsStore.clear()
         restoreOverrideBaseUrl = null
         restoreOverrideToken = null
+        restorePreferLan = false
         _uiState.update {
             it.copy(
                 mtlsPaired = false,
@@ -549,7 +593,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun handleRemoteSyncIntent(serverPort: Int, token: String?, structuredOnly: Boolean = false) {
+    fun handleRemoteSyncIntent(
+        serverPort: Int,
+        token: String?,
+        structuredOnly: Boolean = false,
+        preferLan: Boolean = false,
+    ) {
         val overrideUrl = if (serverPort in 1..65535) "http://127.0.0.1:$serverPort" else null
         val overrideToken = token?.takeIf { it.isNotEmpty() }
         val ctx = getApplication<Application>()
@@ -576,6 +625,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 structuredOnly = structuredOnly,
                 overrideBaseUrl = overrideUrl,
                 overrideToken = overrideToken,
+                preferLan = preferLan,
             ) {}
         }
     }
@@ -959,11 +1009,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         structuredOnly: Boolean = false,
         overrideBaseUrl: String? = null,
         overrideToken: String? = null,
+        preferLan: Boolean = false,
         onSuccessHaptic: () -> Unit,
     ) {
         val ctx = getApplication<Application>()
         val state = _uiState.value
-        var effectiveBaseUrl = overrideBaseUrl?.trim()?.takeIf { it.isNotEmpty() } ?: state.serverUrl
         val effectiveToken = overrideToken ?: state.token
         val selected = state.categories.filter { it.granted && it.enabled }
         val storageGranted = FileBackupUploader.hasStoragePermission(ctx)
@@ -991,13 +1041,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             try {
+                val router = createTransportRouter(
+                    overrideBaseUrl = overrideBaseUrl,
+                    preferLan = preferLan,
+                    onRetry = { attempt, maxAttempts ->
+                        _uiState.update {
+                            it.copy(
+                                progressText = ctx.getString(
+                                    R.string.sync_progress_reconnecting,
+                                    attempt,
+                                    maxAttempts,
+                                ),
+                            )
+                        }
+                    },
+                )
                 val profile = ContentExtractor.buildDeviceProfile()
                 val devId = deviceIdentityStore.resolveEffectiveDeviceId(
                     manufacturer = profile.manufacturer,
                     model = profile.model,
                 )
-                val (resolvedBaseUrl, session) = withLanAutoRediscovery(effectiveBaseUrl) { targetUrl ->
-                    targetUrl to DroidShadowClient.startSession(
+                val session = router.execute { targetUrl ->
+                    DroidShadowClient.startSession(
                         baseUrl = targetUrl,
                         token = effectiveToken,
                         req = StartSessionReq(
@@ -1009,18 +1074,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         mtlsStore = mtlsStore,
                     )
                 }
-                effectiveBaseUrl = resolvedBaseUrl
 
                 val profileBytes = json.encodeToString(DeviceProfile.serializer(), profile)
                     .toByteArray(StandardCharsets.UTF_8)
-                DroidShadowClient.uploadStructured(
-                    baseUrl = effectiveBaseUrl,
-                    token = effectiveToken,
-                    sessionId = session.sessionId,
-                    kind = "device_info",
-                    jsonPayload = profileBytes,
-                    mtlsStore = mtlsStore,
-                )
+                router.execute { targetUrl ->
+                    DroidShadowClient.uploadStructured(
+                        baseUrl = targetUrl,
+                        token = effectiveToken,
+                        sessionId = session.sessionId,
+                        kind = "device_info",
+                        jsonPayload = profileBytes,
+                        mtlsStore = mtlsStore,
+                    )
+                }
 
                 val resolver = ctx.contentResolver
                 var uploadedCount = 0
@@ -1057,14 +1123,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(progressText = ctx.getString(R.string.sync_progress_uploading, label, rowCount))
                     }
-                    DroidShadowClient.uploadStructured(
-                        baseUrl = effectiveBaseUrl,
-                        token = effectiveToken,
-                        sessionId = session.sessionId,
-                        kind = cat.kind.apiKind,
-                        jsonPayload = bytes,
-                        mtlsStore = mtlsStore,
-                    )
+                    router.execute { targetUrl ->
+                        DroidShadowClient.uploadStructured(
+                            baseUrl = targetUrl,
+                            token = effectiveToken,
+                            sessionId = session.sessionId,
+                            kind = cat.kind.apiKind,
+                            jsonPayload = bytes,
+                            mtlsStore = mtlsStore,
+                        )
+                    }
                     uploadedCount++
                 }
 
@@ -1073,9 +1141,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(progressText = ctx.getString(R.string.sync_progress_scanning_files))
                     }
-                    val excludes = performExcludesSync(effectiveBaseUrl, effectiveToken)
+                    val excludes = performExcludesSync(router.currentUrl, effectiveToken)
                     fileResult = FileBackupUploader.syncFiles(
-                        baseUrl = effectiveBaseUrl,
+                        baseUrl = router.currentUrl,
                         token = effectiveToken,
                         sessionId = session.sessionId,
                         mtlsStore = mtlsStore,
@@ -1107,12 +1175,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (selected.isNotEmpty()) add("personal-data")
                     if (doFileBackup) add("files")
                 }
-                val snap = DroidShadowClient.commitSession(
-                    baseUrl = effectiveBaseUrl,
-                    token = effectiveToken,
-                    sessionId = session.sessionId,
-                    tags = tags,
-                    mtlsStore = mtlsStore,
+                val snap = TransportFailover.commitWithConflictRecovery(
+                    router = router,
+                    expectedDeviceId = devId,
+                    baselineId = session.baselineId,
+                    commitCall = { targetUrl ->
+                        DroidShadowClient.commitSession(
+                            baseUrl = targetUrl,
+                            token = effectiveToken,
+                            sessionId = session.sessionId,
+                            tags = tags,
+                            mtlsStore = mtlsStore,
+                        )
+                    },
+                    listSnapshotsCall = { targetUrl ->
+                        DroidShadowClient.listSnapshots(
+                            baseUrl = targetUrl,
+                            token = effectiveToken,
+                            mtlsStore = mtlsStore,
+                        )
+                    },
                 )
 
                 _uiState.update {
@@ -1191,9 +1273,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         kindsCsv: String?,
         filterId: String? = null,
         selectedCount: Int = 0,
+        preferLan: Boolean = false,
     ) {
         restoreOverrideBaseUrl = if (serverPort in 1..65535) "http://127.0.0.1:$serverPort" else null
         restoreOverrideToken = token?.takeIf { it.isNotEmpty() }
+        restorePreferLan = preferLan
         refreshWritePermissions()
         val parsedKinds = kindsCsv
             ?.split(',')
@@ -1226,11 +1310,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!useRemoteOverride) {
             restoreOverrideBaseUrl = null
             restoreOverrideToken = null
+            restorePreferLan = false
         }
         val ctx = getApplication<Application>()
         val state = _uiState.value
-        val effectiveBaseUrl = restoreOverrideBaseUrl ?: state.serverUrl
         val effectiveToken = restoreOverrideToken ?: state.token
+        val router = createTransportRouter(
+            overrideBaseUrl = restoreOverrideBaseUrl,
+            preferLan = restorePreferLan,
+            onRetry = { attempt, maxAttempts ->
+                _uiState.update {
+                    it.copy(
+                        restoreProgressText = ctx.getString(
+                            R.string.sync_progress_reconnecting,
+                            attempt,
+                            maxAttempts,
+                        ),
+                    )
+                }
+            },
+        )
         viewModelScope.launch(Dispatchers.IO) {
             _uiState.update {
                 it.copy(
@@ -1243,7 +1342,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             try {
-                val all = withLanAutoRediscovery(effectiveBaseUrl) { targetUrl ->
+                val all = router.execute { targetUrl ->
                     DroidShadowClient.listSnapshots(targetUrl, effectiveToken, mtlsStore)
                 }
                 val personalKeys = DatasetKind.entries.map { it.apiKind }.toSet()
@@ -1355,8 +1454,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             try {
                 val resolver = ctx.contentResolver
-                val effectiveBaseUrl = restoreOverrideBaseUrl ?: state.serverUrl
                 val effectiveToken = restoreOverrideToken ?: state.token
+                val router = createTransportRouter(
+                    overrideBaseUrl = restoreOverrideBaseUrl,
+                    preferLan = restorePreferLan,
+                    onRetry = { attempt, maxAttempts ->
+                        _uiState.update {
+                            it.copy(
+                                restoreProgressText = ctx.getString(
+                                    R.string.sync_progress_reconnecting,
+                                    attempt,
+                                    maxAttempts,
+                                ),
+                            )
+                        }
+                    },
+                )
                 val results = mutableListOf<DatasetRestoreStats>()
                 var smsRestored = false
 
@@ -1366,14 +1479,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(restoreProgressText = ctx.getString(R.string.restore_progress_item, label))
                     }
 
-                    val rawJson = DroidShadowClient.fetchStructuredJson(
-                        baseUrl = effectiveBaseUrl,
-                        token = effectiveToken,
-                        snapshotId = snap.id,
-                        kind = kind.apiKind,
-                        mtlsStore = mtlsStore,
-                        filterId = state.restoreFilterId,
-                    )
+                    val rawJson = router.execute { targetUrl ->
+                        DroidShadowClient.fetchStructuredJson(
+                            baseUrl = targetUrl,
+                            token = effectiveToken,
+                            snapshotId = snap.id,
+                            kind = kind.apiKind,
+                            mtlsStore = mtlsStore,
+                            filterId = state.restoreFilterId,
+                        )
+                    }
 
                     val stat = when (kind) {
                         DatasetKind.CONTACTS -> {

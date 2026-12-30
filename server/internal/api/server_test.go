@@ -377,6 +377,7 @@ func (m *mockADBRunner) Run(ctx context.Context, args ...string) ([]byte, []byte
 				statPath := strings.Replace(p, "/sdcard/", "/sdcard/./", 1)
 				fmt.Fprintf(&out, "%d 1700001000 644 %s\n", len(data), statPath)
 			}
+			out.WriteString("__DS_SCAN_EOF__:0\n")
 			return []byte(out.String()), nil, nil
 		}
 	}

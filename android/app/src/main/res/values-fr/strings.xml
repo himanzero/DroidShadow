@@ -34,6 +34,7 @@
     <string name="sync_progress_reading">Lecture de %1$s depuis l\'appareil…</string>
     <string name="sync_progress_uploading">Envoi de %1$s (%2$d entrées)…</string>
     <string name="sync_progress_committing">Scellement de l\'instantané chiffré…</string>
+    <string name="sync_progress_reconnecting">Connexion interrompue, reconnexion (%1$d/%2$d)…</string>
     <string name="sync_progress_scanning_files">Analyse des fichiers modifiés…</string>
     <string name="sync_progress_files">Envoi des fichiers (%1$d/%2$d) · %3$d nouveaux blocs…</string>
     <string name="sync_success">Instantané %1$s scellé ! %2$d jeu(x) synchronisé(s).</string>

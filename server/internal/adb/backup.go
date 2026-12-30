@@ -743,6 +743,13 @@ func streamRemoteFileWithRetry(
 
 var wirelessReconnectOpTimeout = 5 * time.Second
 
+// EnsureWirelessTransportReady verifies or repairs a wireless ADB transport serial,
+// force-disconnecting half-open host:port sockets and falling back to mDNS discovery
+// when needed. Callers should probe first if the link may already be healthy.
+func EnsureWirelessTransportReady(ctx context.Context, client *Client, serial, hwSerial string) string {
+	return ensureWirelessTransportReady(ctx, client, serial, hwSerial)
+}
+
 func ensureWirelessTransportReady(ctx context.Context, client *Client, serial, hwSerial string) string {
 	opCtx := func() (context.Context, context.CancelFunc) {
 		if wirelessReconnectOpTimeout <= 0 {

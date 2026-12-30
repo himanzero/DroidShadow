@@ -34,6 +34,7 @@
     <string name="sync_progress_reading">正在讀取裝置 %1$s…</string>
     <string name="sync_progress_uploading">正在上傳 %1$s (%2$d 筆)…</string>
     <string name="sync_progress_committing">正在加密封存快照…</string>
+    <string name="sync_progress_reconnecting">連線中斷，正在重新連線 (%1$d/%2$d)…</string>
     <string name="sync_progress_scanning_files">正在掃描變更檔案…</string>
     <string name="sync_progress_files">正在上傳檔案 (%1$d/%2$d) · 新增 %3$d 個分塊…</string>
     <string name="sync_success">快照 %1$s 封存成功！已同步 %2$d 項資料集。</string>

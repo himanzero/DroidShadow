@@ -112,6 +112,7 @@ class MainActivity : ComponentActivity() {
         val port: Int,
         val token: String?,
         val structuredOnly: Boolean = false,
+        val preferLan: Boolean = false,
     )
     data class DeepLinkPairRequest(val seq: Int, val uri: String)
     data class RemoteRestoreRequest(
@@ -122,6 +123,7 @@ class MainActivity : ComponentActivity() {
         val kindsCsv: String?,
         val filterId: String?,
         val selectedCount: Int,
+        val preferLan: Boolean = false,
     )
     data class HardwareIdentityRequest(
         val seq: Int,
@@ -188,6 +190,7 @@ class MainActivity : ComponentActivity() {
             val kindsCsv = intent.getStringExtra("kinds")
             val filterId = intent.getStringExtra("filter_id")
             val selectedCount = intent.getIntExtra("selected_count", 0)
+            val preferLan = intent.getBooleanExtra("prefer_lan", false)
             restoreSeq += 1
             remoteRestoreReq.value = RemoteRestoreRequest(
                 seq = restoreSeq,
@@ -197,6 +200,7 @@ class MainActivity : ComponentActivity() {
                 kindsCsv = kindsCsv,
                 filterId = filterId,
                 selectedCount = selectedCount,
+                preferLan = preferLan,
             )
             return
         }
@@ -208,12 +212,14 @@ class MainActivity : ComponentActivity() {
         val port = intent.getIntExtra("server_port", 0)
         val token = intent.getStringExtra("token")
         val structuredOnly = intent.getBooleanExtra("structured_only", false)
+        val preferLan = intent.getBooleanExtra("prefer_lan", false)
         syncSeq += 1
         remoteSyncReq.value = RemoteSyncRequest(
             seq = syncSeq,
             port = port,
             token = token,
             structuredOnly = structuredOnly,
+            preferLan = preferLan,
         )
     }
 
@@ -303,7 +309,7 @@ fun DroidShadowCompanionScreen(
         if (req.seq > lastHandledSeq.intValue) {
             lastHandledSeq.intValue = req.seq
             coroutineScope.launch { switchToTab(0) }
-            vm.handleRemoteSyncIntent(req.port, req.token, req.structuredOnly)
+            vm.handleRemoteSyncIntent(req.port, req.token, req.structuredOnly, req.preferLan)
         }
     }
 
@@ -330,6 +336,7 @@ fun DroidShadowCompanionScreen(
                 kindsCsv = req.kindsCsv,
                 filterId = req.filterId,
                 selectedCount = req.selectedCount,
+                preferLan = req.preferLan,
             )
         }
     }
@@ -1731,7 +1738,7 @@ private fun HeroCard() {
                 val versionLabel = remember(context) {
                     val vName = runCatching {
                         context.packageManager.getPackageInfo(context.packageName, 0).versionName
-                    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.3.1"
+                    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.3.2"
                     "v$vName"
                 }
                 Text(

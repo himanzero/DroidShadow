@@ -566,17 +566,36 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 			},
 		})
 
+		var (
+			launchReverseWatchdog bool
+			watchdogSerial        string
+			watchdogHWSerial      string
+			watchdogReverseFailed bool
+		)
 		if runErr == nil && includeCompanion && res != nil && res.Device.Serial != "" {
 			if installed, instErr := client.IsPackageInstalled(ctx, res.Device.Serial, "com.droidshadow.companion"); instErr == nil && installed {
+				hwID := adb.ResolveHardwareSerial(res.Device.Serial, res.Device)
+				compSerial := prepareWirelessReverseSerial(ctx, client, res.Device.Serial, hwID)
+				effectivePort := 0
 				if reversePort > 0 {
-					_ = client.ReversePort(ctx, res.Device.Serial, reversePort, reversePort)
+					if revErr := client.ReversePort(ctx, compSerial, reversePort, reversePort); revErr == nil {
+						effectivePort = reversePort
+					} else {
+						log.Printf("adb backup: adb reverse tcp:%d failed for %s: %v", reversePort, compSerial, revErr)
+						res.Warnings = append(res.Warnings, fmt.Sprintf("companion adb reverse tcp:%d failed: %v", reversePort, revErr))
+						watchdogReverseFailed = true
+					}
 				}
 				identity := adb.DeviceIdentity{
-					HardwareDeviceID: adb.ResolveHardwareSerial(res.Device.Serial, res.Device),
+					HardwareDeviceID: hwID,
 					DeviceModel:      adb.ResolveDisplayModel(res.Device, res.Device.Model),
 				}
-				if trigErr := client.TriggerCompanionSync(ctx, res.Device.Serial, reversePort, s.authToken, identity); trigErr != nil {
+				if trigErr := client.TriggerCompanionSync(ctx, compSerial, effectivePort, s.authToken, identity); trigErr != nil {
 					res.Warnings = append(res.Warnings, "companion sync trigger: "+trigErr.Error())
+				} else if adb.IsWirelessSerial(compSerial) && reversePort > 0 {
+					launchReverseWatchdog = true
+					watchdogSerial = compSerial
+					watchdogHWSerial = hwID
 				}
 			}
 		}
@@ -615,6 +634,10 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 		finalCopy := copyADBState(s.adbState)
 		s.adbCancel = nil
 		s.adbMu.Unlock()
+
+		if launchReverseWatchdog {
+			s.startReverseTunnelWatchdog(client, watchdogSerial, watchdogHWSerial, reversePort, true, watchdogReverseFailed)
+		}
 
 		s.publishEvent("adb_backup", finalCopy)
 		if res != nil && res.Snapshot != nil {
@@ -1081,6 +1104,8 @@ func (s *Server) handleADBRestartServer(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	s.stopReverseTunnelWatchdog()
+
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 
@@ -1266,23 +1291,30 @@ func (s *Server) handleADBSyncCompanion(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	identity := client.ResolveDeviceIdentity(ctx, dev.Serial, dev.Model)
+	activeSerial := prepareWirelessReverseSerial(ctx, client, dev.Serial, identity.HardwareDeviceID)
+
 	reversePort := resolveListenPortFromRequest(r, req.ReversePort)
 	reverseOK := false
+	effectivePort := 0
 	if reversePort > 0 {
-		if revErr := client.ReversePort(ctx, dev.Serial, reversePort, reversePort); revErr == nil {
+		if revErr := client.ReversePort(ctx, activeSerial, reversePort, reversePort); revErr == nil {
 			reverseOK = true
+			effectivePort = reversePort
 		}
 	}
 
-	identity := client.ResolveDeviceIdentity(ctx, dev.Serial, dev.Model)
-	if err := client.TriggerCompanionSync(ctx, dev.Serial, reversePort, s.authToken, identity); err != nil {
+	if err := client.TriggerCompanionSync(ctx, activeSerial, effectivePort, s.authToken, identity); err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
+	}
+	if adb.IsWirelessSerial(activeSerial) && reversePort > 0 {
+		s.startReverseTunnelWatchdog(client, activeSerial, identity.HardwareDeviceID, reversePort, true, !reverseOK)
 	}
 
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"ok":            true,
-		"serial":        dev.Serial,
+		"serial":        activeSerial,
 		"reversed_port": reversePort,
 		"reverse_ok":    reverseOK,
 	})
@@ -1380,11 +1412,16 @@ func (s *Server) handleADBRestoreCompanion(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	identity := client.ResolveDeviceIdentity(ctx, dev.Serial, dev.Model)
+	activeSerial := prepareWirelessReverseSerial(ctx, client, dev.Serial, identity.HardwareDeviceID)
+
 	reversePort := resolveListenPortFromRequest(r, req.ReversePort)
 	reverseOK := false
+	effectivePort := 0
 	if reversePort > 0 {
-		if revErr := client.ReversePort(ctx, dev.Serial, reversePort, reversePort); revErr == nil {
+		if revErr := client.ReversePort(ctx, activeSerial, reversePort, reversePort); revErr == nil {
 			reverseOK = true
+			effectivePort = reversePort
 		}
 	}
 
@@ -1414,15 +1451,17 @@ func (s *Server) handleADBRestoreCompanion(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	identity := client.ResolveDeviceIdentity(ctx, dev.Serial, dev.Model)
-	if err := client.TriggerCompanionRestore(ctx, dev.Serial, reversePort, s.authToken, snap.ID, targetKinds, filterID, selectedCount, identity); err != nil {
+	if err := client.TriggerCompanionRestore(ctx, activeSerial, effectivePort, s.authToken, snap.ID, targetKinds, filterID, selectedCount, identity); err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
+	}
+	if adb.IsWirelessSerial(activeSerial) && reversePort > 0 {
+		s.startReverseTunnelWatchdog(client, activeSerial, identity.HardwareDeviceID, reversePort, false, !reverseOK)
 	}
 
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"ok":             true,
-		"serial":         dev.Serial,
+		"serial":         activeSerial,
 		"snapshot_id":    snap.ID,
 		"kinds":          targetKinds,
 		"filter_id":      filterID,
@@ -1917,4 +1956,152 @@ func (s *Server) handleADBPrefsPut(w http.ResponseWriter, r *http.Request) {
 		"capture_homescreen": cfg.CaptureHomescreen,
 		"updated_at":         cfg.UpdatedAt,
 	})
+}
+
+var (
+	reverseWatchdogTickInterval  = 5 * time.Second
+	reverseWatchdogIdleThreshold = 10 * time.Second
+	reverseWatchdogMaxDuration   = 3 * time.Minute
+	reverseWatchdogProbeTimeout  = 2500 * time.Millisecond
+)
+
+// prepareWirelessReverseSerial probes a wireless ADB transport first to avoid
+// unnecessary disconnect churn on healthy links, repairing it only if the probe fails.
+func prepareWirelessReverseSerial(ctx context.Context, client *adb.Client, serial, hwSerial string) string {
+	if client == nil || !adb.IsWirelessSerial(serial) {
+		return serial
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, reverseWatchdogProbeTimeout)
+	probeErr := client.ProbeDevice(probeCtx, serial)
+	cancel()
+	if probeErr == nil {
+		return serial
+	}
+	return adb.EnsureWirelessTransportReady(ctx, client, serial, hwSerial)
+}
+
+func (s *Server) cancelReverseTunnelWatchdog() {
+	s.reverseWatchdogMu.Lock()
+	cancel := s.reverseWatchdogCancel
+	s.reverseWatchdogCancel = nil
+	s.reverseWatchdogMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (s *Server) stopReverseTunnelWatchdog() {
+	s.cancelReverseTunnelWatchdog()
+	s.reverseWatchdogWG.Wait()
+}
+
+// startReverseTunnelWatchdog keeps a wireless `adb reverse` tunnel alive during an
+// active Companion sync or restore (especially when mTLS is unpaired). It probes only
+// when progress stalls, heals dropped wireless transports, re-applies `adb reverse`,
+// and exits cleanly on new session commit, competing ADB/restore/drill jobs, timeout,
+// vault lock, ADB restart, or Server.Close.
+func (s *Server) startReverseTunnelWatchdog(
+	client *adb.Client,
+	serial string,
+	hwSerial string,
+	reversePort int,
+	watchSync bool,
+	initialReverseFailed bool,
+) {
+	if client == nil || !adb.IsWirelessSerial(serial) || reversePort <= 0 || reversePort > 65535 {
+		return
+	}
+
+	s.wirelessMu.Lock()
+	initialSessionID := s.wirelessState.SessionID
+	s.wirelessMu.Unlock()
+	startedAt := time.Now().UTC()
+
+	ctx, cancel := context.WithTimeout(context.Background(), reverseWatchdogMaxDuration)
+	s.reverseWatchdogMu.Lock()
+	if prev := s.reverseWatchdogCancel; prev != nil {
+		prev()
+	}
+	s.reverseWatchdogCancel = cancel
+	s.reverseWatchdogWG.Add(1)
+	s.reverseWatchdogMu.Unlock()
+
+	go func() {
+		defer s.reverseWatchdogWG.Done()
+		defer cancel()
+
+		tickInterval := reverseWatchdogTickInterval
+		if tickInterval <= 0 {
+			tickInterval = 5 * time.Second
+		}
+		ticker := time.NewTicker(tickInterval)
+		defer ticker.Stop()
+
+		activeSerial := serial
+		needReverse := initialReverseFailed
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+
+			if s.isADBBackupRunning() || s.isRestoreRunning() || s.isDrillRunning() {
+				return
+			}
+
+			if watchSync {
+				s.wirelessMu.Lock()
+				st := s.wirelessState
+				s.wirelessMu.Unlock()
+				isNewer := st.SessionID != initialSessionID || st.UpdatedAt.After(startedAt)
+				if isNewer && st.State == "committed" {
+					return
+				}
+				if !needReverse && isNewer && st.State == "syncing" && time.Since(st.UpdatedAt) < reverseWatchdogIdleThreshold {
+					continue
+				}
+			}
+
+			if ctx.Err() != nil || s.isADBBackupRunning() || s.isRestoreRunning() || s.isDrillRunning() {
+				return
+			}
+
+			probeCtx, probeCancel := context.WithTimeout(ctx, reverseWatchdogProbeTimeout)
+			probeErr := client.ProbeDevice(probeCtx, activeSerial)
+			probeCancel()
+
+			if probeErr != nil {
+				if ctx.Err() != nil || s.isADBBackupRunning() || s.isRestoreRunning() || s.isDrillRunning() {
+					return
+				}
+				log.Printf("adb reverse watchdog: wireless transport %s unresponsive (%v), attempting reconnect", activeSerial, probeErr)
+				activeSerial = adb.EnsureWirelessTransportReady(ctx, client, activeSerial, hwSerial)
+				if ctx.Err() != nil || s.isADBBackupRunning() || s.isRestoreRunning() || s.isDrillRunning() {
+					return
+				}
+				revCtx, revCancel := context.WithTimeout(ctx, 5*time.Second)
+				revErr := client.ReversePort(revCtx, activeSerial, reversePort, reversePort)
+				revCancel()
+				if revErr == nil {
+					needReverse = false
+					log.Printf("adb reverse watchdog: restored tcp:%d on %s", reversePort, activeSerial)
+				} else {
+					needReverse = true
+				}
+				continue
+			}
+
+			if needReverse {
+				revCtx, revCancel := context.WithTimeout(ctx, 5*time.Second)
+				revErr := client.ReversePort(revCtx, activeSerial, reversePort, reversePort)
+				revCancel()
+				if revErr == nil {
+					needReverse = false
+					log.Printf("adb reverse watchdog: established tcp:%d on %s", reversePort, activeSerial)
+				}
+			}
+		}
+	}()
 }

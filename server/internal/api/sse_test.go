@@ -481,7 +481,8 @@ func (e *excludesBackupRunner) Run(_ context.Context, args ...string) ([]byte, [
 			return []byte(strings.Join([]string{
 				"4 1700000100 660 /sdcard/Download/skip_me/a.bin",
 				"4 1700000100 660 /sdcard/DCIM/keep.jpg",
-			}, "\n")), nil, nil
+				"__DS_SCAN_EOF__:0",
+			}, "\n") + "\n"), nil, nil
 		}
 		if strings.Contains(cmd, "getprop") {
 			return []byte("[ro.serialno]: [USB1]\n[ro.product.model]: [M]\n"), nil, nil
@@ -611,7 +612,7 @@ func (m *multiWifiSamePhoneRunner) Run(_ context.Context, args ...string) ([]byt
 			}, sep)), nil, nil
 		}
 		if strings.Contains(cmd, "find ") {
-			return []byte("4 1700000100 660 /sdcard/DCIM/keep.jpg\n"), nil, nil
+			return []byte("4 1700000100 660 /sdcard/DCIM/keep.jpg\n__DS_SCAN_EOF__:0\n"), nil, nil
 		}
 		return []byte(""), nil, nil
 	}
@@ -773,7 +774,8 @@ func (d *deviceExcludesFailRunner) Run(_ context.Context, args ...string) ([]byt
 			return []byte(strings.Join([]string{
 				"4 1700000100 660 /sdcard/Download/custom_skip/a.bin",
 				"4 1700000100 660 /sdcard/DCIM/keep.jpg",
-			}, "\n")), nil, nil
+				"__DS_SCAN_EOF__:0",
+			}, "\n") + "\n"), nil, nil
 		}
 		if strings.Contains(cmd, "getprop") {
 			return []byte("[ro.serialno]: [USB1]\n[ro.product.model]: [M]\n"), nil, nil

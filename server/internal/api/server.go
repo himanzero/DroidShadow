@@ -121,6 +121,10 @@ type Server struct {
 	wirelessState    WirelessSyncState
 	wirelessLastEmit time.Time
 
+	reverseWatchdogMu     sync.Mutex
+	reverseWatchdogCancel context.CancelFunc
+	reverseWatchdogWG     sync.WaitGroup
+
 	staleWifiMu    sync.Mutex
 	staleWifiFails map[string]int
 	wifiVerified   map[string]bool
@@ -328,6 +332,8 @@ func (s *Server) Close() {
 	}
 	s.drillWG.Wait()
 
+	s.stopReverseTunnelWatchdog()
+
 	if adbClient := s.currentADBClient(); adbClient != nil {
 		killCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_, _ = adbClient.KillOwnedServer(killCtx)
@@ -408,7 +414,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if active == nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":         "ok",
-			"version":        "0.3.1",
+			"version":        "0.3.2",
 			"vault_state":    st.State,
 			"can_shutdown":   canShutdown,
 			"snapshots":      0,
@@ -427,7 +433,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":         "ok",
-		"version":        "0.3.1",
+		"version":        "0.3.2",
 		"vault_state":    st.State,
 		"can_shutdown":   canShutdown,
 		"repo_id":        active.RepoID(),

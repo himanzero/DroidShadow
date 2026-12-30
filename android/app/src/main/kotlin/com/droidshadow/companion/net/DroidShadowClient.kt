@@ -41,6 +41,12 @@ sealed interface AdbDeviceIdentityResult {
     data class Error(val statusCode: Int, val message: String) : AdbDeviceIdentityResult
 }
 
+class HttpStatusException(
+    val statusCode: Int,
+    val responseBody: String,
+    message: String,
+) : IOException(message)
+
 /**
  * Lightweight HTTP/mTLS v1 client talking to the DroidShadow Go server.
  */
@@ -468,6 +474,11 @@ object DroidShadowClient {
         return mtlsStore?.buildMTLSConfig()
     }
 
+    internal fun isLoopbackUrl(rawUrl: String): Boolean {
+        val host = runCatching { URL(rawUrl).host.lowercase() }.getOrElse { "" }
+        return host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
+    }
+
     private fun normalizeBase(raw: String): String =
         raw.trim().trimEnd('/')
 
@@ -500,7 +511,12 @@ object DroidShadowClient {
             bodyLength = bodyLength,
         )
         if (resp.statusCode !in 200..299) {
-            throw IOException("HTTP ${resp.statusCode}: ${resp.body.ifBlank { resp.responseMessage }}")
+            val detail = resp.body.ifBlank { resp.responseMessage }
+            throw HttpStatusException(
+                statusCode = resp.statusCode,
+                responseBody = resp.body,
+                message = "HTTP ${resp.statusCode}: $detail",
+            )
         }
         return resp.body
     }
@@ -528,7 +544,11 @@ object DroidShadowClient {
             requestMethod = method
             connectTimeout = 8000
             readTimeout = 60000
-            if (token.isNotBlank()) {
+            if (isLoopbackUrl(url)) {
+                // Avoid reusing stale Keep-Alive sockets across adb reverse tunnels.
+                setRequestProperty("Connection", "close")
+            }
+            if (token.isNotBlank() && sslSocketFactory == null) {
                 setRequestProperty("Authorization", "Bearer ${token.trim()}")
             }
             if (contentType != null) {

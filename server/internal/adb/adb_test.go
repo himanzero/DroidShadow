@@ -46,6 +46,8 @@ type mockRunner struct {
 	pmSystemOut   string
 	scanWarnings  string
 	scanErr       error
+	scanTruncate  bool
+	scanExitCode  int
 	lastScanCmd   string
 	files         map[string]*virtualFile
 	streamCount   int
@@ -235,6 +237,13 @@ func (m *mockRunner) Run(ctx context.Context, args ...string) ([]byte, []byte, e
 					size = vf.reportedSize
 				}
 				fmt.Fprintf(&out, "%d %d %s %s\n", size, vf.mtimeSec, mode, statPath)
+			}
+			if !m.scanTruncate {
+				rc := m.scanExitCode
+				if rc == 0 && m.scanErr != nil {
+					rc = 1
+				}
+				fmt.Fprintf(&out, "__DS_SCAN_EOF__:%d\n", rc)
 			}
 			return []byte(out.String()), []byte(m.scanWarnings), m.scanErr
 		}
@@ -976,6 +985,34 @@ func TestTriggerCompanionSyncIntentExtras(t *testing.T) {
 	if len(capRunner.cmds) != 1 || strings.Contains(capRunner.cmds[0], "hardware_device_id") || strings.Contains(capRunner.cmds[0], "hardware_device_model") {
 		t.Fatalf("expected hardware extras omitted when empty, got: %v", capRunner.cmds)
 	}
+	if !strings.Contains(capRunner.cmds[0], "--ei server_port 8765") || strings.Contains(capRunner.cmds[0], "prefer_lan") {
+		t.Fatalf("expected USB sync to include server_port and omit prefer_lan, got: %s", capRunner.cmds[0])
+	}
+
+	// Wireless serial sets --ez prefer_lan true, and port <= 0 omits --ei server_port.
+	capRunner.cmds = nil
+	if err := client.TriggerCompanionSync(ctx, "192.168.5.205:41789", 8765, "tok", DeviceIdentity{}); err != nil {
+		t.Fatalf("TriggerCompanionSync wireless failed: %v", err)
+	}
+	if len(capRunner.cmds) != 1 || !strings.Contains(capRunner.cmds[0], "--ez prefer_lan true") || !strings.Contains(capRunner.cmds[0], "--ei server_port 8765") {
+		t.Fatalf("expected wireless sync with valid port to include both prefer_lan and server_port, got: %v", capRunner.cmds)
+	}
+	capRunner.cmds = nil
+	if err := client.TriggerCompanionSync(ctx, "adb-c8dd2c1c-xyz._adb-tls-connect._tcp", 0, "tok", DeviceIdentity{}); err != nil {
+		t.Fatalf("TriggerCompanionSync wireless no-port failed: %v", err)
+	}
+	if len(capRunner.cmds) != 1 || !strings.Contains(capRunner.cmds[0], "--ez prefer_lan true") || strings.Contains(capRunner.cmds[0], "--ei server_port") {
+		t.Fatalf("expected port=0 wireless sync to omit server_port and include prefer_lan, got: %v", capRunner.cmds)
+	}
+
+	// Wireless restore also sets --ez prefer_lan true and omits server_port when port <= 0.
+	capRunner.cmds = nil
+	if err := client.TriggerCompanionRestore(ctx, "192.168.5.205:41789", 0, "tok", "snap-001", []string{"contacts"}, "", 0, DeviceIdentity{}); err != nil {
+		t.Fatalf("TriggerCompanionRestore wireless no-port failed: %v", err)
+	}
+	if len(capRunner.cmds) != 1 || !strings.Contains(capRunner.cmds[0], "--ez prefer_lan true") || strings.Contains(capRunner.cmds[0], "--ei server_port") {
+		t.Fatalf("expected port=0 wireless restore to omit server_port and include prefer_lan, got: %v", capRunner.cmds)
+	}
 
 	// Injection attempts must be rejected before invoking adb.
 	capRunner.cmds = nil
@@ -1115,7 +1152,7 @@ func TestScanRemoteFilesUsesXargsBatchedStat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScanRemoteFiles failed: %v", err)
 	}
-	wantCmd := "find '/sdcard/.' -type f -print0 | xargs -0 -n 100 stat -c '%s %Y %a %n'"
+	wantCmd := `find '/sdcard/.' -type f -print0 | xargs -0 -n 100 stat -c '%s %Y %a %n'; rc=$?; printf '__DS_SCAN_EOF__:%d\n' "$rc"; exit "$rc"`
 	if m.lastScanCmd != wantCmd {
 		t.Fatalf("unexpected scan command:\n got: %s\nwant: %s", m.lastScanCmd, wantCmd)
 	}
@@ -1699,7 +1736,7 @@ func TestScanRemoteFilesPruneCommand(t *testing.T) {
 	if _, _, err := client.ScanRemoteFiles(context.Background(), "SER1", "/sdcard", DefaultExcludes()); err != nil {
 		t.Fatalf("ScanRemoteFiles failed: %v", err)
 	}
-	want := `find '/sdcard/.' \( -name '.thumbnails' -o -path '/sdcard/./DCIM/.thumbnails' -o -name '*.tmp' -o -name '.[Cc]ache' -o -name '[Cc]ache' \) -prune -o -type f -print0 | xargs -0 -n 100 stat -c '%s %Y %a %n'`
+	want := `find '/sdcard/.' \( -name '.thumbnails' -o -path '/sdcard/./DCIM/.thumbnails' -o -name '*.tmp' -o -name '.[Cc]ache' -o -name '[Cc]ache' \) -prune -o -type f -print0 | xargs -0 -n 100 stat -c '%s %Y %a %n'; rc=$?; printf '__DS_SCAN_EOF__:%d\n' "$rc"; exit "$rc"`
 	if m.lastScanCmd != want {
 		t.Fatalf("unexpected prune command:\n got: %s\nwant: %s", m.lastScanCmd, want)
 	}
@@ -1708,7 +1745,7 @@ func TestScanRemoteFilesPruneCommand(t *testing.T) {
 	if _, _, err := client.ScanRemoteFiles(context.Background(), "SER1", "/", []string{" /Android/data/ ", "  ", "///"}); err != nil {
 		t.Fatalf("ScanRemoteFiles root failed: %v", err)
 	}
-	wantRoot := `find '/.' \( -path '/./Android/data' \) -prune -o -type f -print0 | xargs -0 -n 100 stat -c '%s %Y %a %n'`
+	wantRoot := `find '/.' \( -path '/./Android/data' \) -prune -o -type f -print0 | xargs -0 -n 100 stat -c '%s %Y %a %n'; rc=$?; printf '__DS_SCAN_EOF__:%d\n' "$rc"; exit "$rc"`
 	if m.lastScanCmd != wantRoot {
 		t.Fatalf("unexpected root prune command:\n got: %s\nwant: %s", m.lastScanCmd, wantRoot)
 	}
@@ -1717,10 +1754,104 @@ func TestScanRemoteFilesPruneCommand(t *testing.T) {
 	if _, _, err := client.ScanRemoteFiles(context.Background(), "SER1", "/sdcard", []string{" ", "///"}); err != nil {
 		t.Fatalf("ScanRemoteFiles empty excludes failed: %v", err)
 	}
-	wantNoExcludes := `find '/sdcard/.' -type f -print0 | xargs -0 -n 100 stat -c '%s %Y %a %n'`
+	wantNoExcludes := `find '/sdcard/.' -type f -print0 | xargs -0 -n 100 stat -c '%s %Y %a %n'; rc=$?; printf '__DS_SCAN_EOF__:%d\n' "$rc"; exit "$rc"`
 	if m.lastScanCmd != wantNoExcludes {
 		t.Fatalf("unexpected no-exclude command:\n got: %s\nwant: %s", m.lastScanCmd, wantNoExcludes)
 	}
+}
+
+func TestScanRemoteFilesRejectsTruncatedAndSignalTerminatedStreams(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Mid-stream truncated stdout (missing __DS_SCAN_EOF__ marker) must fail with io.ErrUnexpectedEOF
+	// even when valid stat lines and Permission denied stderr were emitted before truncation.
+	mTrunc := &mockRunner{
+		files: map[string]*virtualFile{
+			"/sdcard/DCIM/Camera/a.jpg": {data: []byte("jpg"), mtimeSec: 1700000100, mode: "660"},
+		},
+		scanWarnings: "find: /sdcard/./Android/data: Permission denied\n",
+		scanTruncate: true,
+	}
+	if _, _, err := NewClientWithRunner(mTrunc).ScanRemoteFiles(ctx, "SER1", "/sdcard", nil); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("expected truncated scan (err=nil) to fail with io.ErrUnexpectedEOF, got: %v", err)
+	}
+	mTrunc.scanErr = errors.New("exit status 1")
+	if _, _, err := NewClientWithRunner(mTrunc).ScanRemoteFiles(ctx, "SER1", "/sdcard", nil); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("expected truncated scan (err=exit 1) to fail with io.ErrUnexpectedEOF, got: %v", err)
+	}
+
+	// 2. Fatal ADB disconnect error with non-empty stdout must fail immediately even if sentinel present.
+	mDisc := &mockRunner{
+		files: map[string]*virtualFile{
+			"/sdcard/DCIM/Camera/a.jpg": {data: []byte("jpg"), mtimeSec: 1700000100, mode: "660"},
+		},
+		scanErr: errors.New("exit status 255"),
+	}
+	if _, _, err := NewClientWithRunner(mDisc).ScanRemoteFiles(ctx, "SER1", "/sdcard", nil); err == nil {
+		t.Fatal("expected fatal ADB disconnect with non-empty stdout to fail")
+	}
+
+	// 3. Remote signal death (exit >= 128, e.g. SIGKILL=137) must fail with io.ErrUnexpectedEOF.
+	mSig := &mockRunner{
+		files: map[string]*virtualFile{
+			"/sdcard/DCIM/Camera/a.jpg": {data: []byte("jpg"), mtimeSec: 1700000100, mode: "660"},
+		},
+		scanExitCode: 137,
+	}
+	if _, _, err := NewClientWithRunner(mSig).ScanRemoteFiles(ctx, "SER1", "/sdcard", nil); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("expected signal-killed scan (exit 137) to fail with io.ErrUnexpectedEOF, got: %v", err)
+	}
+
+	// 4. scanRemoteFilesWithRetry retries wireless scan automatically when first attempt is truncated.
+	var attempts int
+	retryRunner := &truncatedThenCompleteScanRunner{onAttempt: func(n int) { attempts = n }}
+	serial := "adb-c8dd2c1c-sGLHjH._adb-tls-connect._tcp"
+	files, _, err := scanRemoteFilesWithRetry(
+		ctx,
+		NewClientWithRunner(retryRunner),
+		&serial,
+		"c8dd2c1c",
+		true,
+		"/sdcard",
+		nil,
+		2,
+		time.Millisecond,
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("expected wireless scan retry after truncation to succeed, got: %v", err)
+	}
+	if attempts != 2 || len(files) != 2 {
+		t.Fatalf("expected 2 attempts and 2 complete files, got attempts=%d files=%d", attempts, len(files))
+	}
+}
+
+type truncatedThenCompleteScanRunner struct {
+	scanCalls int
+	onAttempt func(int)
+}
+
+func (r *truncatedThenCompleteScanRunner) Stream(_ context.Context, _ ...string) (io.ReadCloser, func() ([]byte, error), error) {
+	return io.NopCloser(bytes.NewReader(nil)), func() ([]byte, error) { return nil, nil }, nil
+}
+
+func (r *truncatedThenCompleteScanRunner) Run(_ context.Context, args ...string) ([]byte, []byte, error) {
+	if len(args) >= 4 && args[0] == "-s" && args[2] == "shell" {
+		cmd := strings.Join(args[3:], " ")
+		if cmd == "echo ok" {
+			return []byte("ok\n"), nil, nil
+		}
+		r.scanCalls++
+		if r.onAttempt != nil {
+			r.onAttempt(r.scanCalls)
+		}
+		if r.scanCalls == 1 {
+			// Truncated output: 1 file emitted, NO __DS_SCAN_EOF__ sentinel.
+			return []byte("12 1700000000 644 /sdcard/./a.txt\n"), []byte("find: /sdcard/./Android/data: Permission denied\n"), nil
+		}
+		return []byte("12 1700000000 644 /sdcard/./a.txt\n34 1700000001 644 /sdcard/./b.txt\n__DS_SCAN_EOF__:0\n"), nil, nil
+	}
+	return nil, nil, nil
 }
 
 func TestWirelessBackupDefaultConcurrencyAndRetryRecovery(t *testing.T) {

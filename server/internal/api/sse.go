@@ -120,6 +120,7 @@ func (s *Server) publishEvent(name string, payload any) {
 }
 
 func (s *Server) resetWirelessState() {
+	s.cancelReverseTunnelWatchdog()
 	s.wirelessMu.Lock()
 	s.wirelessState = WirelessSyncState{State: "idle"}
 	s.wirelessLastEmit = time.Time{}

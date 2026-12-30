@@ -415,7 +415,7 @@ func (f *flakyScanRunner) Run(_ context.Context, args ...string) ([]byte, []byte
 		if f.scanAttempts == 1 {
 			return nil, []byte("adb: device 'adb-c8dd2c1c-sGLHjH._adb-tls-connect._tcp' not found"), errors.New("exit status 1")
 		}
-		return []byte("12 1700000000 644 /sdcard/./note.txt\n"), nil, nil
+		return []byte("12 1700000000 644 /sdcard/./note.txt\n__DS_SCAN_EOF__:0\n"), nil, nil
 	}
 	return nil, nil, nil
 }

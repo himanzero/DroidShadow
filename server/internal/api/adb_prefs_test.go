@@ -49,7 +49,7 @@ func (m *adbPrefsMockRunner) Run(_ context.Context, args ...string) ([]byte, []b
 		case strings.Contains(cmd, "getprop"):
 			return []byte("ro.product.model=TestPhone\nro.build.version.release=14\n"), nil, nil
 		case strings.Contains(cmd, "find "):
-			return []byte("10\t1700000000\tDCIM/photo.jpg\n"), nil, nil
+			return []byte("10\t1700000000\tDCIM/photo.jpg\n__DS_SCAN_EOF__:0\n"), nil, nil
 		default:
 			return []byte(""), nil, nil
 		}
