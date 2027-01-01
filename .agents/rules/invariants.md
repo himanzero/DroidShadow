@@ -11,13 +11,13 @@ Non-negotiable rules for every session. For build/test commands, locale lists, U
 ## 2. Spec, Plan & History Discipline
 - **Session Orientation**: Read `docs/ROADMAP.md` at the start of a new session to align on active focus, open blockers, and next actions.
 - **Living Truth**: Keep `docs/ARCHITECTURE.md` under 150 lines (map only, no bugfix prose/TODOs) and `docs/ROADMAP.md` under 100 lines (overwrite in place as milestones progress). Update or supersede `key_decisions/` in place and keep `key_decisions/INDEX.md` synced.
-- **Write-Only Logs**: Record completed milestones/fixes in `dev_logs/YYYY-MM-DD_<topic>.md`. Do not bulk-read `dev_logs/` unless investigating a regression.
+- **Structured Commit Bodies**: Record non-trivial rationale directly in the Git Commit Body (`Why:`, optional `Trade-offs:`, `Verified:`). Keep `dev_logs/` strictly optional for historical or non-code investigations.
 
 ## 3. Mandatory Pre-Commit Gate (Never Auto-Commit)
-Never run `git commit` automatically. Before reporting completion or proposing a commit, verify all four gates:
+Never run `git commit` automatically. Before reporting completion or proposing a commit, verify all gates:
 1. Applicable checks in `docs/VERIFICATION.md` pass.
-2. Affected specs (`docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, `docs/SECURITY_BOUNDARIES.md`, `docs/PROTOCOL.md`, `docs/VERIFICATION.md`, `key_decisions/`, `README.md`) are synced.
-3. A `dev_logs/` entry covers the work.
+2. Affected specs (`docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, `docs/SECURITY_BOUNDARIES.md`, `docs/PROTOCOL.md`, `docs/VERIFICATION.md`, `key_decisions/`, `README.md` and localized mirrors at PR/release) are synced.
+3. Non-trivial commits include `Why:` and `Verified:` in the Commit Body (SpecGate `mode=full`: run `spec-security-verifier` on `RiskFlags`, `spec-doc-sync-auditor` on PR/release/API changes).
 4. `git status` shows zero scratch or unintended files.
 
-Ask the user for confirmation, propose an English Conventional Commit message, and commit only after approval.
+Ask the user for confirmation, propose an English structured Conventional Commit message, and commit only after approval.

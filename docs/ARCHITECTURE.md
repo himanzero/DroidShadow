@@ -1,3 +1,4 @@
+<!-- specgate: enabled=true mode=full -->
 # DroidShadow System Architecture
 
 > Living system map (`< 150` lines). Describes **what exists now** and **how modules connect**.
