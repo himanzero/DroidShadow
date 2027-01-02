@@ -1,7 +1,7 @@
 # Key Decisions: Transport Layer and USB ADB Pull Bridge
 
 ## Decision 1: Zero-Temp-Disk Streaming via `adb exec-out cat`
-- **Status**: Accepted
+- **Status**: Superseded in part by Decisions 2, 4 & 6 (zero-temp-disk USB streaming retained; raw `cat` replaced by framed `exec-out` and wireless `adb pull`)
 - **Context**: Pulling tens or hundreds of gigabytes from `/sdcard` via `adb pull` to a staging directory before chunking doubles local disk usage and causes severe I/O amplification on the host SSD.
 - **Decision Outcome**:
   - Enumerate files in a single `adb shell find <root>/. -type f -exec stat -c '%s %Y %a %n' {} +` call.
@@ -31,7 +31,7 @@
 - **Consequences**: Clean, human-readable JSON inventory stored inside the exact same encrypted snapshot timeline as `/sdcard` files.
 
 ## Decision 4: Framed `exec-out` Streaming, Wireless ADB Resilience, Layered Baselines, and Clean SSE Shutdown
-- **Status**: Accepted (supersedes raw `adb exec-out cat` in Decision 1)
+- **Status**: Accepted (supersedes raw `adb exec-out cat` in Decision 1; refined by Decisions 5 & 6)
 - **Context**: Raw `adb exec-out cat` mixes stderr text into stdout on per-file open failures (e.g., `Android/data` WAL/SHM permission denials), risking corrupt chunks or false fatal disconnect aborts. Over Wi-Fi ADB, 4 concurrent streams saturate OEM wireless stacks and cause half-open socket hangs; meanwhile, `protocol-v1` wireless snapshots could shadow earlier `adb` baselines for `Android/data`/`Android/obb`, and open SSE streams stalled `http.Server.Shutdown` for 10 seconds.
 - **Decision Outcome**:
   - Wrap `OpenRemoteFile` in a subshell-guarded `sh -c` header check (`( : <"$1" ) 2>&1`) emitting `__DS_OK__\n` or `__DS_ERR__:<msg>\n` before `cat`, paired with `idleTimeoutReader` (`30s` wireless / `60s` USB) and device-side `find ... -prune` exclude compilation.

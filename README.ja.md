@@ -221,10 +221,9 @@ DroidShadow/
 │   ├── ARCHITECTURE.md         # システム構成マップとモジュール責務
 │   ├── ROADMAP.md              # 現在の焦点・ステージ一覧・次のアクション
 │   ├── SECURITY_BOUNDARIES.md  # 信頼境界・暗号・権限・復旧ドリル規約
-│   ├── PROTOCOL.md             # HTTP/mTLS v1 同期プロトコル仕様
-│   └── VERIFICATION.md         # テスト・多言語整合・復旧ドリル基準
+│   └── PROTOCOL.md             # HTTP/mTLS v1 同期プロトコル仕様
 ├── key_decisions/              # モジュール別 ADR（key_decisions/INDEX.md 参照）
-├── dev_logs/                   # 時系列のマイルストーン開発ログ
+├── dev_logs/                   # 過去のマイルストーン記録・任意の非コードメモ
 ├── macos/                      # ネイティブ macOS メニューバーホスト (Swift / AppKit)
 ├── scripts/                    # パッケージングスクリプト (macOS .app / Android APK)
 ├── server/                     # Go サーバー (FastCDC リポジトリ、ADB 転送、HTTP API、内蔵 Web UI)
@@ -235,7 +234,7 @@ DroidShadow/
 - [アクティブ・ロードマップ (英語)](docs/ROADMAP.md)
 - [セキュリティ・リスク境界 (英語)](docs/SECURITY_BOUNDARIES.md)
 - [HTTP v1 同期プロトコル仕様 (英語)](docs/PROTOCOL.md)
-- [検証・ドリル一覧 (英語)](docs/VERIFICATION.md)
+- [エンジニアリング手順書・検証マトリクス (英語)](.agents/skills/project-playbook/SKILL.md)
 - [アーキテクチャ決定記録一覧 ADR (英語)](key_decisions/INDEX.md)
 
 </details>

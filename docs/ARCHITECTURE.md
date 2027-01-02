@@ -1,8 +1,8 @@
 <!-- specgate: enabled=true mode=full -->
 # DroidShadow System Architecture
 
-> Living system map (`< 150` lines). Describes **what exists now** and **how modules connect**.
-> See [ROADMAP.md](./ROADMAP.md) for active milestones & next actions, [SECURITY_BOUNDARIES.md](./SECURITY_BOUNDARIES.md) for trust/risk invariants, [PROTOCOL.md](./PROTOCOL.md) for wire/API contracts, [VERIFICATION.md](./VERIFICATION.md) for test/drill gates, [key_decisions/INDEX.md](../key_decisions/INDEX.md) for ADRs, and `dev_logs/` for chronological history.
+> Living system map (`< 150` lines). Owns goals, boundary diagram, 1-line module ownership, and on-disk/runtime state.
+> See [ROADMAP.md](./ROADMAP.md) for active milestones & next actions, [SECURITY_BOUNDARIES.md](./SECURITY_BOUNDARIES.md) for trust/risk invariants, [PROTOCOL.md](./PROTOCOL.md) for wire/API contracts, [project-playbook](../.agents/skills/project-playbook/SKILL.md) for build/test/verification gates, and [key_decisions/INDEX.md](../key_decisions/INDEX.md) for ADRs.
 
 ## 1. Non-Negotiable Goals
 

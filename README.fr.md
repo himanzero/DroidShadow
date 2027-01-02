@@ -221,10 +221,9 @@ DroidShadow/
 │   ├── ARCHITECTURE.md         # Carte système et frontières des modules
 │   ├── ROADMAP.md              # Priorités actives, jalons et prochaines actions
 │   ├── SECURITY_BOUNDARIES.md  # Zones de confiance, chiffrement, privilèges et exercices de restauration
-│   ├── PROTOCOL.md             # Spécification du protocole de sync HTTP/mTLS v1
-│   └── VERIFICATION.md         # Matrice de tests, parité i18n et exercices
+│   └── PROTOCOL.md             # Spécification du protocole de sync HTTP/mTLS v1
 ├── key_decisions/              # ADR par module (voir key_decisions/INDEX.md)
-├── dev_logs/                   # Journaux chronologiques de développement
+├── dev_logs/                   # Archives historiques et notes hors code (optionnel)
 ├── macos/                      # Hôte barre de menus macOS natif (Swift / AppKit)
 ├── scripts/                    # Scripts d'empaquetage (macOS .app & Android APK)
 ├── server/                     # Serveur Go (dépôt FastCDC, transport ADB, API HTTP, Web UI intégrée)
@@ -235,7 +234,7 @@ DroidShadow/
 - [Feuille de route active (en anglais)](docs/ROADMAP.md)
 - [Frontières de sécurité et risques (en anglais)](docs/SECURITY_BOUNDARIES.md)
 - [Spécification du protocole HTTP v1 (en anglais)](docs/PROTOCOL.md)
-- [Matrice de vérification (en anglais)](docs/VERIFICATION.md)
+- [Guide d'ingénierie et matrice de vérification (en anglais)](.agents/skills/project-playbook/SKILL.md)
 - [Index des décisions d'architecture ADR (en anglais)](key_decisions/INDEX.md)
 
 </details>

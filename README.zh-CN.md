@@ -221,10 +221,9 @@ DroidShadow/
 │   ├── ARCHITECTURE.md         # 系统架构总览与模块边界
 │   ├── ROADMAP.md              # 当前焦点、阶段清单与下一步行动
 │   ├── SECURITY_BOUNDARIES.md  # 信任边界、加密、权限与恢复演练约束
-│   ├── PROTOCOL.md             # HTTP/mTLS v1 端到电脑同步协议规范
-│   └── VERIFICATION.md         # 测试、多语言校验与恢复演练门禁
+│   └── PROTOCOL.md             # HTTP/mTLS v1 端到电脑同步协议规范
 ├── key_decisions/              # 模块级架构决策记录（见 key_decisions/INDEX.md）
-├── dev_logs/                   # 按日期记录的里程碑开发日志
+├── dev_logs/                   # 历史里程碑记录与可选非代码调研笔记
 ├── macos/                      # 原生 macOS 菜单栏宿主（Swift / AppKit）
 ├── scripts/                    # 打包脚本（macOS .app 与 Android APK）
 ├── server/                     # Go 服务端（FastCDC 仓库、ADB 传输、HTTP API、内嵌 Web UI）
@@ -235,7 +234,7 @@ DroidShadow/
 - [当前路线图 (英文)](docs/ROADMAP.md)
 - [安全与风险边界 (英文)](docs/SECURITY_BOUNDARIES.md)
 - [HTTP v1 同步协议规范 (英文)](docs/PROTOCOL.md)
-- [验证与演练矩阵 (英文)](docs/VERIFICATION.md)
+- [工程手册与验证门禁矩阵 (英文)](.agents/skills/project-playbook/SKILL.md)
 - [架构决策索引 ADR (英文)](key_decisions/INDEX.md)
 
 </details>

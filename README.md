@@ -221,10 +221,9 @@ DroidShadow/
 │   ├── ARCHITECTURE.md         # System map & module responsibilities
 │   ├── ROADMAP.md              # Active focus, stage checklist & next actions
 │   ├── SECURITY_BOUNDARIES.md  # Trust zones, crypto, privilege & recovery invariants
-│   ├── PROTOCOL.md             # HTTP/mTLS v1 synchronization protocol
-│   └── VERIFICATION.md         # Test, i18n parity & restore-drill gates
+│   └── PROTOCOL.md             # HTTP/mTLS v1 synchronization protocol
 ├── key_decisions/              # Module-scoped ADRs (see key_decisions/INDEX.md)
-├── dev_logs/                   # Chronological milestone & verification logs
+├── dev_logs/                   # Historical milestone & optional non-code notes
 ├── macos/                      # Native macOS menu bar host (Swift / AppKit)
 ├── scripts/                    # Packaging scripts (macOS .app & Android APK)
 ├── server/                     # Go server (FastCDC repo, ADB transport, HTTP API, embedded Web UI)
@@ -235,7 +234,7 @@ DroidShadow/
 - [Active Roadmap](docs/ROADMAP.md)
 - [Security & Risk Boundaries](docs/SECURITY_BOUNDARIES.md)
 - [HTTP v1 Sync Protocol Specification](docs/PROTOCOL.md)
-- [Verification Matrix](docs/VERIFICATION.md)
+- [Engineering Playbook & Verification Matrix](.agents/skills/project-playbook/SKILL.md)
 - [Key Decisions Index (ADRs)](key_decisions/INDEX.md)
 
 </details>

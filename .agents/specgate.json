@@ -1,0 +1,39 @@
+{
+  "lineBudgets": {
+    ".agents/rules/invariants.md": 40,
+    "docs/ARCHITECTURE.md": 150,
+    "docs/ROADMAP.md": 100
+  },
+  "versionFiles": {
+    "source": {
+      "path": "web/package.json",
+      "jsonKey": "version"
+    },
+    "targets": [
+      {
+        "path": "server/internal/api/server.go",
+        "pattern": "\"version\":        \"{version}\""
+      },
+      {
+        "path": "server/internal/mcp/server.go",
+        "pattern": "serverVersion          = \"{version}\""
+      },
+      {
+        "path": "web/src/App.tsx",
+        "pattern": "health?.version ?? '{version}'"
+      },
+      {
+        "path": "android/app/build.gradle.kts",
+        "pattern": "versionName = \"{version}\""
+      },
+      {
+        "path": "android/app/src/main/kotlin/com/droidshadow/companion/MainActivity.kt",
+        "pattern": "?: \"{version}\""
+      },
+      {
+        "path": "scripts/build_macos_app.sh",
+        "pattern": "APP_VERSION=\"{version}\""
+      }
+    ]
+  }
+}

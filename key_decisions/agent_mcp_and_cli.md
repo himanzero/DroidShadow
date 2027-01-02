@@ -12,7 +12,7 @@
      - **L1 (Safe Operations)**: ADB backup, Companion sync, Wi-Fi ADB connect/restart, excludes, local (`skip` + protected system/credential path blocklist) or sanitized Safe Sandbox export.
      - **L2 (Opt-In Sensitive Personal Data)**: default OFF; per-category opt-in (`contacts`, `sms`, `call_logs`, `calendar`), capped at 50 records per call, with unconditional SMS OTP regex masking (not overridable by LLM arguments).
      - **L3 (Human-Only)**: Vault unlock/passphrase, snapshot deletion, destructive GC compaction, live `/sdcard` overwrite, and mTLS device revocation are never exposed as MCP tools.
-  4. Enhance CLI (`status`, `devices`, `snapshots`) with `--json` and daemon auto-attach, and ship a portable end-user skill at `integrations/agent-skill/SKILL.md`.
+  5. Enhance CLI (`status`, `devices`, `snapshots`) with `--json` and daemon auto-attach, and ship a portable end-user skill at `integrations/agent-skill/SKILL.md`.
 - **Rejected Alternatives**:
   - *Auto-generating 1:1 OpenAPI-to-MCP wrappers*: Bloats LLM tool context, breaks on async SSE jobs and binary streams, and cannot express L0–L3 privacy boundaries.
   - *External Node.js/Python MCP sidecar*: Violates DroidShadow's zero-dependency single-binary goal.
