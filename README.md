@@ -75,7 +75,7 @@ Once you install the **DroidShadow** app on your phone (via **Install Phone App*
 
 | Feature / Difference | PC-Initiated Backup<br>*(Click Backup on PC)* | Phone-Initiated **Wireless Backup (`mTLS`)**<br>*(Tap Backup on Phone)* | Phone-Initiated **Trigger PC ADB Backup**<br>*(Tap Remote Trigger on Phone)* |
 | :--- | :--- | :--- | :--- |
-| **How it works** | Your PC pulls data from the phone over USB or Wi-Fi ADB. | Your phone scans files and uploads encrypted chunks directly to your PC over Wi-Fi. | Your phone acts as a remote control, telling your PC to run a full ADB backup. |
+| **How it works** | Your PC pulls data over USB ADB (100% wired) or Wi-Fi ADB—and when LAN `mTLS` is paired, **Smart Hybrid Wireless Sync** automatically streams `/sdcard` & personal data over fast LAN `mTLS` first, then uses scoped Wi-Fi ADB only for `Android/data`, `obb`, apps & homescreen in one atomic snapshot. | Your phone scans files and uploads encrypted chunks directly to your PC over Wi-Fi. | Your phone acts as a remote control, telling your PC to run a full (or Smart Hybrid) ADB backup. |
 | **Needs USB or Developer Options?** | Yes (USB Debugging or Wi-Fi ADB). | **No** (just scan **mTLS QR** once to pair). | Yes (PC and phone must already be connected via USB or Wi-Fi ADB). |
 | **Shared Storage (`/sdcard`)** | ✅ Yes | ✅ Yes (synced exclude rules) | ✅ Yes |
 | **Contacts, SMS, Call Logs, Calendar** | ⚠️ Sync from Phone App or Web UI **Personal Data** tab | ✅ **Yes (included automatically)** | ⚠️ Sync from Phone App or Web UI **Personal Data** tab |

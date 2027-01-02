@@ -191,7 +191,12 @@ func toolDefinitions() []ToolDefinition {
 					},
 					"include_companion": map[string]any{
 						"type":        "boolean",
-						"description": "Also trigger Android Companion personal data sync after ADB pull.",
+						"description": "Also trigger Android Companion personal data sync after ADB pull (or enable Smart Hybrid Wireless Sync over LAN mTLS on paired Wi-Fi ADB devices).",
+					},
+					"hybrid_mode": map[string]any{
+						"type":        "string",
+						"enum":        []string{"auto", "adb_only"},
+						"description": "Wireless transport mode: 'auto' (default, uses LAN mTLS + scoped Wi-Fi ADB when paired) or 'adb_only' (forces pure Wi-Fi ADB for diagnostics). Physical USB backups always stay wired.",
 					},
 					"wait": map[string]any{
 						"type":        "boolean",
@@ -793,6 +798,7 @@ func (s *Server) toolBackup(ctx context.Context, rawArgs json.RawMessage) ToolCa
 	var args struct {
 		Action            string `json:"action"`
 		Serial            string `json:"serial"`
+		HybridMode        string `json:"hybrid_mode"`
 		CaptureHomescreen *bool  `json:"capture_homescreen"`
 		IncludeCompanion  *bool  `json:"include_companion"`
 		Wait              bool   `json:"wait"`
@@ -837,6 +843,9 @@ func (s *Server) toolBackup(ctx context.Context, rawArgs json.RawMessage) ToolCa
 		}
 		if args.IncludeCompanion != nil {
 			req["include_companion"] = *args.IncludeCompanion
+		}
+		if hm := strings.ToLower(strings.TrimSpace(args.HybridMode)); hm != "" {
+			req["hybrid_mode"] = hm
 		}
 		var resp map[string]any
 		if err := s.client.DoJSON(ctx, http.MethodPost, "/api/v1/adb/backup", req, &resp); err != nil {

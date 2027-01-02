@@ -27,6 +27,8 @@ import com.droidshadow.companion.model.DatasetKind
 import com.droidshadow.companion.model.DatasetRestoreStats
 import com.droidshadow.companion.model.DeviceProfile
 import com.droidshadow.companion.model.HealthResp
+import com.droidshadow.companion.model.HybridAckReq
+import com.droidshadow.companion.model.HybridCompleteReq
 import com.droidshadow.companion.model.PairExchangeReq
 import com.droidshadow.companion.model.SmsRecord
 import com.droidshadow.companion.model.SnapshotSummary
@@ -34,12 +36,14 @@ import com.droidshadow.companion.model.StartSessionReq
 import com.droidshadow.companion.net.AdbDeviceIdentityResult
 import com.droidshadow.companion.net.DeviceIdentityStore
 import com.droidshadow.companion.net.DroidShadowClient
+import com.droidshadow.companion.net.HttpStatusException
 import com.droidshadow.companion.net.LanDiscovery
 import com.droidshadow.companion.net.MTLSStore
 import com.droidshadow.companion.net.PendingHardwareIdentityConfirmation
 import com.droidshadow.companion.net.TransportFailover
 import com.droidshadow.companion.net.TransportRouter
 import com.droidshadow.companion.sms.DefaultSmsHelper
+import com.droidshadow.companion.sync.HybridSyncService
 import com.droidshadow.companion.sync.SyncScheduler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -80,7 +84,45 @@ sealed interface SyncResult {
         val filesUnchanged: Int = 0,
         val fileBackupIncluded: Boolean = false,
     ) : SyncResult
+    data class HybridHandedOff(
+        val datasetsCount: Int,
+        val filesUploaded: Int,
+        val filesUnchanged: Int,
+    ) : SyncResult
     data class Failure(val message: String) : SyncResult
+}
+
+sealed interface HybridEligibility {
+    data object Eligible : HybridEligibility
+    data class Decline(val reason: String) : HybridEligibility
+}
+
+internal object HybridEligibilityEvaluator {
+    fun evaluate(
+        busy: Boolean,
+        mtlsPaired: Boolean,
+        mtlsServerUrl: String,
+        hardwareBound: Boolean,
+        boundHardwareId: String,
+        incomingHardwareId: String,
+        storagePermissionGranted: Boolean,
+    ): HybridEligibility {
+        if (busy) return HybridEligibility.Decline("companion_busy")
+        if (!mtlsPaired || !LanDiscovery.isLanHttpsUrl(mtlsServerUrl)) {
+            return HybridEligibility.Decline("not_paired")
+        }
+        if (!hardwareBound || boundHardwareId.isBlank()) {
+            return HybridEligibility.Decline("identity_unbound")
+        }
+        val expected = incomingHardwareId.trim()
+        if (expected.isNotEmpty() && boundHardwareId.trim() != expected) {
+            return HybridEligibility.Decline("identity_mismatch")
+        }
+        if (!storagePermissionGranted) {
+            return HybridEligibility.Decline("missing_storage_permission")
+        }
+        return HybridEligibility.Eligible
+    }
 }
 
 data class MainUiState(
@@ -590,6 +632,260 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 bgIntervalHours = safeHours,
                 bgRequireCharging = requireCharging,
             )
+        }
+    }
+
+    private fun createMtlsOnlyTransportRouter(
+        onRetry: ((attempt: Int, maxAttempts: Int) -> Unit)? = null,
+        backoffDelaysMs: List<Long> = TransportRouter.DEFAULT_BACKOFF_DELAYS_MS,
+    ): TransportRouter? {
+        val mtls = mtlsStore.state()
+        if (!mtls.paired || !LanDiscovery.isLanHttpsUrl(mtls.serverUrl)) {
+            return null
+        }
+        return TransportRouter(
+            initialCandidates = listOf(mtls.serverUrl),
+            backoffDelaysMs = backoffDelaysMs,
+            onRetry = onRetry,
+            rediscoverUrl = { currentUrl ->
+                val curMtls = mtlsStore.state()
+                if (!curMtls.paired || curMtls.caFingerprint.isBlank() || !LanDiscovery.isLanHttpsUrl(currentUrl)) {
+                    null
+                } else {
+                    val discovered = LanDiscovery.discoverBoundServer(getApplication(), curMtls.caFingerprint)
+                    if (discovered != null && discovered != currentUrl) {
+                        applyDiscoveredLanUrl(discovered)
+                    }
+                    discovered
+                }
+            },
+        )
+    }
+
+    fun handleHybridSyncIntent(
+        hybridSessionId: String,
+        incomingHardwareDeviceId: String,
+        onSuccessHaptic: () -> Unit = {},
+    ) {
+        val cleanSessionId = hybridSessionId.trim()
+        if (!DroidShadowClient.isValidHybridSessionId(cleanSessionId)) return
+
+        val ctx = getApplication<Application>()
+        val refreshed = _uiState.value.categories.map { cat ->
+            val granted = ContextCompat.checkSelfPermission(ctx, cat.permission) == PackageManager.PERMISSION_GRANTED
+            cat.copy(granted = granted)
+        }
+        val storageGranted = FileBackupUploader.hasStoragePermission(ctx)
+        _uiState.update {
+            it.copy(
+                categories = refreshed,
+                storagePermissionGranted = storageGranted,
+            )
+        }
+
+        val state = _uiState.value
+        val mtls = mtlsStore.state()
+        val identity = deviceIdentityStore.state()
+        val eligibility = HybridEligibilityEvaluator.evaluate(
+            busy = state.syncing || state.restoring,
+            mtlsPaired = mtls.paired,
+            mtlsServerUrl = mtls.serverUrl,
+            hardwareBound = identity.isHardwareBound,
+            boundHardwareId = identity.hardwareDeviceId,
+            incomingHardwareId = incomingHardwareDeviceId,
+            storagePermissionGranted = storageGranted,
+        )
+
+        if (eligibility is HybridEligibility.Decline) {
+            val declineRouter = createMtlsOnlyTransportRouter(backoffDelaysMs = emptyList())
+            if (declineRouter != null) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    runCatching {
+                        declineRouter.execute { targetUrl ->
+                            DroidShadowClient.hybridDecline(
+                                baseUrl = targetUrl,
+                                sessionId = cleanSessionId,
+                                reason = eligibility.reason,
+                                mtlsStore = mtlsStore,
+                            )
+                        }
+                    }
+                }
+            }
+            return
+        }
+
+        val router = createMtlsOnlyTransportRouter(
+            onRetry = { attempt, maxAttempts ->
+                _uiState.update {
+                    it.copy(
+                        progressText = ctx.getString(
+                            R.string.sync_progress_reconnecting,
+                            attempt,
+                            maxAttempts,
+                        ),
+                    )
+                }
+            },
+        ) ?: return
+
+        val boundHwId = identity.hardwareDeviceId.trim()
+        val selected = refreshed.filter { it.granted && it.enabled }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update {
+                it.copy(
+                    syncing = true,
+                    syncResult = SyncResult.None,
+                    progressText = ctx.getString(R.string.sync_progress_hybrid_mtls),
+                )
+            }
+            HybridSyncService.startGuard(ctx)
+            try {
+                val ack = router.execute { targetUrl ->
+                    DroidShadowClient.hybridAck(
+                        baseUrl = targetUrl,
+                        sessionId = cleanSessionId,
+                        req = HybridAckReq(
+                            deviceId = boundHwId,
+                            capabilities = listOf("files_non_sandbox", "personal_data"),
+                        ),
+                        mtlsStore = mtlsStore,
+                    )
+                }
+
+                val resolver = ctx.contentResolver
+                var uploadedCount = 0
+                for (cat in selected) {
+                    val label = labelFor(ctx, cat.kind)
+                    _uiState.update {
+                        it.copy(progressText = ctx.getString(R.string.sync_progress_reading, label))
+                    }
+                    val (bytes, rowCount) = when (cat.kind) {
+                        DatasetKind.CONTACTS -> {
+                            val list = ContentExtractor.extractContacts(resolver)
+                            json.encodeToString(ListSerializer(ContactRecord.serializer()), list)
+                                .toByteArray(StandardCharsets.UTF_8) to list.size
+                        }
+                        DatasetKind.SMS -> {
+                            val list = ContentExtractor.extractSms(resolver)
+                            json.encodeToString(ListSerializer(SmsRecord.serializer()), list)
+                                .toByteArray(StandardCharsets.UTF_8) to list.size
+                        }
+                        DatasetKind.CALL_LOGS -> {
+                            val list = ContentExtractor.extractCallLogs(resolver)
+                            json.encodeToString(ListSerializer(CallLogRecord.serializer()), list)
+                                .toByteArray(StandardCharsets.UTF_8) to list.size
+                        }
+                        DatasetKind.CALENDAR -> {
+                            val list = ContentExtractor.extractCalendar(resolver)
+                            json.encodeToString(ListSerializer(CalendarEventRecord.serializer()), list)
+                                .toByteArray(StandardCharsets.UTF_8) to list.size
+                        }
+                    }
+
+                    _uiState.update {
+                        it.copy(progressText = ctx.getString(R.string.sync_progress_uploading, label, rowCount))
+                    }
+                    router.execute { targetUrl ->
+                        DroidShadowClient.uploadStructured(
+                            baseUrl = targetUrl,
+                            token = "",
+                            sessionId = ack.sessionId,
+                            kind = cat.kind.apiKind,
+                            jsonPayload = bytes,
+                            mtlsStore = mtlsStore,
+                        )
+                    }
+                    uploadedCount++
+                }
+
+                _uiState.update {
+                    it.copy(progressText = ctx.getString(R.string.sync_progress_scanning_files))
+                }
+                val fileResult = FileBackupUploader.syncFilesWithRouter(
+                    router = router,
+                    token = "",
+                    sessionId = ack.sessionId,
+                    mtlsStore = mtlsStore,
+                    rootDir = Environment.getExternalStorageDirectory(),
+                    selectedDirs = emptyList(),
+                    chunkerConfig = ack.chunker,
+                    excludes = ack.excludes,
+                    skipReadErrors = true,
+                ) { progress ->
+                    if (progress.filesTotal > 0) {
+                        _uiState.update {
+                            it.copy(
+                                progressText = ctx.getString(
+                                    R.string.sync_progress_files,
+                                    progress.filesDone,
+                                    progress.filesTotal,
+                                    progress.chunksUploaded,
+                                ),
+                            )
+                        }
+                    }
+                }
+
+                router.execute { targetUrl ->
+                    DroidShadowClient.hybridComplete(
+                        baseUrl = targetUrl,
+                        sessionId = ack.sessionId,
+                        req = HybridCompleteReq(
+                            warnings = fileResult.warnings,
+                            skippedFiles = fileResult.skippedFiles,
+                        ),
+                        mtlsStore = mtlsStore,
+                    )
+                }
+
+                _uiState.update {
+                    it.copy(
+                        syncing = false,
+                        progressText = "",
+                        syncResult = SyncResult.HybridHandedOff(
+                            datasetsCount = uploadedCount,
+                            filesUploaded = fileResult.uploadedFiles,
+                            filesUnchanged = fileResult.unchangedFiles,
+                        ),
+                    )
+                }
+                refreshPermissionsAndCounts()
+                onSuccessHaptic()
+            } catch (e: HttpStatusException) {
+                if (e.isSessionCanceled()) {
+                    _uiState.update {
+                        it.copy(
+                            syncing = false,
+                            progressText = "",
+                            syncResult = SyncResult.Failure(ctx.getString(R.string.sync_hybrid_canceled)),
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            syncing = false,
+                            progressText = "",
+                            syncResult = SyncResult.Failure(
+                                ctx.getString(R.string.sync_err_failed, e.message ?: e.javaClass.simpleName),
+                            ),
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        syncing = false,
+                        progressText = "",
+                        syncResult = SyncResult.Failure(
+                            ctx.getString(R.string.sync_err_failed, e.message ?: e.javaClass.simpleName),
+                        ),
+                    )
+                }
+            } finally {
+                HybridSyncService.stopGuard(ctx)
+            }
         }
     }
 

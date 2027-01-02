@@ -160,9 +160,9 @@ echo "==> Building Android Companion APK ($MODE)..."
 )
 
 if [[ "$MODE" == "release" ]]; then
-  APK_OUT="$(find "$ANDROID_DIR/app/build/outputs/apk/release" -maxdepth 1 -type f -name 'DroidShadow-*.apk' ! -name '*-unsigned.apk' | head -n 1 || true)"
+  APK_OUT="$(find "$ANDROID_DIR/app/build/outputs/apk/release" -maxdepth 1 -type f -name 'DroidShadow-*.apk' ! -name '*-unsigned.apk' -print0 | xargs -0 ls -t 2>/dev/null | head -n 1 || true)"
 else
-  APK_OUT="$(find "$ANDROID_DIR/app/build/outputs/apk/debug" -maxdepth 1 -type f -name 'DroidShadow-*.apk' | head -n 1 || true)"
+  APK_OUT="$(find "$ANDROID_DIR/app/build/outputs/apk/debug" -maxdepth 1 -type f -name 'DroidShadow-*.apk' -print0 | xargs -0 ls -t 2>/dev/null | head -n 1 || true)"
 fi
 
 if [[ -z "$APK_OUT" || ! -f "$APK_OUT" ]]; then

@@ -36,21 +36,32 @@ type ProgressEvent struct {
 
 // BackupOptions configures an incremental USB or Wi-Fi ADB device backup.
 type BackupOptions struct {
-	Serial            string
-	RemoteRoot        string
-	DeviceID          string
-	AltDeviceIDs      []string
-	ParentID          string
-	Excludes          []string
-	Concurrency       int
-	IdleTimeout       time.Duration
-	MaxRetries        int
-	RetryBaseDelay    time.Duration
-	IncludeApps       bool
-	IncludeSystemApps bool
-	CaptureHomescreen bool
-	SkipErrors        bool
-	Progress          func(ProgressEvent)
+	Serial                string
+	RemoteRoot            string
+	DeviceID              string
+	AltDeviceIDs          []string
+	ParentID              string
+	Excludes              []string
+	ScopedSubtrees        []string
+	PreloadedFiles        []repo.FileEntry
+	PreloadedUnchanged    map[string]bool
+	PreloadedStructured   map[string]repo.BlobRef
+	PreloadedWarnings     []string
+	PreloadedSkippedFiles int
+	BaselineID            string
+	BaselineFiles         map[string]repo.FileEntry
+	BaselineStructured    map[string]repo.BlobRef
+	StartChunkSeq         uint64
+	SnapshotTags          []string
+	Concurrency           int
+	IdleTimeout           time.Duration
+	MaxRetries            int
+	RetryBaseDelay        time.Duration
+	IncludeApps           bool
+	IncludeSystemApps     bool
+	CaptureHomescreen     bool
+	SkipErrors            bool
+	Progress              func(ProgressEvent)
 }
 
 // BackupResult summarizes the created snapshot, device metadata, and any non-fatal warnings.
@@ -117,6 +128,9 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 	}
 
 	var warnings []string
+	if len(opts.PreloadedWarnings) > 0 {
+		warnings = append(warnings, opts.PreloadedWarnings...)
+	}
 	devInfo, infoErr := client.GetDeviceInfo(ctx, dev.Serial)
 	if infoErr != nil && isWireless && extractMDNSSerial(dev.Serial) == "" {
 		infoRetryBase := 250 * time.Millisecond
@@ -161,9 +175,20 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 		displayModel = dev.Model
 	}
 
-	baselineID, baselineFiles, baselineStructured, err := resolveBaseline(r, deviceID, dev.Serial, opts.ParentID, opts.AltDeviceIDs)
-	if err != nil {
-		return nil, err
+	var (
+		baselineID         string
+		baselineFiles      map[string]repo.FileEntry
+		baselineStructured map[string]repo.BlobRef
+	)
+	if opts.BaselineFiles != nil {
+		baselineID = opts.BaselineID
+		baselineFiles = opts.BaselineFiles
+		baselineStructured = opts.BaselineStructured
+	} else {
+		baselineID, baselineFiles, baselineStructured, err = ResolveBaseline(r, deviceID, dev.Serial, opts.ParentID, opts.AltDeviceIDs)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	activeSerial := dev.Serial
@@ -184,6 +209,10 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 		})
 		if hsErr != nil {
 			if ctx.Err() != nil {
+				if len(opts.PreloadedFiles) > 0 || len(opts.PreloadedStructured) > 0 {
+					partialRes := writeHybridInterruptedSnapshot(r, start, baselineID, deviceID, displayModel, devInfo, opts, nil, homescreenPages, homescreenStats, warnings, opts.PreloadedSkippedFiles, ctx.Err().Error())
+					return partialRes, ctx.Err()
+				}
 				return nil, ctx.Err()
 			}
 			if len(captured) > 0 {
@@ -216,34 +245,100 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 		}
 	}
 
-	emit(ProgressEvent{Phase: "scan", Path: opts.RemoteRoot})
-	remoteFiles, scanWarnings, err := scanRemoteFilesWithRetry(
-		ctx,
-		client,
-		&activeSerial,
-		devInfo.HardwareSerial,
-		isWireless,
-		opts.RemoteRoot,
-		opts.Excludes,
-		maxRetries,
-		retryBaseDelay,
-		func(rs RetryState) {
-			rsCopy := rs
-			emit(ProgressEvent{Phase: "scan", Path: opts.RemoteRoot, Retry: &rsCopy})
-		},
+	var (
+		remoteFiles  []RemoteFile
+		scanWarnings []string
 	)
+	if len(opts.ScopedSubtrees) > 0 {
+		scopeLabel := strings.Join(opts.ScopedSubtrees, ", ")
+		emit(ProgressEvent{Phase: "hybrid_adb_scoped", Path: scopeLabel})
+		remoteFiles, scanWarnings, err = scanRemoteSubtreesWithRetry(
+			ctx,
+			client,
+			&activeSerial,
+			devInfo.HardwareSerial,
+			isWireless,
+			opts.RemoteRoot,
+			opts.ScopedSubtrees,
+			opts.Excludes,
+			maxRetries,
+			retryBaseDelay,
+			func(rs RetryState) {
+				rsCopy := rs
+				emit(ProgressEvent{Phase: "hybrid_adb_scoped", Path: scopeLabel, Retry: &rsCopy})
+			},
+		)
+	} else {
+		emit(ProgressEvent{Phase: "scan", Path: opts.RemoteRoot})
+		remoteFiles, scanWarnings, err = scanRemoteFilesWithRetry(
+			ctx,
+			client,
+			&activeSerial,
+			devInfo.HardwareSerial,
+			isWireless,
+			opts.RemoteRoot,
+			opts.Excludes,
+			maxRetries,
+			retryBaseDelay,
+			func(rs RetryState) {
+				rsCopy := rs
+				emit(ProgressEvent{Phase: "scan", Path: opts.RemoteRoot, Retry: &rsCopy})
+			},
+		)
+	}
 	if err != nil {
+		if len(opts.PreloadedFiles) > 0 || len(opts.PreloadedStructured) > 0 {
+			partialRes := writeHybridInterruptedSnapshot(r, start, baselineID, deviceID, displayModel, devInfo, opts, nil, homescreenPages, homescreenStats, warnings, opts.PreloadedSkippedFiles, err.Error())
+			return partialRes, err
+		}
 		return nil, err
 	}
 	warnings = append(warnings, scanWarnings...)
 
 	var (
 		filesMu      sync.Mutex
-		files        = make([]repo.FileEntry, 0, len(remoteFiles))
+		files        = make([]repo.FileEntry, 0, len(remoteFiles)+len(opts.PreloadedFiles))
 		toTransfer   []RemoteFile
 		stats        = homescreenStats
-		skippedFiles int
+		skippedFiles = opts.PreloadedSkippedFiles
 	)
+
+	seenPreloadedNew := make(map[string]struct{})
+	countPreloadedChunk := func(id string) {
+		if _, counted := seenPreloadedNew[id]; counted {
+			stats.ReusedChunks++
+			return
+		}
+		loc, seq, ok := r.ChunkMeta(id)
+		if ok && seq > opts.StartChunkSeq {
+			seenPreloadedNew[id] = struct{}{}
+			stats.NewChunks++
+			stats.UploadedBytes += int64(loc.RawSize)
+			stats.StoredBytes += int64(loc.SealedLen)
+		} else {
+			stats.ReusedChunks++
+		}
+	}
+
+	if len(opts.PreloadedFiles) > 0 {
+		for _, pf := range opts.PreloadedFiles {
+			if len(opts.ScopedSubtrees) > 0 && isSandboxSubtreePath(pf.Path) {
+				continue
+			}
+			files = append(files, pf)
+			stats.TotalFiles++
+			stats.TotalBytes += pf.Size
+			if opts.PreloadedUnchanged[pf.Path] {
+				stats.UnchangedFiles++
+				stats.ReusedChunks += len(pf.Chunks)
+			} else {
+				stats.ChangedFiles++
+				for _, ch := range pf.Chunks {
+					countPreloadedChunk(ch)
+				}
+			}
+		}
+	}
 
 	for _, rf := range remoteFiles {
 		if prev, ok := baselineFiles[rf.RelPath]; ok && prev.Size == rf.Size && sameFileMtime(prev.MtimeNs, rf.MtimeNs) {
@@ -368,14 +463,31 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 
 		if firstErr != nil {
 			var partialRes *BackupResult
-			if len(files) > 0 {
+			if len(files) > 0 || len(opts.PreloadedStructured) > 0 {
 				sort.Slice(files, func(i, j int) bool {
 					return files[i].Path < files[j].Path
 				})
+				var partialStructured map[string]repo.BlobRef
+				if len(baselineStructured) > 0 || len(opts.PreloadedStructured) > 0 {
+					partialStructured = make(map[string]repo.BlobRef, len(baselineStructured)+len(opts.PreloadedStructured))
+					for k, ref := range baselineStructured {
+						partialStructured[k] = ref
+					}
+					for k, ref := range opts.PreloadedStructured {
+						if k == "device_info" || k == "installed_apps" {
+							continue
+						}
+						partialStructured[k] = ref
+					}
+				}
 				if stats.TotalBytes >= stats.UploadedBytes {
 					stats.DedupSavedBytes = stats.TotalBytes - stats.UploadedBytes
 				}
 				stats.DurationMs = time.Since(start).Milliseconds()
+				partialTags := []string{"usb-adb", "interrupted"}
+				if len(opts.SnapshotTags) > 0 {
+					partialTags = append(append([]string(nil), opts.SnapshotTags...), "interrupted")
+				}
 				partialSnap := &repo.Snapshot{
 					ParentID:        baselineID,
 					DeviceID:        deviceID,
@@ -383,9 +495,10 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 					Source:          "adb",
 					CreatedAt:       time.Now().UTC(),
 					Files:           files,
+					Structured:      partialStructured,
 					HomescreenPages: homescreenPages,
 					Stats:           stats,
-					Tags:            []string{"usb-adb", "interrupted"},
+					Tags:            partialTags,
 					Incomplete:      true,
 					SkippedFiles:    skippedFiles,
 					InterruptReason: firstErr.Error(),
@@ -402,6 +515,10 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 			return partialRes, firstErr
 		}
 		if ctx.Err() != nil {
+			if len(files) > 0 || len(opts.PreloadedStructured) > 0 {
+				partialRes := writeHybridInterruptedSnapshot(r, start, baselineID, deviceID, displayModel, devInfo, opts, files, homescreenPages, stats, warnings, skippedFiles, ctx.Err().Error())
+				return partialRes, ctx.Err()
+			}
 			return nil, ctx.Err()
 		}
 	}
@@ -409,8 +526,28 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 	structured := make(map[string]repo.BlobRef)
 	for k, ref := range baselineStructured {
 		structured[k] = ref
+	}
+	for k, ref := range opts.PreloadedStructured {
+		if k == "device_info" || k == "installed_apps" {
+			continue
+		}
+		structured[k] = ref
+	}
+	structuredKeys := make([]string, 0, len(structured))
+	for k := range structured {
+		structuredKeys = append(structuredKeys, k)
+	}
+	sort.Strings(structuredKeys)
+	for _, k := range structuredKeys {
+		ref := structured[k]
 		stats.TotalBytes += ref.Size
-		stats.ReusedChunks += len(ref.Chunks)
+		if _, fromPhaseA := opts.PreloadedStructured[k]; fromPhaseA {
+			for _, ch := range ref.Chunks {
+				countPreloadedChunk(ch)
+			}
+		} else {
+			stats.ReusedChunks += len(ref.Chunks)
+		}
 	}
 	if err := storeStructuredJSON(r, structured, "device_info", devInfo, &stats); err != nil {
 		return nil, fmt.Errorf("store device_info: %w", err)
@@ -441,20 +578,25 @@ func BackupDevice(ctx context.Context, client *Client, r *repo.Repo, opts Backup
 	}
 	stats.DurationMs = time.Since(start).Milliseconds()
 
+	commitTags := []string{"usb-adb"}
+	if len(opts.SnapshotTags) > 0 {
+		commitTags = append([]string(nil), opts.SnapshotTags...)
+	}
+
 	emit(ProgressEvent{Phase: "commit"})
 	snap := &repo.Snapshot{
-		ParentID:     baselineID,
-		DeviceID:     deviceID,
-		DeviceModel:  displayModel,
-		Source:       "adb",
-		CreatedAt:    time.Now().UTC(),
+		ParentID:        baselineID,
+		DeviceID:        deviceID,
+		DeviceModel:     displayModel,
+		Source:          "adb",
+		CreatedAt:       time.Now().UTC(),
 		Files:           files,
 		Structured:      structured,
 		HomescreenPages: homescreenPages,
 		Stats:           stats,
-		Tags:         []string{"usb-adb"},
-		Incomplete:   false,
-		SkippedFiles: skippedFiles,
+		Tags:            commitTags,
+		Incomplete:      false,
+		SkippedFiles:    skippedFiles,
 	}
 	if err := r.WriteSnapshot(snap); err != nil {
 		return nil, err
@@ -504,6 +646,12 @@ func sameFileMtime(prevNs, remoteNs int64) bool {
 }
 
 func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID string, altDeviceIDs []string) (string, map[string]repo.FileEntry, map[string]repo.BlobRef, error) {
+	return ResolveBaseline(r, deviceID, transportSerial, parentID, altDeviceIDs)
+}
+
+// ResolveBaseline resolves the strict hardware-serial layered baseline snapshot
+// (adb base -> newer protocol-v1 -> newer incomplete snapshots oldest-to-newest).
+func ResolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID string, altDeviceIDs []string) (string, map[string]repo.FileEntry, map[string]repo.BlobRef, error) {
 	baseline := make(map[string]repo.FileEntry)
 	inheritedStructured := make(map[string]repo.BlobRef)
 	copyPersonalStructured := func(src map[string]repo.BlobRef) {
@@ -597,6 +745,159 @@ func resolveBaseline(r *repo.Repo, deviceID, transportSerial, parentID string, a
 		}
 	}
 	return parentSnapID, baseline, inheritedStructured, nil
+}
+
+func scanRemoteSubtreesWithRetry(
+	ctx context.Context,
+	client *Client,
+	activeSerial *string,
+	hwSerial string,
+	isWireless bool,
+	remoteRoot string,
+	subtrees []string,
+	excludes []string,
+	maxRetries int,
+	retryBaseDelay time.Duration,
+	onRetry func(RetryState),
+) ([]RemoteFile, []string, error) {
+	attempts := maxRetries
+	if !isWireless || attempts < 1 {
+		attempts = 1
+	}
+	var lastErr error
+	for attempt := 0; attempt < attempts; attempt++ {
+		if attempt > 0 {
+			delay := retryBaseDelay * time.Duration(1<<uint(attempt-1))
+			if delay > 10*time.Second {
+				delay = 10 * time.Second
+			}
+			nextAt := time.Now().UTC().Add(delay)
+			if onRetry != nil {
+				onRetry(RetryState{
+					Attempt:     attempt,
+					MaxAttempts: attempts,
+					NextRetryAt: &nextAt,
+					Stage:       "scan",
+				})
+			}
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, nil, ctx.Err()
+			case <-timer.C:
+			}
+			if onRetry != nil {
+				onRetry(RetryState{
+					Attempt:     attempt,
+					MaxAttempts: attempts,
+					Probing:     true,
+					Stage:       "scan",
+				})
+			}
+			*activeSerial = ensureWirelessTransportReady(ctx, client, *activeSerial, hwSerial)
+		}
+
+		files, warnings, err := client.ScanRemoteSubtrees(ctx, *activeSerial, remoteRoot, subtrees, excludes)
+		if err == nil {
+			return files, warnings, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil || !isWireless || !isFatalADBDisconnectErr(err) {
+			return nil, nil, err
+		}
+	}
+	return nil, nil, lastErr
+}
+
+func isSandboxSubtreePath(relPath string) bool {
+	lower := strings.ToLower(strings.Trim(strings.TrimSpace(relPath), "/"))
+	return lower == "android/data" ||
+		strings.HasPrefix(lower, "android/data/") ||
+		lower == "android/obb" ||
+		strings.HasPrefix(lower, "android/obb/")
+}
+
+func writeHybridInterruptedSnapshot(
+	r *repo.Repo,
+	start time.Time,
+	baselineID, deviceID, displayModel string,
+	devInfo DeviceInfo,
+	opts BackupOptions,
+	mergedFiles []repo.FileEntry,
+	homescreenPages []repo.HomescreenPage,
+	stats repo.SnapshotStats,
+	warnings []string,
+	skippedFiles int,
+	reason string,
+) *BackupResult {
+	files := mergedFiles
+	if files == nil && len(opts.PreloadedFiles) > 0 {
+		files = make([]repo.FileEntry, 0, len(opts.PreloadedFiles))
+		for _, pf := range opts.PreloadedFiles {
+			if len(opts.ScopedSubtrees) > 0 && isSandboxSubtreePath(pf.Path) {
+				continue
+			}
+			files = append(files, pf)
+			stats.TotalFiles++
+			stats.TotalBytes += pf.Size
+			if opts.PreloadedUnchanged[pf.Path] {
+				stats.UnchangedFiles++
+				stats.ReusedChunks += len(pf.Chunks)
+			} else {
+				stats.ChangedFiles++
+				stats.ReusedChunks += len(pf.Chunks)
+			}
+		}
+	}
+	sort.Slice(files, func(i, j int) bool {
+		return files[i].Path < files[j].Path
+	})
+	var structured map[string]repo.BlobRef
+	if len(opts.BaselineStructured) > 0 || len(opts.PreloadedStructured) > 0 {
+		structured = make(map[string]repo.BlobRef, len(opts.BaselineStructured)+len(opts.PreloadedStructured))
+		for k, ref := range opts.BaselineStructured {
+			structured[k] = ref
+		}
+		for k, ref := range opts.PreloadedStructured {
+			if k == "device_info" || k == "installed_apps" {
+				continue
+			}
+			structured[k] = ref
+		}
+	}
+	if stats.TotalBytes >= stats.UploadedBytes {
+		stats.DedupSavedBytes = stats.TotalBytes - stats.UploadedBytes
+	}
+	stats.DurationMs = time.Since(start).Milliseconds()
+	partialTags := []string{"usb-adb", "interrupted"}
+	if len(opts.SnapshotTags) > 0 {
+		partialTags = append(append([]string(nil), opts.SnapshotTags...), "interrupted")
+	}
+	partialSnap := &repo.Snapshot{
+		ParentID:        baselineID,
+		DeviceID:        deviceID,
+		DeviceModel:     displayModel,
+		Source:          "adb",
+		CreatedAt:       time.Now().UTC(),
+		Files:           files,
+		Structured:      structured,
+		HomescreenPages: homescreenPages,
+		Stats:           stats,
+		Tags:            partialTags,
+		Incomplete:      true,
+		SkippedFiles:    skippedFiles,
+		InterruptReason: reason,
+	}
+	if err := r.WriteSnapshot(partialSnap); err != nil {
+		return nil
+	}
+	return &BackupResult{
+		Snapshot:     partialSnap,
+		Device:       devInfo,
+		Warnings:     warnings,
+		SkippedFiles: skippedFiles,
+	}
 }
 
 func scanRemoteFilesWithRetry(

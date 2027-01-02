@@ -698,6 +698,164 @@ func (c *Client) ScanRemoteFiles(ctx context.Context, serial, remoteRoot string,
 	return files, warnings, nil
 }
 
+// ScanRemoteSubtrees scans only the specified relative subtrees beneath remoteRoot
+// (e.g. ["Android/data", "Android/obb"]) while normalizing RelPath relative to remoteRoot,
+// preserving the __DS_SCAN_EOF__ truncation sentinel, skipping absent subtrees cleanly,
+// and tolerating empty benign permission-denied scans (exit 1 / 123) on locked Android 14+ devices.
+func (c *Client) ScanRemoteSubtrees(ctx context.Context, serial, remoteRoot string, subtrees, excludes []string) ([]RemoteFile, []string, error) {
+	if strings.TrimSpace(remoteRoot) == "" {
+		remoteRoot = "/sdcard"
+	}
+	cleanRoot := path.Clean(remoteRoot)
+	prefix := cleanRoot + "/"
+	if cleanRoot == "/" {
+		prefix = "/"
+	}
+
+	var (
+		allFiles    []RemoteFile
+		allWarnings []string
+		seenPaths   = make(map[string]struct{})
+	)
+
+	for _, rawSub := range subtrees {
+		cleanSub := strings.Trim(strings.TrimSpace(rawSub), "/")
+		if cleanSub == "" {
+			continue
+		}
+		validSub, valErr := repo.ValidateRelPath(cleanSub)
+		if valErr != nil {
+			return nil, nil, fmt.Errorf("adb scoped scan invalid subtree %q: %w", rawSub, valErr)
+		}
+
+		subRoot := path.Clean(prefix + validSub)
+		scanTarget := subRoot + "/."
+		pruneClauses, skipSubtree := buildSubtreeFindPruneClauses(scanTarget, validSub, excludes)
+		if skipSubtree {
+			continue
+		}
+
+		var findCmd string
+		if len(pruneClauses) > 0 {
+			findCmd = fmt.Sprintf(
+				"find %s \\( %s \\) -prune -o -type f -print0 | xargs -0 -n 100 stat -c '%%s %%Y %%a %%n'",
+				ShellQuote(scanTarget),
+				strings.Join(pruneClauses, " -o "),
+			)
+		} else {
+			findCmd = fmt.Sprintf("find %s -type f -print0 | xargs -0 -n 100 stat -c '%%s %%Y %%a %%n'", ShellQuote(scanTarget))
+		}
+		cmdStr := fmt.Sprintf(
+			"if [ -d %s ]; then %s; rc=$?; printf '__DS_SCAN_EOF__:%%d\\n' \"$rc\"; exit \"$rc\"; else printf '__DS_SCAN_EOF__:0\\n'; fi",
+			ShellQuote(subRoot),
+			findCmd,
+		)
+
+		stdout, stderr, err := c.runner.Run(ctx, "-s", serial, "shell", cmdStr)
+		stderrText := strings.TrimSpace(string(stderr))
+		if err != nil {
+			errWithStderr := err
+			if stderrText != "" {
+				errWithStderr = fmt.Errorf("%w (stderr: %s)", err, stderrText)
+			}
+			if isFatalADBDisconnectErr(errWithStderr) || len(bytes.TrimSpace(stdout)) == 0 {
+				return nil, nil, fmt.Errorf("adb scoped scan %s: %w", subRoot, errWithStderr)
+			}
+		}
+
+		var subWarnings []string
+		for _, wLine := range strings.Split(string(stderr), "\n") {
+			if trimmed := strings.TrimSpace(strings.TrimRight(wLine, "\r")); trimmed != "" {
+				subWarnings = append(subWarnings, trimmed)
+			}
+		}
+
+		rawLines := strings.Split(string(stdout), "\n")
+		lastNonEmpty := -1
+		for i := len(rawLines) - 1; i >= 0; i-- {
+			if strings.TrimSpace(strings.TrimRight(rawLines[i], "\r")) != "" {
+				lastNonEmpty = i
+				break
+			}
+		}
+		if lastNonEmpty < 0 {
+			if err != nil {
+				return nil, nil, fmt.Errorf("adb scoped scan %s: %w (stderr: %s)", subRoot, err, stderrText)
+			}
+			return nil, nil, fmt.Errorf("adb scoped scan %s: truncated scan output (missing completion marker): %w", subRoot, io.ErrUnexpectedEOF)
+		}
+
+		sentinelLine := strings.TrimSpace(strings.TrimRight(rawLines[lastNonEmpty], "\r"))
+		if !strings.HasPrefix(sentinelLine, scanEOFPrefix) {
+			return nil, nil, fmt.Errorf("adb scoped scan %s: truncated scan output (missing completion marker): %w", subRoot, io.ErrUnexpectedEOF)
+		}
+		scanRC, rcErr := strconv.Atoi(strings.TrimPrefix(sentinelLine, scanEOFPrefix))
+		if rcErr != nil {
+			return nil, nil, fmt.Errorf("adb scoped scan %s: malformed completion marker %q: %w", subRoot, sentinelLine, io.ErrUnexpectedEOF)
+		}
+		if scanRC >= 128 {
+			return nil, nil, fmt.Errorf("adb scoped scan %s: remote scan terminated by signal (exit %d): %w", subRoot, scanRC, io.ErrUnexpectedEOF)
+		}
+
+		subFileCount := 0
+		for _, rawLine := range rawLines[:lastNonEmpty] {
+			if strings.TrimSpace(strings.TrimRight(rawLine, "\r")) == "" {
+				continue
+			}
+			size, mtimeSec, mode, fullPath, parseErr := parseStatLine(rawLine)
+			if parseErr != nil {
+				subWarnings = append(subWarnings, parseErr.Error())
+				continue
+			}
+
+			cleanedFull := path.Clean(fullPath)
+			if !strings.HasPrefix(cleanedFull, prefix) {
+				continue
+			}
+			relPath := strings.TrimPrefix(cleanedFull, prefix)
+			validatedRel, valErr := repo.ValidateRelPath(relPath)
+			if valErr != nil {
+				subWarnings = append(subWarnings, fmt.Sprintf("skipped unsafe remote path %q: %v", fullPath, valErr))
+				continue
+			}
+			if matchesAnyExclude(validatedRel, excludes) {
+				continue
+			}
+			if _, dup := seenPaths[validatedRel]; dup {
+				continue
+			}
+			seenPaths[validatedRel] = struct{}{}
+			subFileCount++
+			allFiles = append(allFiles, RemoteFile{
+				RelPath:    validatedRel,
+				RemotePath: cleanedFull,
+				Size:       size,
+				MtimeNs:    mtimeSec * int64(time.Second),
+				Mode:       mode,
+			})
+		}
+
+		benignPartial := scanRC == 0 || scanRC == 1 || scanRC == 123
+		if subFileCount == 0 && !benignPartial {
+			if err != nil {
+				return nil, nil, fmt.Errorf("adb scoped scan %s: %w (stderr: %s)", subRoot, err, stderrText)
+			}
+			return nil, nil, fmt.Errorf("adb scoped scan %s: exited with status %d (stderr: %s)", subRoot, scanRC, stderrText)
+		}
+		if !benignPartial {
+			subWarnings = append(subWarnings, fmt.Sprintf("partial scoped scan warning on %s (remote exit %d)", validSub, scanRC))
+		} else if scanRC != 0 && len(subWarnings) == 0 {
+			subWarnings = append(subWarnings, fmt.Sprintf("partial scoped scan warning on %s (remote exit %d)", validSub, scanRC))
+		}
+		allWarnings = append(allWarnings, subWarnings...)
+	}
+
+	sort.Slice(allFiles, func(i, j int) bool {
+		return allFiles[i].RelPath < allFiles[j].RelPath
+	})
+	return allFiles, allWarnings, nil
+}
+
 // parseStatLine extracts "%s %Y %a %n" while preserving spaces/special characters in the trailing path.
 func parseStatLine(rawLine string) (size int64, mtimeSec int64, mode string, fullPath string, err error) {
 	line := strings.TrimRight(rawLine, "\r")
@@ -800,6 +958,35 @@ func buildFindPruneClauses(scanTarget string, excludes []string) []string {
 		}
 	}
 	return clauses
+}
+
+func buildSubtreeFindPruneClauses(scanTarget, subtree string, excludes []string) ([]string, bool) {
+	if len(excludes) == 0 {
+		return nil, false
+	}
+	cleanSub := strings.Trim(strings.TrimSpace(subtree), "/")
+	subPrefix := cleanSub + "/"
+	clauses := make([]string, 0, len(excludes))
+	for _, rawPat := range excludes {
+		pat := strings.Trim(strings.TrimSpace(rawPat), "/")
+		if pat == "" {
+			continue
+		}
+		if !strings.Contains(pat, "/") {
+			clauses = append(clauses, "-name "+ShellQuote(pat))
+			continue
+		}
+		if pat == cleanSub {
+			return nil, true
+		}
+		if strings.HasPrefix(pat, subPrefix) {
+			rem := strings.TrimPrefix(pat, subPrefix)
+			if rem != "" {
+				clauses = append(clauses, "-path "+ShellQuote(scanTarget+"/"+rem))
+			}
+		}
+	}
+	return clauses, false
 }
 
 func matchPattern(pat, target string) bool {
@@ -1536,6 +1723,43 @@ func (c *Client) TriggerCompanionSync(ctx context.Context, serial string, port i
 	}
 	if strings.Contains(strings.ToLower(combined), "error:") {
 		return fmt.Errorf("adb am start: %s", combined)
+	}
+	return nil
+}
+
+// TriggerCompanionHybridSync launches the DroidShadow Companion activity with
+// ACTION_HYBRID_SYNC so it can acknowledge and stream non-sandbox /sdcard files +
+// personal data directly over authenticated LAN mTLS into a PC-managed hybrid session.
+// Intentionally omits `--ez auto_sync true`, server URLs, ports, and Bearer tokens:
+// legacy APKs safely ignore this action, and up-to-date APKs use their locally pinned
+// MTLSStore / ca_fp-verified mDNS endpoint exclusively.
+func (c *Client) TriggerCompanionHybridSync(ctx context.Context, serial, hybridSessionID string, identity DeviceIdentity) error {
+	cleanSerial := strings.TrimSpace(serial)
+	if cleanSerial == "" || strings.HasPrefix(cleanSerial, "-") {
+		return errors.New("invalid device serial")
+	}
+	cleanSessionID := strings.TrimSpace(hybridSessionID)
+	if !isSafeIdentifier(cleanSessionID) {
+		return fmt.Errorf("invalid hybrid_session_id %q", hybridSessionID)
+	}
+
+	cmd := "am start -n com.droidshadow.companion/.MainActivity -a com.droidshadow.companion.ACTION_HYBRID_SYNC --es hybrid_session_id " + ShellQuote(cleanSessionID)
+	var err error
+	cmd, err = appendCompanionIdentityExtras(cmd, identity)
+	if err != nil {
+		return err
+	}
+
+	stdout, stderr, err := c.runner.Run(ctx, "-s", cleanSerial, "shell", cmd)
+	combined := combineADBOutput(stdout, stderr)
+	if err != nil {
+		if combined != "" {
+			return fmt.Errorf("adb am start hybrid: %s (%w)", combined, err)
+		}
+		return fmt.Errorf("adb am start hybrid: %w", err)
+	}
+	if strings.Contains(strings.ToLower(combined), "error:") {
+		return fmt.Errorf("adb am start hybrid: %s", combined)
 	}
 	return nil
 }

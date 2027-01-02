@@ -11,11 +11,11 @@ android {
     applicationId = "com.droidshadow.companion"
     minSdk = 24
     targetSdk = 35
-    versionCode = 10
-    versionName = "0.3.2"
+    versionCode = 11
+    versionName = "0.4.0"
   }
 
-  val apkVersionTag = (defaultConfig.versionName ?: "0.3.2")
+  val apkVersionTag = (defaultConfig.versionName ?: "0.4.0")
     .replace(" (", "-")
     .replace(")", "")
     .replace(" ", "-")

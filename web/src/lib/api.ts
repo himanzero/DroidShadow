@@ -127,6 +127,8 @@ export interface ADBBackupState {
   state: 'idle' | 'running' | 'succeeded' | 'failed';
   serial?: string;
   remote_root?: string;
+  transport_mode?: 'usb' | 'wifi_adb' | 'hybrid' | 'wifi_adb_fallback' | string;
+  fallback_reason?: string;
   phase?: string;
   current: number;
   total: number;
@@ -483,8 +485,14 @@ export async function startADBBackup(
   serial?: string,
   excludes?: string[],
   captureHomescreen?: boolean,
+  hybridMode?: 'auto' | 'adb_only',
 ): Promise<ADBBackupState> {
-  const payload: { serial?: string; excludes?: string[]; capture_homescreen?: boolean } = {};
+  const payload: {
+    serial?: string;
+    excludes?: string[];
+    capture_homescreen?: boolean;
+    hybrid_mode?: 'auto' | 'adb_only';
+  } = {};
   if (serial) {
     payload.serial = serial;
   }
@@ -493,6 +501,9 @@ export async function startADBBackup(
   }
   if (captureHomescreen !== undefined) {
     payload.capture_homescreen = captureHomescreen;
+  }
+  if (hybridMode) {
+    payload.hybrid_mode = hybridMode;
   }
   return requestJSON<ADBBackupState>('/api/v1/adb/backup', {
     method: 'POST',

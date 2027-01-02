@@ -35,6 +35,10 @@
     <string name="sync_progress_uploading">Subiendo %1$s (%2$d registros)…</string>
     <string name="sync_progress_committing">Sellando instantánea cifrada…</string>
     <string name="sync_progress_reconnecting">Conexión interrumpida, reconectando (%1$d/%2$d)…</string>
+    <string name="sync_progress_hybrid_mtls">Sincronización híbrida LAN mTLS en curso…</string>
+    <string name="sync_hybrid_handed_off">Fase LAN mTLS completada (%1$d conjuntos, %2$d subidos, %3$d sin cambios). El PC está finalizando el sandbox…</string>
+    <string name="sync_hybrid_canceled">La sincronización híbrida se canceló desde el PC.</string>
+    <string name="notif_hybrid_sync_title">Sincronización híbrida DroidShadow</string>
     <string name="sync_progress_scanning_files">Escaneando archivos modificados…</string>
     <string name="sync_progress_files">Subiendo archivos (%1$d/%2$d) · %3$d nuevos fragmentos…</string>
     <string name="sync_success">¡Instantánea %1$s sellada! %2$d conjunto(s) sincronizado(s).</string>

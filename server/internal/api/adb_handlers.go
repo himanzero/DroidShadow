@@ -36,28 +36,31 @@ type ADBDeviceView struct {
 	TransportID    string `json:"transport_id,omitempty"`
 }
 
-// ADBBackupState tracks the lifecycle and live progress of an async USB ADB backup job.
+// ADBBackupState tracks the lifecycle and live progress of an async USB/Wi-Fi/Hybrid ADB backup job.
 type ADBBackupState struct {
-	State        string         `json:"state"`
-	Serial       string         `json:"serial,omitempty"`
-	RemoteRoot   string         `json:"remote_root,omitempty"`
-	Phase        string          `json:"phase,omitempty"`
-	Current      int             `json:"current"`
-	Total        int             `json:"total"`
-	Path         string          `json:"path,omitempty"`
-	Retry        *adb.RetryState `json:"retry,omitempty"`
-	StartedAt    *time.Time      `json:"started_at,omitempty"`
-	FinishedAt   *time.Time     `json:"finished_at,omitempty"`
-	Snapshot     *repo.Snapshot `json:"snapshot,omitempty"`
-	Warnings     []string       `json:"warnings,omitempty"`
-	SkippedFiles int            `json:"skipped_files"`
-	Error        string         `json:"error,omitempty"`
+	State          string          `json:"state"`
+	Serial         string          `json:"serial,omitempty"`
+	RemoteRoot     string          `json:"remote_root,omitempty"`
+	TransportMode  string          `json:"transport_mode,omitempty"`
+	FallbackReason string          `json:"fallback_reason,omitempty"`
+	Phase          string          `json:"phase,omitempty"`
+	Current        int             `json:"current"`
+	Total          int             `json:"total"`
+	Path           string          `json:"path,omitempty"`
+	Retry          *adb.RetryState `json:"retry,omitempty"`
+	StartedAt      *time.Time      `json:"started_at,omitempty"`
+	FinishedAt     *time.Time      `json:"finished_at,omitempty"`
+	Snapshot       *repo.Snapshot  `json:"snapshot,omitempty"`
+	Warnings       []string        `json:"warnings,omitempty"`
+	SkippedFiles   int             `json:"skipped_files"`
+	Error          string          `json:"error,omitempty"`
 }
 
 type adbBackupStartReq struct {
 	Serial            string    `json:"serial"`
 	DeviceID          string    `json:"device_id"`
 	RemoteRoot        string    `json:"remote_root"`
+	HybridMode        string    `json:"hybrid_mode"`
 	IncludeApps       *bool     `json:"include_apps"`
 	AllApps           bool      `json:"all_apps"`
 	IncludeCompanion  *bool     `json:"include_companion"`
@@ -413,6 +416,14 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 	if remoteRoot == "" {
 		remoteRoot = "/sdcard"
 	}
+	hybridMode := strings.ToLower(strings.TrimSpace(req.HybridMode))
+	if hybridMode == "" {
+		hybridMode = "auto"
+	}
+	if hybridMode != "auto" && hybridMode != "adb_only" {
+		writeError(w, http.StatusBadRequest, `hybrid_mode must be "auto" or "adb_only"`)
+		return
+	}
 
 	excludes := adb.DefaultExcludes()
 	if req.Excludes != nil {
@@ -474,7 +485,11 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 			resCancel()
 		}
 
-		var resolvedDevSerial string
+		var (
+			resolvedDev     adb.Device
+			hasResolvedDev  bool
+			resolvedDevSerial string
+		)
 		resolveDeviceOnce := func() string {
 			if resolvedDevSerial != "" {
 				return resolvedDevSerial
@@ -486,6 +501,8 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 				log.Printf("adb backup: device resolve for config sync failed: %v", devErr)
 				return ""
 			}
+			resolvedDev = dev
+			hasResolvedDev = true
 			resolvedDevSerial = dev.Serial
 			return resolvedDevSerial
 		}
@@ -526,45 +543,93 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		res, runErr := adb.BackupDevice(ctx, client, activeRepo, adb.BackupOptions{
-			Serial:            targetSerial,
-			AltDeviceIDs:      altDeviceIDs,
-			RemoteRoot:        remoteRoot,
-			Excludes:          effectiveExcludes,
-			Concurrency:       0,
-			IncludeApps:       includeApps,
-			IncludeSystemApps: req.AllApps,
-			CaptureHomescreen: effectiveCaptureHomescreen,
-			SkipErrors:        true,
-			Progress: func(ev adb.ProgressEvent) {
-				s.adbMu.Lock()
-				var snapshot *ADBBackupState
-				if s.adbState.State == "running" {
-					s.adbState.Phase = ev.Phase
-					s.adbState.Current = ev.Current
-					s.adbState.Total = ev.Total
-					if ev.Path != "" {
-						s.adbState.Path = ev.Path
-					}
-					if ev.Retry != nil {
-						rs := *ev.Retry
-						if ev.Retry.NextRetryAt != nil {
-							t := *ev.Retry.NextRetryAt
-							rs.NextRetryAt = &t
-						}
-						s.adbState.Retry = &rs
-					} else {
-						s.adbState.Retry = nil
-					}
-					cp := copyADBState(s.adbState)
-					snapshot = &cp
+		progressFn := func(ev adb.ProgressEvent) {
+			s.adbMu.Lock()
+			var snapshot *ADBBackupState
+			if s.adbState.State == "running" {
+				s.adbState.Phase = ev.Phase
+				s.adbState.Current = ev.Current
+				s.adbState.Total = ev.Total
+				if ev.Path != "" {
+					s.adbState.Path = ev.Path
 				}
-				s.adbMu.Unlock()
-				if snapshot != nil {
-					s.publishEvent("adb_backup", *snapshot)
+				if ev.Retry != nil {
+					rs := *ev.Retry
+					if ev.Retry.NextRetryAt != nil {
+						t := *ev.Retry.NextRetryAt
+						rs.NextRetryAt = &t
+					}
+					s.adbState.Retry = &rs
+				} else {
+					s.adbState.Retry = nil
 				}
-			},
-		})
+				cp := copyADBState(s.adbState)
+				snapshot = &cp
+			}
+			s.adbMu.Unlock()
+			if snapshot != nil {
+				s.publishEvent("adb_backup", *snapshot)
+			}
+		}
+
+		// Ensure device transport type is known so USB stays 100% wired and wireless
+		// can evaluate Smart Hybrid Wireless Sync (Stage 1.6).
+		if !hasResolvedDev {
+			resolveDeviceOnce()
+		}
+
+		var (
+			res              *adb.BackupResult
+			runErr           error
+			usedHybridSync   bool
+			fallbackReason   string
+		)
+		if hasResolvedDev && adb.IsWirelessSerial(resolvedDev.Serial) {
+			outcome := s.tryHybridWirelessBackup(
+				ctx,
+				client,
+				activeRepo,
+				resolvedDev,
+				remoteRoot,
+				altDeviceIDs,
+				effectiveExcludes,
+				includeApps,
+				req.AllApps,
+				includeCompanion,
+				effectiveCaptureHomescreen,
+				hybridMode,
+				progressFn,
+			)
+			if outcome.handled {
+				usedHybridSync = true
+				res = outcome.result
+				runErr = outcome.err
+			} else {
+				fallbackReason = outcome.fallbackReason
+				if fallbackReason != "" {
+					s.setADBTransportMode("wifi_adb_fallback", fallbackReason, "scan")
+				} else {
+					s.setADBTransportMode("wifi_adb", "", "scan")
+				}
+			}
+		} else if hasResolvedDev {
+			s.setADBTransportMode("usb", "", "")
+		}
+
+		if !usedHybridSync {
+			res, runErr = adb.BackupDevice(ctx, client, activeRepo, adb.BackupOptions{
+				Serial:            targetSerial,
+				AltDeviceIDs:      altDeviceIDs,
+				RemoteRoot:        remoteRoot,
+				Excludes:          effectiveExcludes,
+				Concurrency:       0,
+				IncludeApps:       includeApps,
+				IncludeSystemApps: req.AllApps,
+				CaptureHomescreen: effectiveCaptureHomescreen,
+				SkipErrors:        true,
+				Progress:          progressFn,
+			})
+		}
 
 		var (
 			launchReverseWatchdog bool
@@ -572,7 +637,7 @@ func (s *Server) handleADBBackupStart(w http.ResponseWriter, r *http.Request) {
 			watchdogHWSerial      string
 			watchdogReverseFailed bool
 		)
-		if runErr == nil && includeCompanion && res != nil && res.Device.Serial != "" {
+		if !usedHybridSync && runErr == nil && includeCompanion && res != nil && res.Device.Serial != "" {
 			if installed, instErr := client.IsPackageInstalled(ctx, res.Device.Serial, "com.droidshadow.companion"); instErr == nil && installed {
 				hwID := adb.ResolveHardwareSerial(res.Device.Serial, res.Device)
 				compSerial := prepareWirelessReverseSerial(ctx, client, res.Device.Serial, hwID)
@@ -772,6 +837,7 @@ func (s *Server) handleADBBackupCancel(w http.ResponseWriter, r *http.Request) {
 	snapshot := copyADBState(s.adbState)
 	s.adbMu.Unlock()
 
+	s.cancelActiveHybridSession()
 	if cancel != nil {
 		cancel()
 	}

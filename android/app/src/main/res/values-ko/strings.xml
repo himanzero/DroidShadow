@@ -35,6 +35,10 @@
     <string name="sync_progress_uploading">%1$s 업로드 중 (%2$d건)…</string>
     <string name="sync_progress_committing">암호화 스냅샷 봉인 중…</string>
     <string name="sync_progress_reconnecting">연결이 중단되었습니다. 다시 연결 중 (%1$d/%2$d)…</string>
+    <string name="sync_progress_hybrid_mtls">스마트 하이브리드 LAN mTLS 동기화 진행 중…</string>
+    <string name="sync_hybrid_handed_off">LAN mTLS 단계 완료(개인 데이터 %1$d건, 업로드 %2$d개, 변경 없음 %3$d개). PC가 샌드박스 동기화를 마무리 중…</string>
+    <string name="sync_hybrid_canceled">PC에서 하이브리드 동기화가 취소되었습니다.</string>
+    <string name="notif_hybrid_sync_title">DroidShadow 하이브리드 동기화</string>
     <string name="sync_progress_scanning_files">변경된 파일 스캔 중…</string>
     <string name="sync_progress_files">파일 업로드 중 (%1$d/%2$d) · 새 청크 %3$d개…</string>
     <string name="sync_success">스냅샷 %1$s 완료! %2$d개 데이터셋 동기화됨.</string>

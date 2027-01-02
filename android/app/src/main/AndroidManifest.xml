@@ -130,6 +130,11 @@
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
+        <!-- Non-exported foreground service guard for Stage 1.6 Hybrid Wireless Sync -->
+        <service
+            android:name=".sync.HybridSyncService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 
 </manifest>

@@ -2,6 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+APP_VERSION="0.4.0"
 OUT_APP="$ROOT_DIR/build/DroidShadow.app"
 SKIP_WEB=0
 ADB_BIN="${DROIDSHADOW_ADB_BIN:-}"
@@ -57,7 +58,7 @@ if [[ -d "$ROOT_DIR/macos/AppIcon.iconset" ]] && command -v iconutil >/dev/null 
 fi
 
 echo "[5/5] Writing macOS app bundle metadata..."
-cat > "$STAGE_APP/Contents/Info.plist" <<'EOF'
+cat > "$STAGE_APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -79,7 +80,7 @@ cat > "$STAGE_APP/Contents/Info.plist" <<'EOF'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.3.2</string>
+  <string>${APP_VERSION}</string>
   <key>CFBundleVersion</key>
   <string>001</string>
   <key>LSMinimumSystemVersion</key>
@@ -92,8 +93,14 @@ cat > "$STAGE_APP/Contents/Info.plist" <<'EOF'
 </plist>
 EOF
 
-APK_RELEASE="$(find "$ROOT_DIR/android/app/build/outputs/apk/release" -maxdepth 1 -type f -name 'DroidShadow-*.apk' ! -name '*-unsigned.apk' 2>/dev/null | head -n 1 || true)"
-APK_DEBUG="$(find "$ROOT_DIR/android/app/build/outputs/apk/debug" -maxdepth 1 -type f -name 'DroidShadow-*.apk' 2>/dev/null | head -n 1 || true)"
+APK_RELEASE="$ROOT_DIR/android/app/build/outputs/apk/release/DroidShadow-v${APP_VERSION}-release.apk"
+if [[ ! -f "$APK_RELEASE" ]]; then
+  APK_RELEASE="$(find "$ROOT_DIR/android/app/build/outputs/apk/release" -maxdepth 1 -type f -name 'DroidShadow-*.apk' ! -name '*-unsigned.apk' -print0 2>/dev/null | xargs -0 ls -t 2>/dev/null | head -n 1 || true)"
+fi
+APK_DEBUG="$ROOT_DIR/android/app/build/outputs/apk/debug/DroidShadow-v${APP_VERSION}-debug.apk"
+if [[ ! -f "$APK_DEBUG" ]]; then
+  APK_DEBUG="$(find "$ROOT_DIR/android/app/build/outputs/apk/debug" -maxdepth 1 -type f -name 'DroidShadow-*.apk' -print0 2>/dev/null | xargs -0 ls -t 2>/dev/null | head -n 1 || true)"
+fi
 if [[ -n "$APK_RELEASE" && -f "$APK_RELEASE" ]]; then
   cp "$APK_RELEASE" "$STAGE_APP/Contents/Resources/$(basename "$APK_RELEASE")"
   echo "Bundled signed release companion APK into $OUT_APP/Contents/Resources"

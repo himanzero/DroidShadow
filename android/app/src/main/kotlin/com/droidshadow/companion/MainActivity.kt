@@ -114,6 +114,11 @@ class MainActivity : ComponentActivity() {
         val structuredOnly: Boolean = false,
         val preferLan: Boolean = false,
     )
+    data class RemoteHybridSyncRequest(
+        val seq: Int,
+        val hybridSessionId: String,
+        val hardwareDeviceId: String,
+    )
     data class DeepLinkPairRequest(val seq: Int, val uri: String)
     data class RemoteRestoreRequest(
         val seq: Int,
@@ -132,10 +137,12 @@ class MainActivity : ComponentActivity() {
     )
 
     private val remoteSyncReq = mutableStateOf<RemoteSyncRequest?>(null)
+    private val remoteHybridSyncReq = mutableStateOf<RemoteHybridSyncRequest?>(null)
     private val deepLinkPairReq = mutableStateOf<DeepLinkPairRequest?>(null)
     private val remoteRestoreReq = mutableStateOf<RemoteRestoreRequest?>(null)
     private val hardwareIdentityReq = mutableStateOf<HardwareIdentityRequest?>(null)
     private var syncSeq = 0
+    private var hybridSyncSeq = 0
     private var pairSeq = 0
     private var restoreSeq = 0
     private var identitySeq = 0
@@ -148,6 +155,7 @@ class MainActivity : ComponentActivity() {
             DroidShadowTheme {
                 DroidShadowCompanionScreen(
                     remoteSyncRequest = remoteSyncReq.value,
+                    remoteHybridSyncRequest = remoteHybridSyncReq.value,
                     deepLinkPairRequest = deepLinkPairReq.value,
                     remoteRestoreRequest = remoteRestoreReq.value,
                     hardwareIdentityRequest = hardwareIdentityReq.value,
@@ -205,6 +213,19 @@ class MainActivity : ComponentActivity() {
             return
         }
 
+        if (intent.action == ACTION_HYBRID_SYNC) {
+            val hybridSessionId = intent.getStringExtra(EXTRA_HYBRID_SESSION_ID)?.trim().orEmpty()
+            if (com.droidshadow.companion.net.DroidShadowClient.isValidHybridSessionId(hybridSessionId)) {
+                hybridSyncSeq += 1
+                remoteHybridSyncReq.value = RemoteHybridSyncRequest(
+                    seq = hybridSyncSeq,
+                    hybridSessionId = hybridSessionId,
+                    hardwareDeviceId = hwDeviceId,
+                )
+            }
+            return
+        }
+
         val isSyncAction = intent.action == "com.droidshadow.companion.ACTION_SYNC_NOW"
         val autoSync = intent.getBooleanExtra("auto_sync", false)
         if (!isSyncAction && !autoSync) return
@@ -224,6 +245,8 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        const val ACTION_HYBRID_SYNC = "com.droidshadow.companion.ACTION_HYBRID_SYNC"
+        const val EXTRA_HYBRID_SESSION_ID = "hybrid_session_id"
         const val EXTRA_HARDWARE_DEVICE_ID = "hardware_device_id"
         const val EXTRA_HARDWARE_DEVICE_MODEL = "hardware_device_model"
     }
@@ -233,6 +256,7 @@ class MainActivity : ComponentActivity() {
 fun DroidShadowCompanionScreen(
     vm: MainViewModel = viewModel(),
     remoteSyncRequest: MainActivity.RemoteSyncRequest? = null,
+    remoteHybridSyncRequest: MainActivity.RemoteHybridSyncRequest? = null,
     deepLinkPairRequest: MainActivity.DeepLinkPairRequest? = null,
     remoteRestoreRequest: MainActivity.RemoteRestoreRequest? = null,
     hardwareIdentityRequest: MainActivity.HardwareIdentityRequest? = null,
@@ -243,6 +267,7 @@ fun DroidShadowCompanionScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val haptics = remember(view) { HapticEngine(view) }
     val lastHandledSeq = remember { mutableIntStateOf(0) }
+    val lastHandledHybridSeq = remember { mutableIntStateOf(0) }
     val lastHandledPairSeq = remember { mutableIntStateOf(0) }
     val lastHandledRestoreSeq = remember { mutableIntStateOf(0) }
     val lastHandledIdentitySeq = remember { mutableIntStateOf(0) }
@@ -310,6 +335,17 @@ fun DroidShadowCompanionScreen(
             lastHandledSeq.intValue = req.seq
             coroutineScope.launch { switchToTab(0) }
             vm.handleRemoteSyncIntent(req.port, req.token, req.structuredOnly, req.preferLan)
+        }
+    }
+
+    LaunchedEffect(remoteHybridSyncRequest) {
+        val req = remoteHybridSyncRequest ?: return@LaunchedEffect
+        if (req.seq > lastHandledHybridSeq.intValue) {
+            lastHandledHybridSeq.intValue = req.seq
+            coroutineScope.launch { switchToTab(0) }
+            vm.handleHybridSyncIntent(req.hybridSessionId, req.hardwareDeviceId) {
+                view.post { haptics.success() }
+            }
         }
     }
 
@@ -528,6 +564,17 @@ fun DroidShadowCompanionScreen(
                                         }
                                         StatusBox(
                                             text = successText,
+                                            accent = PrismEmerald,
+                                        )
+                                    }
+                                    is SyncResult.HybridHandedOff -> {
+                                        StatusBox(
+                                            text = stringResource(
+                                                R.string.sync_hybrid_handed_off,
+                                                res.datasetsCount,
+                                                res.filesUploaded,
+                                                res.filesUnchanged,
+                                            ),
                                             accent = PrismEmerald,
                                         )
                                     }
@@ -1738,7 +1785,7 @@ private fun HeroCard() {
                 val versionLabel = remember(context) {
                     val vName = runCatching {
                         context.packageManager.getPackageInfo(context.packageName, 0).versionName
-                    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.3.2"
+                    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.4.0"
                     "v$vName"
                 }
                 Text(

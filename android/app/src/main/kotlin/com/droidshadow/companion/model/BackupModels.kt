@@ -217,6 +217,8 @@ data class DatasetRestoreStats(
 data class PcAdbBackupStatusResp(
     val state: String = "idle",
     val phase: String = "",
+    @SerialName("transport_mode") val transportMode: String = "",
+    @SerialName("fallback_reason") val fallbackReason: String = "",
     val current: Int = 0,
     val total: Int = 0,
     val path: String = "",
@@ -270,4 +272,31 @@ data class TriggerPcAdbBackupReq(
 data class AdbDeviceIdentityResp(
     @SerialName("hardware_device_id") val hardwareDeviceId: String = "",
     @SerialName("device_model") val deviceModel: String = "",
+)
+
+@Serializable
+data class HybridAckReq(
+    @SerialName("device_id") val deviceId: String,
+    val capabilities: List<String> = listOf("files_non_sandbox", "personal_data"),
+)
+
+@Serializable
+data class HybridAckResp(
+    @SerialName("session_id") val sessionId: String,
+    @SerialName("repo_id") val repoId: String = "",
+    @SerialName("baseline_id") val baselineId: String = "",
+    val chunker: ChunkerConfig = ChunkerConfig(),
+    @SerialName("hash_algorithm") val hashAlgorithm: String = "blake3",
+    val excludes: List<String> = emptyList(),
+)
+
+@Serializable
+data class HybridDeclineReq(
+    val reason: String,
+)
+
+@Serializable
+data class HybridCompleteReq(
+    val warnings: List<String> = emptyList(),
+    @SerialName("skipped_files") val skippedFiles: Int = 0,
 )

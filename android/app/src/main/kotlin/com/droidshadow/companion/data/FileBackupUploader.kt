@@ -15,8 +15,14 @@ import com.droidshadow.companion.model.ManifestItem
 import com.droidshadow.companion.model.ManifestResp
 import com.droidshadow.companion.model.SessionFilesResp
 import com.droidshadow.companion.net.DroidShadowClient
+import com.droidshadow.companion.net.HttpStatusException
+import com.droidshadow.companion.net.LanDiscovery
 import com.droidshadow.companion.net.MTLSStore
+import com.droidshadow.companion.net.TransportRouter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import java.io.File
+import java.io.IOException
 
 /**
  * Shared incremental file backup orchestrator used by both [com.droidshadow.companion.ui.MainViewModel]
@@ -29,6 +35,7 @@ object FileBackupUploader {
 
     private const val FILE_REGISTER_BATCH_SIZE = 50
     private const val CHUNK_EXISTS_BATCH_SIZE = 500
+    private const val MAX_WARNINGS = 200
 
     data class FileSyncProgress(
         val filesDone: Int,
@@ -45,6 +52,8 @@ object FileBackupUploader {
         val uploadedFiles: Int,
         val chunksUploaded: Int,
         val bytesUploaded: Long,
+        val skippedFiles: Int = 0,
+        val warnings: List<String> = emptyList(),
     )
 
     /**
@@ -75,6 +84,37 @@ object FileBackupUploader {
 
         override fun registerSessionFiles(files: List<FileEntryReq>): SessionFilesResp =
             DroidShadowClient.registerSessionFiles(baseUrl, token, sessionId, files, mtlsStore)
+    }
+
+    private class RouterTransport(
+        private val router: TransportRouter,
+        private val token: String,
+        private val sessionId: String,
+        private val mtlsStore: MTLSStore?,
+    ) : Transport {
+        override fun sendManifest(files: List<ManifestItem>): ManifestResp = runBlocking {
+            router.execute { targetUrl ->
+                DroidShadowClient.sendManifest(targetUrl, token, sessionId, files, mtlsStore)
+            }
+        }
+
+        override fun checkChunksExist(hashes: List<String>): ChunksExistsResp = runBlocking {
+            router.execute { targetUrl ->
+                DroidShadowClient.checkChunksExist(targetUrl, token, hashes, mtlsStore)
+            }
+        }
+
+        override fun uploadChunk(hash: String, bytes: ByteArray, offset: Int, length: Int): ChunkPutResp = runBlocking {
+            router.execute { targetUrl ->
+                DroidShadowClient.uploadChunk(targetUrl, token, hash, bytes, mtlsStore, offset, length)
+            }
+        }
+
+        override fun registerSessionFiles(files: List<FileEntryReq>): SessionFilesResp = runBlocking {
+            router.execute { targetUrl ->
+                DroidShadowClient.registerSessionFiles(targetUrl, token, sessionId, files, mtlsStore)
+            }
+        }
     }
 
     fun hasStoragePermission(context: Context): Boolean {
@@ -136,12 +176,41 @@ object FileBackupUploader {
         )
     }
 
+    /**
+     * Runs incremental file backup using a [TransportRouter] (with mDNS rediscovery & bounded
+     * retry) and optional per-file local read-error tolerance for Stage 1.6 hybrid sync.
+     */
+    fun syncFilesWithRouter(
+        router: TransportRouter,
+        token: String,
+        sessionId: String,
+        mtlsStore: MTLSStore?,
+        rootDir: File,
+        selectedDirs: List<String>,
+        chunkerConfig: ChunkerConfig = ChunkerConfig(),
+        excludes: List<String>? = null,
+        skipReadErrors: Boolean = false,
+        onProgress: (FileSyncProgress) -> Unit = {},
+    ): FileSyncResult {
+        val transport = RouterTransport(router, token, sessionId, mtlsStore)
+        return syncFilesWithTransport(
+            transport = transport,
+            rootDir = rootDir,
+            selectedDirs = selectedDirs,
+            chunkerConfig = chunkerConfig,
+            excludes = excludes,
+            skipReadErrors = skipReadErrors,
+            onProgress = onProgress,
+        )
+    }
+
     internal fun syncFilesWithTransport(
         transport: Transport,
         rootDir: File,
         selectedDirs: List<String>,
         chunkerConfig: ChunkerConfig = ChunkerConfig(),
         excludes: List<String>? = null,
+        skipReadErrors: Boolean = false,
         onProgress: (FileSyncProgress) -> Unit = {},
     ): FileSyncResult {
         val scanned = if (excludes != null) {
@@ -191,6 +260,15 @@ object FileBackupUploader {
         var filesDone = 0
         var chunksUploaded = 0
         var bytesUploaded = 0L
+        var skippedFiles = 0
+        val warnings = ArrayList<String>()
+
+        fun recordSkipped(relPath: String, err: Throwable) {
+            skippedFiles++
+            if (warnings.size < MAX_WARNINGS) {
+                warnings.add("skipped $relPath: ${err.message ?: err.javaClass.simpleName}")
+            }
+        }
 
         for (entry in filesToUpload) {
             onProgress(
@@ -205,8 +283,16 @@ object FileBackupUploader {
             )
 
             // Pass 1: stream file to compute chunk hashes + whole-file content hash.
-            val summary = entry.file.inputStream().buffered().use { input ->
-                chunker.splitWithHashes(input)
+            val summary = try {
+                entry.file.inputStream().buffered().use { input ->
+                    chunker.splitWithHashes(input)
+                }
+            } catch (e: Exception) {
+                if (skipReadErrors && (e is IOException || e is SecurityException)) {
+                    recordSkipped(entry.relativePath, e)
+                    continue
+                }
+                throw e
             }
 
             // Determine which unique chunks are not yet known to exist on the server.
@@ -232,16 +318,39 @@ object FileBackupUploader {
 
             // Pass 2 (only if at least one chunk is missing): stream again and upload missing chunks.
             if (missingSet.isNotEmpty()) {
-                entry.file.inputStream().buffered().use { input ->
-                    chunker.split(input) { buf, len ->
-                        val hash = Blake3.hashHex(buf, 0, len)
-                        if (missingSet.remove(hash)) {
-                            transport.uploadChunk(hash, buf, 0, len)
-                            knownServerChunks.add(hash)
-                            chunksUploaded++
-                            bytesUploaded += len.toLong()
+                var skippedInPass2 = false
+                var uploadErr: Throwable? = null
+                try {
+                    entry.file.inputStream().buffered().use { input ->
+                        chunker.split(input) { buf, len ->
+                            val hash = Blake3.hashHex(buf, 0, len)
+                            if (missingSet.remove(hash)) {
+                                try {
+                                    transport.uploadChunk(hash, buf, 0, len)
+                                } catch (t: Throwable) {
+                                    uploadErr = t
+                                    throw t
+                                }
+                                knownServerChunks.add(hash)
+                                chunksUploaded++
+                                bytesUploaded += len.toLong()
+                            }
                         }
                     }
+                } catch (e: Throwable) {
+                    val networkOrHttp = uploadErr
+                    if (networkOrHttp != null || e is HttpStatusException || e is CancellationException || LanDiscovery.isConnectionFailure(e)) {
+                        throw (networkOrHttp ?: e)
+                    }
+                    if (skipReadErrors && (e is IOException || e is SecurityException)) {
+                        recordSkipped(entry.relativePath, e)
+                        skippedInPass2 = true
+                    } else {
+                        throw e
+                    }
+                }
+                if (skippedInPass2) {
+                    continue
                 }
             }
 
@@ -285,6 +394,8 @@ object FileBackupUploader {
             uploadedFiles = filesDone,
             chunksUploaded = chunksUploaded,
             bytesUploaded = bytesUploaded,
+            skippedFiles = skippedFiles,
+            warnings = warnings,
         )
     }
 

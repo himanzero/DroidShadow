@@ -236,7 +236,7 @@ func TestMCPForwardsStructuredErrorDetails(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/health":
-			_, _ = w.Write([]byte(`{"status":"ok","version":"0.3.2","vault_state":"unlocked"}`))
+			_, _ = w.Write([]byte(`{"status":"ok","version":"0.4.0","vault_state":"unlocked"}`))
 		case "/api/v1/agent/policy":
 			_, _ = w.Write([]byte(`{"policy":{"enabled":true,"allow_operations":true,"allow_sensitive_read":false,"sensitive_kinds":[]}}`))
 		case "/api/v1/adb/connect":

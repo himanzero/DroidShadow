@@ -49,4 +49,4 @@ Both `web/` and `android/` follow "Quiet Luxury" Prism Dopamine craft:
 4. **Trust zone, auth gate, privilege/sandbox scope, or failure mode changed**: Update `docs/SECURITY_BOUNDARIES.md`.
 5. **Build/test/drill command changed**: Update `docs/VERIFICATION.md` and Section 1 above.
 6. **Architectural trade-off made or reversed**: Update `key_decisions/<module>.md` in place (collapse superseded details) and refresh `key_decisions/INDEX.md`.
-7. **Milestone or fix finished**: Write `dev_logs/YYYY-MM-DD_<topic>.md` with Context, Key Changes, Files Touched, and Verification results.
+7. **Milestone or fix finished**: Record non-trivial rationale directly in the Structured Commit Body (`Why:`, optional `Trade-offs:`, `Verified:`); keep `dev_logs/YYYY-MM-DD_<topic>.md` strictly optional for historical or non-code investigations.

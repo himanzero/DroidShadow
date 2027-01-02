@@ -35,6 +35,10 @@
     <string name="sync_progress_uploading">正在上傳 %1$s (%2$d 筆)…</string>
     <string name="sync_progress_committing">正在加密封存快照…</string>
     <string name="sync_progress_reconnecting">連線中斷，正在重新連線 (%1$d/%2$d)…</string>
+    <string name="sync_progress_hybrid_mtls">正在執行智慧混合區域網路 mTLS 同步…</string>
+    <string name="sync_hybrid_handed_off">區域網路 mTLS 階段已完成（%1$d 項個人資料，上傳 %2$d 個檔案，略過 %3$d 個未變更）。PC 正在完成沙盒同步…</string>
+    <string name="sync_hybrid_canceled">混合同步已從 PC 端取消。</string>
+    <string name="notif_hybrid_sync_title">DroidShadow 智慧混合同步</string>
     <string name="sync_progress_scanning_files">正在掃描變更檔案…</string>
     <string name="sync_progress_files">正在上傳檔案 (%1$d/%2$d) · 新增 %3$d 個分塊…</string>
     <string name="sync_success">快照 %1$s 封存成功！已同步 %2$d 項資料集。</string>

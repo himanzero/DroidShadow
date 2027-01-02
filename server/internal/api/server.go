@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
@@ -90,13 +91,19 @@ type Server struct {
 	tlsAuth *tlsauth.Manager
 	tlsPort int
 
-	adbClient         *adb.Client
-	resolvedADBMu     sync.Mutex
-	resolvedADBClient *adb.Client
-	adbMu             sync.Mutex
-	adbState  ADBBackupState
-	adbCancel context.CancelFunc
-	adbWG     sync.WaitGroup
+	adbClient              *adb.Client
+	resolvedADBMu          sync.Mutex
+	resolvedADBClient      *adb.Client
+	adbMu                  sync.Mutex
+	adbState               ADBBackupState
+	adbCancel              context.CancelFunc
+	adbWG                  sync.WaitGroup
+	hybridProgressLastEmit time.Time
+
+	activeHybridMu          sync.Mutex
+	activeHybridSession     *Session
+	hybridHandshakeTimeout  time.Duration
+	hybridInactivityTimeout time.Duration
 
 	restoreMu     sync.Mutex
 	restoreState  RestoreJobState
@@ -236,6 +243,9 @@ func NewServerWithOptions(r *repo.Repo, authToken string, opts ...ServerOption) 
 	mux.HandleFunc("POST /api/v1/vault/gc", s.handleVaultGC)
 	mux.HandleFunc("POST /api/v1/vault/verify", s.handleVaultVerify)
 	mux.HandleFunc("POST /api/v1/sessions/start", s.handleSessionStart)
+	mux.HandleFunc("POST /api/v1/sessions/{id}/hybrid/ack", s.handleHybridAck)
+	mux.HandleFunc("POST /api/v1/sessions/{id}/hybrid/decline", s.handleHybridDecline)
+	mux.HandleFunc("POST /api/v1/sessions/{id}/hybrid/complete", s.handleHybridComplete)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/manifest", s.handleSessionManifest)
 	mux.HandleFunc("POST /api/v1/chunks/exists", s.handleChunksExists)
 	mux.HandleFunc("PUT /api/v1/chunks/{hash}", s.handleChunkPut)
@@ -311,6 +321,7 @@ func (s *Server) Close() {
 	s.adbMu.Lock()
 	cancel := s.adbCancel
 	s.adbMu.Unlock()
+	s.cancelActiveHybridSession()
 	if cancel != nil {
 		cancel()
 	}
@@ -366,6 +377,19 @@ func (s *Server) Handler() http.Handler {
 	return s.handler
 }
 
+// isAuthorizedMTLS reports whether r arrived over verified LAN mTLS with a non-revoked
+// client certificate, returning its SHA-256 DER fingerprint hex when authorized.
+func (s *Server) isAuthorizedMTLS(r *http.Request) (string, bool) {
+	if r == nil || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
+		return "", false
+	}
+	if s.tlsAuth == nil || !s.tlsAuth.IsCertAuthorized(r.TLS.PeerCertificates[0]) {
+		return "", false
+	}
+	sum := sha256.Sum256(r.TLS.PeerCertificates[0].Raw)
+	return hex.EncodeToString(sum[:]), true
+}
+
 func (s *Server) withAuth(next http.Handler) http.Handler {
 	if s.authToken == "" && s.tlsAuth == nil {
 		return next
@@ -414,7 +438,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if active == nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status":         "ok",
-			"version":        "0.3.2",
+			"version":        "0.4.0",
 			"vault_state":    st.State,
 			"can_shutdown":   canShutdown,
 			"snapshots":      0,
@@ -433,7 +457,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":         "ok",
-		"version":        "0.3.2",
+		"version":        "0.4.0",
 		"vault_state":    st.State,
 		"can_shutdown":   canShutdown,
 		"repo_id":        active.RepoID(),
@@ -810,7 +834,7 @@ type manifestResp struct {
 }
 
 func (s *Server) handleSessionManifest(w http.ResponseWriter, r *http.Request) {
-	sess, ok := s.loadMutableSession(w, r.PathValue("id"))
+	sess, ok := s.loadMutableSession(w, r, r.PathValue("id"))
 	if !ok {
 		return
 	}
@@ -821,15 +845,19 @@ func (s *Server) handleSessionManifest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cleanedItems := make([]manifestItem, len(req.Files))
-	for i, f := range req.Files {
+	cleanedItems := make([]manifestItem, 0, len(req.Files))
+	for _, f := range req.Files {
 		cleaned, err := repo.ValidateRelPath(f.Path)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		if sess.IsHybrid && isAndroidSandboxPath(cleaned) {
+			// Phase B scoped Wi-Fi ADB owns Android/data and Android/obb authoritatively.
+			continue
+		}
 		f.Path = cleaned
-		cleanedItems[i] = f
+		cleanedItems = append(cleanedItems, f)
 	}
 
 	sess.mu.Lock()
@@ -854,9 +882,16 @@ func (s *Server) handleSessionManifest(w http.ResponseWriter, r *http.Request) {
 			needUpload = append(needUpload, f.Path)
 		}
 	}
+	if sess.IsHybrid {
+		sess.HybridFilesTotal = len(needUpload)
+	}
 	sess.mu.Unlock()
 
-	s.emitWirelessManifest(sess, len(needUpload))
+	if sess.IsHybrid {
+		s.updateHybridADBProgress(sess, "hybrid_mtls", 0, len(needUpload), "", true)
+	} else {
+		s.emitWirelessManifest(sess, len(needUpload))
+	}
 
 	writeJSON(w, http.StatusOK, manifestResp{
 		Unchanged:  unchanged,
@@ -886,7 +921,9 @@ func (s *Server) handleChunksExists(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	missing := active.HasChunks(req.Hashes)
-	s.touchWirelessSync()
+	if !s.touchActiveHybridIfMatches(r, 0, 0) {
+		s.touchWirelessSync()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"missing": missing,
 	})
@@ -943,7 +980,9 @@ func (s *Server) handleChunkPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.emitWirelessChunk(len(body))
+	if !s.touchActiveHybridIfMatches(r, 1, int64(len(body))) {
+		s.emitWirelessChunk(len(body))
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"hash":        hash,
@@ -963,7 +1002,7 @@ func (s *Server) handleSessionFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sess, ok := s.loadMutableSession(w, r.PathValue("id"))
+	sess, ok := s.loadMutableSession(w, r, r.PathValue("id"))
 	if !ok {
 		return
 	}
@@ -980,6 +1019,10 @@ func (s *Server) handleSessionFiles(w http.ResponseWriter, r *http.Request) {
 		cleanPath, err := repo.ValidateRelPath(f.Path)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if sess.IsHybrid && isAndroidSandboxPath(cleanPath) {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("sandbox path %q is owned by Phase B scoped ADB", cleanPath))
 			return
 		}
 		f.Path = cleanPath
@@ -1012,14 +1055,24 @@ func (s *Server) handleSessionFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	lastPath := ""
 	for _, f := range cleaned {
 		delete(sess.Unchanged, f.Path)
 		sess.Files[f.Path] = f
+		lastPath = f.Path
 	}
 	filesDone := len(sess.Files) - len(sess.Unchanged)
+	filesTotal := sess.HybridFilesTotal
+	if sess.IsHybrid && lastPath != "" {
+		sess.HybridLastPath = lastPath
+	}
 	sess.mu.Unlock()
 
-	s.emitWirelessFiles(sess, filesDone)
+	if sess.IsHybrid {
+		s.updateHybridADBProgress(sess, "hybrid_mtls", filesDone, filesTotal, lastPath, false)
+	} else {
+		s.emitWirelessFiles(sess, filesDone)
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"recorded": len(cleaned),
@@ -1032,7 +1085,7 @@ func (s *Server) handleStructuredPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sess, ok := s.loadMutableSession(w, r.PathValue("id"))
+	sess, ok := s.loadMutableSession(w, r, r.PathValue("id"))
 	if !ok {
 		return
 	}
@@ -1040,6 +1093,10 @@ func (s *Server) handleStructuredPut(w http.ResponseWriter, r *http.Request) {
 	kind := r.PathValue("kind")
 	if !isValidKind(kind) {
 		writeError(w, http.StatusBadRequest, "invalid structured dataset kind")
+		return
+	}
+	if sess.IsHybrid && (kind == "device_info" || kind == "installed_apps") {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("structured dataset %q is owned by Phase B scoped ADB", kind))
 		return
 	}
 
@@ -1070,9 +1127,15 @@ func (s *Server) handleStructuredPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sess.Structured[kind] = ref
+	filesDone := len(sess.Files) - len(sess.Unchanged)
+	filesTotal := sess.HybridFilesTotal
 	sess.mu.Unlock()
 
-	s.emitWirelessStructured(sess, res.TotalBytes)
+	if sess.IsHybrid {
+		s.updateHybridADBProgress(sess, "hybrid_mtls", filesDone, filesTotal, kind, true)
+	} else {
+		s.emitWirelessStructured(sess, res.TotalBytes)
+	}
 
 	writeJSON(w, http.StatusOK, ref)
 }
@@ -1098,8 +1161,12 @@ func (s *Server) handleSessionCommit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sess, ok := s.loadMutableSession(w, r.PathValue("id"))
+	sess, ok := s.loadMutableSession(w, r, r.PathValue("id"))
 	if !ok {
+		return
+	}
+	if sess.IsHybrid {
+		writeCodeError(w, http.StatusConflict, "managed hybrid sessions are committed by the PC orchestrator", "hybrid_managed_session")
 		return
 	}
 
@@ -1498,7 +1565,29 @@ func filterStructuredRecordsByID(rawJSON []byte, idSet map[string]struct{}) ([]b
 	return json.Marshal(out)
 }
 
-func (s *Server) loadMutableSession(w http.ResponseWriter, id string) (*Session, bool) {
+func (s *Server) touchActiveHybridIfMatches(r *http.Request, chunksDelta int, bytesDelta int64) bool {
+	sess := s.getActiveHybridSession()
+	if sess == nil {
+		return false
+	}
+	certFP, ok := s.isAuthorizedMTLS(r)
+	if !ok {
+		return false
+	}
+	sess.mu.Lock()
+	matches := sess.IsHybrid && sess.HybridState == "active" && sess.PinnedCertFP != "" && sess.PinnedCertFP == certFP
+	sess.mu.Unlock()
+	if !matches {
+		return false
+	}
+	filesDone, filesTotal, lastPath, active := sess.TouchHybridActivity(chunksDelta, bytesDelta)
+	if active && chunksDelta > 0 {
+		s.updateHybridADBProgress(sess, "hybrid_mtls", filesDone, filesTotal, lastPath, false)
+	}
+	return true
+}
+
+func (s *Server) loadMutableSession(w http.ResponseWriter, r *http.Request, id string) (*Session, bool) {
 	sess, err := s.sessions.Get(id)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "session not found")
@@ -1506,7 +1595,31 @@ func (s *Server) loadMutableSession(w http.ResponseWriter, id string) (*Session,
 	}
 	sess.mu.Lock()
 	committed := sess.Committed
+	isHybrid := sess.IsHybrid
+	hybridState := sess.HybridState
+	pinnedFP := sess.PinnedCertFP
 	sess.mu.Unlock()
+
+	if isHybrid {
+		certFP, ok := s.isAuthorizedMTLS(r)
+		if !ok {
+			writeCodeError(w, http.StatusUnauthorized, "authenticated LAN mTLS client certificate is required for hybrid sync", "mtls_required")
+			return nil, false
+		}
+		if hybridState == "canceled" || hybridState == "declined" || hybridState == "expired" || hybridState == "completed" {
+			writeCodeError(w, http.StatusConflict, "hybrid session is no longer active", "session_canceled")
+			return nil, false
+		}
+		if hybridState != "active" {
+			writeCodeError(w, http.StatusConflict, "hybrid session not acknowledged", "hybrid_not_active")
+			return nil, false
+		}
+		if pinnedFP == "" || pinnedFP != certFP {
+			writeCodeError(w, http.StatusForbidden, "client certificate does not match pinned hybrid session peer", "cert_mismatch")
+			return nil, false
+		}
+	}
+
 	if committed {
 		writeError(w, http.StatusConflict, "session already committed")
 		return nil, false

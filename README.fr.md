@@ -75,7 +75,7 @@ Une fois l'application **DroidShadow** installée sur le téléphone, vous débl
 
 | Critère | Sauvegarde lancée depuis le **PC**<br>*(Bouton sur PC)* | **Sauvegarde sans fil (`mTLS`)** depuis le téléphone<br>*(Bouton dans l'app)* | **Déclenchement ADB PC** depuis le téléphone<br>*(Télécommande)* |
 | :--- | :--- | :--- | :--- |
-| **Principe** | Le PC aspire les données du téléphone via USB ou Wi-Fi ADB. | L'app scanne les fichiers et envoie les blocs chiffrés au PC via Wi-Fi. | Le téléphone sert de télécommande pour ordonner au PC de lancer une sauvegarde ADB complète. |
+| **Principe** | Le PC transfère en USB (100 % filaire) ou Wi-Fi ADB ; si LAN `mTLS` est appairé, la **synchronisation hybride intelligente** envoie `/sdcard` et les données personnelles via LAN `mTLS` rapide, puis n'utilise le Wi-Fi ADB ciblé que pour `Android/data`, `obb`, apps et écran d'accueil dans un seul instantané atomique. | L'app scanne les fichiers et envoie les blocs chiffrés au PC via Wi-Fi. | Le téléphone sert de télécommande pour ordonner au PC de lancer une sauvegarde ADB complète (ou hybride). |
 | **USB / Options développeur requis ?** | Oui (Débogage USB ou Wi-Fi ADB). | **Non** (il suffit de scanner le **mTLS QR** une fois). | Oui (le PC et le téléphone doivent déjà être connectés en USB ou Wi-Fi ADB). |
 | **Stockage partagé (`/sdcard`)** | ✅ Oui | ✅ Oui (règles d'exclusion synchronisées) | ✅ Oui |
 | **Contacts, SMS, Appels, Agenda** | ⚠️ Synchronisation via l'app mobile ou l'onglet **Personal Data** | ✅ **Oui (inclus automatiquement)** | ⚠️ Synchronisation via l'app mobile ou l'onglet **Personal Data** |

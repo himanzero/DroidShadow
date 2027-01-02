@@ -35,6 +35,10 @@
     <string name="sync_progress_uploading">%1$s をアップロード中 (%2$d 件)…</string>
     <string name="sync_progress_committing">暗号化スナップショットを確定中…</string>
     <string name="sync_progress_reconnecting">接続が中断されました。再接続中 (%1$d/%2$d)…</string>
+    <string name="sync_progress_hybrid_mtls">スマートハイブリッド LAN mTLS 同期を実行中…</string>
+    <string name="sync_hybrid_handed_off">LAN mTLS フェーズ完了（個人データ %1$d 件、アップロード %2$d 件、変更なし %3$d 件）。PC がサンドボックス同期を仕上げています…</string>
+    <string name="sync_hybrid_canceled">ハイブリッド同期は PC からキャンセルされました。</string>
+    <string name="notif_hybrid_sync_title">DroidShadow ハイブリッド同期</string>
     <string name="sync_progress_scanning_files">変更ファイルをスキャン中…</string>
     <string name="sync_progress_files">ファイル送信中 (%1$d/%2$d) · 新規チャンク %3$d…</string>
     <string name="sync_success">スナップショット %1$s 完了！%2$d 件のデータセットを同期しました。</string>

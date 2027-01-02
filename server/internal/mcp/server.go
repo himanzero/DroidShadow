@@ -13,7 +13,7 @@ import (
 const (
 	defaultProtocolVersion = "2025-03-26"
 	serverName             = "droidshadow"
-	serverVersion          = "0.3.2"
+	serverVersion          = "0.4.0"
 	maxRPCMessageBytes     = 10 * 1024 * 1024
 )
 

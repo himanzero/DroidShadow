@@ -11,6 +11,10 @@ import com.droidshadow.companion.model.ChunksExistsResp
 import com.droidshadow.companion.model.CommitReq
 import com.droidshadow.companion.model.FileEntryReq
 import com.droidshadow.companion.model.HealthResp
+import com.droidshadow.companion.model.HybridAckReq
+import com.droidshadow.companion.model.HybridAckResp
+import com.droidshadow.companion.model.HybridCompleteReq
+import com.droidshadow.companion.model.HybridDeclineReq
 import com.droidshadow.companion.model.ManifestItem
 import com.droidshadow.companion.model.ManifestReq
 import com.droidshadow.companion.model.ManifestResp
@@ -45,7 +49,13 @@ class HttpStatusException(
     val statusCode: Int,
     val responseBody: String,
     message: String,
-) : IOException(message)
+) : IOException(message) {
+    fun isSessionCanceled(): Boolean =
+        statusCode == 409 && (
+            responseBody.contains("session_canceled", ignoreCase = true) ||
+                responseBody.contains("no longer active", ignoreCase = true)
+            )
+}
 
 /**
  * Lightweight HTTP/mTLS v1 client talking to the DroidShadow Go server.
@@ -236,6 +246,78 @@ object DroidShadowClient {
             hostnameVerifier = mtls?.hostnameVerifier,
         )
         return json.decodeFromString(SnapshotResp.serializer(), raw)
+    }
+
+    internal val HYBRID_SESSION_ID_REGEX = Regex("^[0-9a-fA-F]{32}$")
+
+    fun isValidHybridSessionId(id: String): Boolean = HYBRID_SESSION_ID_REGEX.matches(id)
+
+    fun hybridAck(
+        baseUrl: String,
+        sessionId: String,
+        req: HybridAckReq,
+        mtlsStore: MTLSStore,
+    ): HybridAckResp {
+        require(isValidHybridSessionId(sessionId)) { "Invalid hybrid session ID" }
+        val mtls = mtlsConfigIfNeeded(baseUrl, mtlsStore)
+            ?: throw IOException("mTLS client certificate is required for hybrid sync")
+        val payload = json.encodeToString(HybridAckReq.serializer(), req)
+        val raw = request(
+            method = "POST",
+            url = "${normalizeBase(baseUrl)}/api/v1/sessions/$sessionId/hybrid/ack",
+            token = "",
+            bodyBytes = payload.toByteArray(StandardCharsets.UTF_8),
+            contentType = "application/json",
+            sslSocketFactory = mtls.sslSocketFactory,
+            hostnameVerifier = mtls.hostnameVerifier,
+        )
+        val resp = json.decodeFromString(HybridAckResp.serializer(), raw)
+        if (!isValidHybridSessionId(resp.sessionId)) {
+            throw IOException("Server returned invalid hybrid session ID")
+        }
+        return resp
+    }
+
+    fun hybridDecline(
+        baseUrl: String,
+        sessionId: String,
+        reason: String,
+        mtlsStore: MTLSStore,
+    ) {
+        require(isValidHybridSessionId(sessionId)) { "Invalid hybrid session ID" }
+        val mtls = mtlsConfigIfNeeded(baseUrl, mtlsStore)
+            ?: throw IOException("mTLS client certificate is required for hybrid sync")
+        val payload = json.encodeToString(HybridDeclineReq.serializer(), HybridDeclineReq(reason = reason))
+        request(
+            method = "POST",
+            url = "${normalizeBase(baseUrl)}/api/v1/sessions/$sessionId/hybrid/decline",
+            token = "",
+            bodyBytes = payload.toByteArray(StandardCharsets.UTF_8),
+            contentType = "application/json",
+            sslSocketFactory = mtls.sslSocketFactory,
+            hostnameVerifier = mtls.hostnameVerifier,
+        )
+    }
+
+    fun hybridComplete(
+        baseUrl: String,
+        sessionId: String,
+        req: HybridCompleteReq,
+        mtlsStore: MTLSStore,
+    ) {
+        require(isValidHybridSessionId(sessionId)) { "Invalid hybrid session ID" }
+        val mtls = mtlsConfigIfNeeded(baseUrl, mtlsStore)
+            ?: throw IOException("mTLS client certificate is required for hybrid sync")
+        val payload = json.encodeToString(HybridCompleteReq.serializer(), req)
+        request(
+            method = "POST",
+            url = "${normalizeBase(baseUrl)}/api/v1/sessions/$sessionId/hybrid/complete",
+            token = "",
+            bodyBytes = payload.toByteArray(StandardCharsets.UTF_8),
+            contentType = "application/json",
+            sslSocketFactory = mtls.sslSocketFactory,
+            hostnameVerifier = mtls.hostnameVerifier,
+        )
     }
 
     fun fetchAdbExcludes(

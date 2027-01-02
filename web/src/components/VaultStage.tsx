@@ -177,7 +177,13 @@ export const VaultStage: React.FC<VaultStageProps> = ({
     }
     headline = t('stage.headlineSyncing');
     const syncingIsWifi = adbBackup.serial ? isWifiSerial(adbBackup.serial) : readyIsWifi;
-    subtitle = t(syncingIsWifi ? 'stage.subtitleSyncingWifi' : 'stage.subtitleSyncing', {
+    const subtitleKey =
+      adbBackup.transport_mode === 'hybrid'
+        ? 'stage.subtitleSyncingHybrid'
+        : syncingIsWifi
+          ? 'stage.subtitleSyncingWifi'
+          : 'stage.subtitleSyncing';
+    subtitle = t(subtitleKey, {
       current: adbBackup.current,
       total: adbBackup.total,
     });
@@ -265,6 +271,22 @@ export const VaultStage: React.FC<VaultStageProps> = ({
   let phaseText = '';
   if (isRunning) {
     switch (adbBackup.phase) {
+      case 'hybrid_handshake':
+        phaseText = t('stage.phaseHybridHandshake');
+        break;
+      case 'hybrid_mtls':
+        phaseText =
+          adbBackup.total > 0
+            ? t('stage.phaseHybridMtlsProgress', {
+                current: adbBackup.current,
+                total: adbBackup.total,
+                path: adbBackup.path || '…',
+              })
+            : t('stage.phaseHybridMtls');
+        break;
+      case 'hybrid_adb_scoped':
+        phaseText = t('stage.phaseHybridAdbScoped');
+        break;
       case 'pull':
         phaseText = t('stage.phasePull', {
           current: adbBackup.current,
@@ -463,6 +485,17 @@ export const VaultStage: React.FC<VaultStageProps> = ({
               <div className="vault-reconnected-toast" role="status" aria-live="polite">
                 <LiquidDot tone="protected" />
                 <span>{t('stage.retryRecovered')}</span>
+              </div>
+            )}
+            {adbBackup.transport_mode === 'wifi_adb_fallback' && adbBackup.fallback_reason && (
+              <div
+                style={{
+                  marginTop: 6,
+                  fontSize: 11.5,
+                  color: 'var(--fg-muted)',
+                }}
+              >
+                {t('stage.hybridFallbackNote', { reason: adbBackup.fallback_reason })}
               </div>
             )}
           </div>

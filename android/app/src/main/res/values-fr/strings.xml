@@ -35,6 +35,10 @@
     <string name="sync_progress_uploading">Envoi de %1$s (%2$d entrées)…</string>
     <string name="sync_progress_committing">Scellement de l\'instantané chiffré…</string>
     <string name="sync_progress_reconnecting">Connexion interrompue, reconnexion (%1$d/%2$d)…</string>
+    <string name="sync_progress_hybrid_mtls">Synchronisation hybride LAN mTLS en cours…</string>
+    <string name="sync_hybrid_handed_off">Phase LAN mTLS terminée (%1$d jeux de données, %2$d envoyés, %3$d inchangés). Le PC finalise la synchronisation sandbox…</string>
+    <string name="sync_hybrid_canceled">La synchronisation hybride a été annulée depuis le PC.</string>
+    <string name="notif_hybrid_sync_title">Synchronisation hybride DroidShadow</string>
     <string name="sync_progress_scanning_files">Analyse des fichiers modifiés…</string>
     <string name="sync_progress_files">Envoi des fichiers (%1$d/%2$d) · %3$d nouveaux blocs…</string>
     <string name="sync_success">Instantané %1$s scellé ! %2$d jeu(x) synchronisé(s).</string>
