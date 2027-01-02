@@ -174,4 +174,13 @@
     <string name="identity_dialog_btn_cancel">キャンセル</string>
     <string name="identity_dialog_btn_replace">置き換える</string>
     <string name="identity_dialog_btn_keep">現在のまま維持</string>
+    <string name="adb_debug_dialog_title">USB デバッグまたはワイヤレスデバッグを有効化</string>
+    <string name="adb_debug_dialog_body_dev_ready">PC ADB バックアップを実行するには、USB デバッグまたはワイヤレスデバッグを有効にする必要があります。開発者向けオプションを開いていずれかをオンにしてください。</string>
+    <string name="adb_debug_dialog_body_dev_ready_usb_only">PC ADB バックアップを実行するには、USB デバッグを有効にする必要があります。開発者向けオプションを開いてオンにしてください。</string>
+    <string name="adb_debug_dialog_body_unlock_dev">PC ADB バックアップには USB デバッグまたはワイヤレスデバッグが必要ですが、現在開発者向けオプションが無効です。「デバイス情報」でビルド番号を 7 回タップして有効化した後、デバッグをオンにしてください。</string>
+    <string name="adb_debug_status_usb_off">USB デバッグ: オフ</string>
+    <string name="adb_debug_status_wireless_off">ワイヤレスデバッグ: オフ</string>
+    <string name="adb_debug_dialog_btn_open_dev">開発者向けオプションを開く</string>
+    <string name="adb_debug_dialog_btn_open_about">デバイス情報を開く</string>
+    <string name="adb_debug_dialog_btn_continue">このまま続行</string>
 </resources>

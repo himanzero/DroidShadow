@@ -174,4 +174,13 @@
     <string name="identity_dialog_btn_cancel">Annuler</string>
     <string name="identity_dialog_btn_replace">Remplacer</string>
     <string name="identity_dialog_btn_keep">Conserver l\'actuel</string>
+    <string name="adb_debug_dialog_title">Activer le débogage USB ou sans fil</string>
+    <string name="adb_debug_dialog_body_dev_ready">La sauvegarde ADB PC nécessite le débogage USB ou le débogage sans fil. Ouvrez les Options pour les développeurs pour en activer un, puis revenez ici.</string>
+    <string name="adb_debug_dialog_body_dev_ready_usb_only">La sauvegarde ADB PC nécessite le débogage USB. Ouvrez les Options pour les développeurs pour l\'activer, puis revenez ici.</string>
+    <string name="adb_debug_dialog_body_unlock_dev">La sauvegarde ADB PC nécessite le débogage USB ou sans fil, mais les Options pour les développeurs sont désactivées. Ouvrez À propos du téléphone, touchez Numéro de build 7 fois, puis activez le débogage.</string>
+    <string name="adb_debug_status_usb_off">Débogage USB : Désactivé</string>
+    <string name="adb_debug_status_wireless_off">Débogage sans fil : Désactivé</string>
+    <string name="adb_debug_dialog_btn_open_dev">Ouvrir les options développeur</string>
+    <string name="adb_debug_dialog_btn_open_about">Ouvrir À propos du téléphone</string>
+    <string name="adb_debug_dialog_btn_continue">Continuer quand même</string>
 </resources>

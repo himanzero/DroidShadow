@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_VERSION="0.4.0"
+APP_VERSION="0.4.1"
 OUT_APP="$ROOT_DIR/build/DroidShadow.app"
 SKIP_WEB=0
 ADB_BIN="${DROIDSHADOW_ADB_BIN:-}"

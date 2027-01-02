@@ -174,4 +174,13 @@
     <string name="identity_dialog_btn_cancel">Cancel</string>
     <string name="identity_dialog_btn_replace">Replace</string>
     <string name="identity_dialog_btn_keep">Keep Current</string>
+    <string name="adb_debug_dialog_title">Enable USB or Wireless Debugging</string>
+    <string name="adb_debug_dialog_body_dev_ready">PC ADB Backup requires USB Debugging or Wireless Debugging to be turned on. Jump to Developer Options to enable one, then return here.</string>
+    <string name="adb_debug_dialog_body_dev_ready_usb_only">PC ADB Backup requires USB Debugging to be turned on. Jump to Developer Options to enable it, then return here.</string>
+    <string name="adb_debug_dialog_body_unlock_dev">PC ADB Backup requires USB Debugging or Wireless Debugging, but Developer Options are currently off. Open About Phone, tap Build number 7 times to unlock Developer Options, then enable debugging.</string>
+    <string name="adb_debug_status_usb_off">USB Debugging: Off</string>
+    <string name="adb_debug_status_wireless_off">Wireless Debugging: Off</string>
+    <string name="adb_debug_dialog_btn_open_dev">Open Developer Options</string>
+    <string name="adb_debug_dialog_btn_open_about">Open About Phone</string>
+    <string name="adb_debug_dialog_btn_continue">Continue Anyway</string>
 </resources>

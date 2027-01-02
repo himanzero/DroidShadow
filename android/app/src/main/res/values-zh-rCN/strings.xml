@@ -174,4 +174,13 @@
     <string name="identity_dialog_btn_cancel">取消</string>
     <string name="identity_dialog_btn_replace">替换绑定</string>
     <string name="identity_dialog_btn_keep">保留当前</string>
+    <string name="adb_debug_dialog_title">请开启 USB 调试或无线调试</string>
+    <string name="adb_debug_dialog_body_dev_ready">电脑端 ADB 备份需要先开启「USB 调试」或「无线调试」。点击下方直接跳转至开发者选项开启其中任意一项后返回即可。</string>
+    <string name="adb_debug_dialog_body_dev_ready_usb_only">电脑端 ADB 备份需要先开启「USB 调试」。点击下方直接跳转至开发者选项开启后返回即可。</string>
+    <string name="adb_debug_dialog_body_unlock_dev">电脑端 ADB 备份需要开启「USB 调试」或「无线调试」，但当前尚未开启开发者选项。请前往「关于手机」连续点击「版本号」7 次解锁开发者选项，再开启调试开关。</string>
+    <string name="adb_debug_status_usb_off">USB 调试：未开启</string>
+    <string name="adb_debug_status_wireless_off">无线调试：未开启</string>
+    <string name="adb_debug_dialog_btn_open_dev">前往开发者选项</string>
+    <string name="adb_debug_dialog_btn_open_about">前往关于手机</string>
+    <string name="adb_debug_dialog_btn_continue">仍要继续尝试</string>
 </resources>

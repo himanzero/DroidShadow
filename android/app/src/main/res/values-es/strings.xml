@@ -174,4 +174,13 @@
     <string name="identity_dialog_btn_cancel">Cancelar</string>
     <string name="identity_dialog_btn_replace">Reemplazar</string>
     <string name="identity_dialog_btn_keep">Mantener actual</string>
+    <string name="adb_debug_dialog_title">Activa la depuración USB o inalámbrica</string>
+    <string name="adb_debug_dialog_body_dev_ready">El respaldo ADB desde PC requiere activar la depuración USB o la depuración inalámbrica. Abre Opciones para desarrolladores para activar una y vuelve aquí.</string>
+    <string name="adb_debug_dialog_body_dev_ready_usb_only">El respaldo ADB desde PC requiere activar la depuración USB. Abre Opciones para desarrolladores para activarla y vuelve aquí.</string>
+    <string name="adb_debug_dialog_body_unlock_dev">El respaldo ADB desde PC requiere depuración USB o inalámbrica, pero las Opciones para desarrolladores están desactivadas. Abre Acerca del teléfono, toca Número de compilación 7 veces y activa la depuración.</string>
+    <string name="adb_debug_status_usb_off">Depuración USB: Desactivada</string>
+    <string name="adb_debug_status_wireless_off">Depuración inalámbrica: Desactivada</string>
+    <string name="adb_debug_dialog_btn_open_dev">Abrir opciones de desarrollador</string>
+    <string name="adb_debug_dialog_btn_open_about">Abrir Acerca del teléfono</string>
+    <string name="adb_debug_dialog_btn_continue">Continuar de todos modos</string>
 </resources>

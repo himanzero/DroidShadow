@@ -174,4 +174,13 @@
     <string name="identity_dialog_btn_cancel">取消</string>
     <string name="identity_dialog_btn_replace">取代</string>
     <string name="identity_dialog_btn_keep">保留目前設定</string>
+    <string name="adb_debug_dialog_title">請開啟 USB 偵錯或無線偵錯</string>
+    <string name="adb_debug_dialog_body_dev_ready">電腦端 ADB 備份需要先開啟「USB 偵錯」或「無線偵錯」。點擊下方直接跳轉至開發人員選項開啟其中一項後返回即可。</string>
+    <string name="adb_debug_dialog_body_dev_ready_usb_only">電腦端 ADB 備份需要先開啟「USB 偵錯」。點擊下方直接跳轉至開發人員選項開啟後返回即可。</string>
+    <string name="adb_debug_dialog_body_unlock_dev">電腦端 ADB 備份需要開啟「USB 偵錯」或「無線偵錯」，但目前尚未開啟開發人員選項。請前往「關於手機」連續點擊「版本號碼」7 次解鎖開發人員選項，再開啟偵錯開關。</string>
+    <string name="adb_debug_status_usb_off">USB 偵錯：未開啟</string>
+    <string name="adb_debug_status_wireless_off">無線偵錯：未開啟</string>
+    <string name="adb_debug_dialog_btn_open_dev">前往開發人員選項</string>
+    <string name="adb_debug_dialog_btn_open_about">前往關於手機</string>
+    <string name="adb_debug_dialog_btn_continue">仍要繼續嘗試</string>
 </resources>

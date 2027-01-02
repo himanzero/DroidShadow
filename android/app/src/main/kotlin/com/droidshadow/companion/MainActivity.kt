@@ -280,6 +280,7 @@ fun DroidShadowCompanionScreen(
     val coroutineScope = rememberCoroutineScope()
     var lastSettledPage by remember { mutableIntStateOf(0) }
     var suppressedHapticTarget by remember { mutableIntStateOf(-1) }
+    var pendingAdbDebugPrompt by remember { mutableStateOf<AdbDebuggingStatus?>(null) }
 
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }.collect { page ->
@@ -316,6 +317,10 @@ fun DroidShadowCompanionScreen(
     DisposableEffect(lifecycleOwner, vm) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                pendingAdbDebugPrompt?.let {
+                    val refreshed = AdbDebuggingHelper.inspect(context)
+                    pendingAdbDebugPrompt = if (refreshed.shouldPromptBeforeAdbSync) refreshed else null
+                }
                 vm.refreshPcAdbStatusIfRunning {
                     view.post { haptics.success() }
                 }
@@ -651,18 +656,38 @@ fun DroidShadowCompanionScreen(
                                         accent = PrismEmerald,
                                     )
                                 } else if (state.pcAdbError.isNotBlank()) {
-                                    StatusBox(
-                                        text = stringResource(R.string.pc_adb_failed, state.pcAdbError),
-                                        accent = MaterialTheme.colorScheme.error,
-                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        StatusBox(
+                                            text = stringResource(R.string.pc_adb_failed, state.pcAdbError),
+                                            accent = MaterialTheme.colorScheme.error,
+                                        )
+                                        TextButton(
+                                            onClick = {
+                                                haptics.tap()
+                                                AdbDebuggingHelper.openAdbDebuggingSettings(context)
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.adb_debug_dialog_btn_open_dev),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
+                                    }
                                 }
 
                                 OutlinedButton(
                                     enabled = !state.pcAdbRunning && !state.syncing,
                                     onClick = {
                                         haptics.toggle()
-                                        vm.triggerPcAdbBackup {
-                                            view.post { haptics.success() }
+                                        val debugStatus = AdbDebuggingHelper.inspect(context)
+                                        if (debugStatus.shouldPromptBeforeAdbSync) {
+                                            pendingAdbDebugPrompt = debugStatus
+                                        } else {
+                                            vm.triggerPcAdbBackup {
+                                                view.post { haptics.success() }
+                                            }
                                         }
                                     },
                                     shape = RoundedCornerShape(999.dp),
@@ -993,6 +1018,28 @@ fun DroidShadowCompanionScreen(
             onDismiss = {
                 haptics.tap()
                 vm.dismissHardwareIdentityConfirmation()
+            },
+        )
+    }
+
+    pendingAdbDebugPrompt?.let { debugStatus ->
+        AdbDebuggingPromptDialog(
+            status = debugStatus,
+            onOpenSettings = {
+                haptics.tap()
+                pendingAdbDebugPrompt = null
+                AdbDebuggingHelper.openAdbDebuggingSettings(context, debugStatus)
+            },
+            onContinueAnyway = {
+                haptics.toggle()
+                pendingAdbDebugPrompt = null
+                vm.triggerPcAdbBackup {
+                    view.post { haptics.success() }
+                }
+            },
+            onDismiss = {
+                haptics.tap()
+                pendingAdbDebugPrompt = null
             },
         )
     }
@@ -1331,6 +1378,98 @@ private fun HardwareIdentityConfirmDialog(
                         stringResource(R.string.identity_dialog_btn_cancel)
                     },
                 )
+            }
+        },
+    )
+}
+
+@Composable
+private fun AdbDebuggingPromptDialog(
+    status: AdbDebuggingStatus,
+    onOpenSettings: () -> Unit,
+    onContinueAnyway: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val bodyRes = when {
+        !status.developerOptionsEnabled -> R.string.adb_debug_dialog_body_unlock_dev
+        status.wirelessDebuggingSupported -> R.string.adb_debug_dialog_body_dev_ready
+        else -> R.string.adb_debug_dialog_body_dev_ready_usb_only
+    }
+    val openBtnRes = if (status.developerOptionsEnabled) {
+        R.string.adb_debug_dialog_btn_open_dev
+    } else {
+        R.string.adb_debug_dialog_btn_open_about
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = stringResource(R.string.adb_debug_dialog_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = stringResource(bodyRes),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = PrismAmber.copy(alpha = 0.12f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.adb_debug_status_usb_off),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = PrismAmber,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (status.wirelessDebuggingSupported) {
+                            Text(
+                                text = stringResource(R.string.adb_debug_status_wireless_off),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PrismAmber,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+
+                TextButton(
+                    onClick = onContinueAnyway,
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.adb_debug_dialog_btn_continue),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onOpenSettings,
+                colors = ButtonDefaults.buttonColors(containerColor = PrismViolet),
+            ) {
+                Text(
+                    text = stringResource(openBtnRes),
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(R.string.identity_dialog_btn_cancel))
             }
         },
     )
@@ -1785,7 +1924,7 @@ private fun HeroCard() {
                 val versionLabel = remember(context) {
                     val vName = runCatching {
                         context.packageManager.getPackageInfo(context.packageName, 0).versionName
-                    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.4.0"
+                    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "0.4.1"
                     "v$vName"
                 }
                 Text(
